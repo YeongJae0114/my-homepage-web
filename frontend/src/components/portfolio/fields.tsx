@@ -3,7 +3,7 @@ import { cn } from "../../utils/cn";
 import { Card } from "../common/Card";
 
 const inputClassName =
-  "w-full min-w-0 rounded-md border border-white/10 bg-surface-900 px-3 py-2 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-emerald-300/50 disabled:opacity-50";
+  "w-full min-w-0 min-h-11 sm:min-h-10 rounded-lg sm:rounded-md border border-white/10 bg-surface-900 px-3 py-2 text-base sm:text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-emerald-300/50 disabled:opacity-50";
 
 type FieldProps = {
   label: string;
@@ -58,7 +58,7 @@ export function ActionButton({ variant = "secondary", className, type = "button"
     <button
       type={type}
       className={cn(
-        "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border px-3.5 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex min-h-11 sm:min-h-10 items-center justify-center gap-1.5 rounded-lg sm:rounded-md border px-3.5 py-2 text-sm font-semibold transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50",
         buttonVariants[variant],
         className,
       )}
@@ -100,7 +100,7 @@ export function Panel({ title, description, actions, children }: PanelProps) {
           <h2 className="text-base font-semibold text-zinc-50">{title}</h2>
           {description ? <p className="mt-1 text-sm text-zinc-400">{description}</p> : null}
         </div>
-        {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+        {actions ? <div className="flex w-full flex-wrap gap-2 sm:w-auto">{actions}</div> : null}
       </div>
       {children}
     </Card>

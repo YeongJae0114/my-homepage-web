@@ -1,12 +1,16 @@
+import { useLocation } from "react-router-dom";
 import { siteConfig } from "../../config/site";
 import { AppLink } from "../common/AppLink";
 import { Container } from "../common/Container";
+import { cn } from "../../utils/cn";
 
 export function Footer() {
   const year = new Date().getFullYear();
+  const { pathname } = useLocation();
+  const hideOnMobile = pathname.startsWith("/portfolio");
 
   return (
-    <footer className="border-t border-white/10 bg-surface-950 py-10">
+    <footer className={cn("border-t border-white/10 bg-surface-950 py-10", hideOnMobile && "hidden md:block")}>
       <Container>
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           {siteConfig.contactLinks.map((link) => (

@@ -433,7 +433,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
 
   return (
     <div
-      className="animate-coach-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-end sm:justify-end sm:bg-black/30 sm:p-5 sm:backdrop-blur-[2px]"
+      className="animate-coach-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-end sm:justify-end sm:bg-black/30 sm:p-5 sm:backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="전담 AI 투자 코치"
@@ -819,7 +819,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
                   ? "이어서 궁금한 점을 물어보세요…"
                   : "예: 현대차 평단 56만원인데 추가 매수할까요?"
               }
-              className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-[13.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
+              className="max-h-28 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-base sm:text-[13.5px] leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:outline-none disabled:opacity-50"
             />
             <button
               type="submit"

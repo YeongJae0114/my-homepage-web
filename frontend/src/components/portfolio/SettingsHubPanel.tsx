@@ -32,15 +32,15 @@ export function SettingsHubPanel({
   }, [initialSection]);
 
   return (
-    <div className="grid gap-6">
-      <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/10 bg-white/[0.02] p-1.5">
+    <div className="grid gap-4 sm:gap-6">
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/10 bg-white/[0.02] p-1.5 sm:flex sm:flex-wrap">
         {sections.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => setSection(item.id)}
             className={cn(
-              "rounded-md px-3 py-2 text-xs font-medium transition sm:text-sm",
+              "min-h-10 rounded-lg px-3 py-2 text-center text-xs font-medium transition sm:min-h-0 sm:rounded-md sm:text-sm",
               section === item.id
                 ? "bg-white/10 text-emerald-100 shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",

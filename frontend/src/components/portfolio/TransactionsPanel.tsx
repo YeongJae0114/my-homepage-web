@@ -54,9 +54,20 @@ const LOCK_HINT = "다음 스냅샷(평일 18:00)에 반영되어 잠겼습니�
 
 type TransactionsPanelProps = {
   initialAccountId: number | null;
+  openComposerNonce?: number;
 };
 
-export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) {
+function typeBadgeClass(type: TransactionType) {
+  if (type === "BUY" || type === "DEPOSIT" || type === "TRANSFER_IN" || type === "DIVIDEND" || type === "INTEREST") {
+    return "border-emerald-300/25 bg-emerald-300/10 text-emerald-200";
+  }
+  if (type === "SELL" || type === "WITHDRAW" || type === "TRANSFER_OUT" || type === "LOAN_REPAY") {
+    return "border-cyan-300/25 bg-cyan-300/10 text-cyan-200";
+  }
+  return "border-white/10 bg-white/[0.06] text-zinc-300";
+}
+
+export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: TransactionsPanelProps) {
   const { data: accounts } = usePortfolioResource(loadAccounts);
   const { data: instruments } = usePortfolioResource(loadInstruments);
   const handleError = usePortfolioErrorHandler();
@@ -69,6 +80,7 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
   const { data: transactions, error: loadError, reload } = usePortfolioResource(loadTransactions);
 
   const [mode, setMode] = useState<"single" | "transfer">("single");
+  const [mobileComposerOpen, setMobileComposerOpen] = useState(openComposerNonce > 0);
   const [form, setForm] = useState<TxForm>(() => blankForm(initialAccountId ? String(initialAccountId) : ""));
   const [editingId, setEditingId] = useState<number | null>(null);
   const [keepEntering, setKeepEntering] = useState(false);
@@ -97,6 +109,12 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
     }
   }, [initialAccountId]);
 
+  useEffect(() => {
+    if (openComposerNonce > 0) {
+      setMobileComposerOpen(true);
+    }
+  }, [openComposerNonce]);
+
   function update<K extends keyof TxForm>(key: K, value: TxForm[K]) {
     setForm((current) => ({ ...current, [key]: value }));
   }
@@ -104,6 +122,7 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
   function startEdit(transaction: Transaction) {
     setMode("single");
     setEditingId(transaction.id);
+    setMobileComposerOpen(true);
     setFieldErrors({});
     setMessage({});
     setForm({
@@ -191,7 +210,22 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
   const totalPages = transactions ? Math.max(1, Math.ceil(transactions.totalElements / PAGE_SIZE)) : 1;
 
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-4 sm:gap-6">
+      {/* Mobile Quick Toggle Button (< md) so Transaction History is reachable immediately */}
+      <div className="flex items-center gap-2 md:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            if (editingId) cancelEdit();
+            setMobileComposerOpen((v) => !v);
+          }}
+          className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-300/35 bg-emerald-300/15 px-4 text-sm font-semibold text-emerald-100 transition active:scale-[0.99]"
+        >
+          <span>{mobileComposerOpen ? "거래 입력창 접기" : "+ 새 거래 · 이체 기록하기"}</span>
+        </button>
+      </div>
+
+      <div className={mobileComposerOpen || editingId ? "block" : "hidden md:block"}>
       <Panel
         title={editingId ? "거래 수정" : "거래 입력"}
         description="매매·입출금이 생기면 한 건씩 기록하세요. 저장 즉시 수량과 잔액에 반영됩니다. 스냅샷(평일 18:00)에 반영되기 전에는 아래 내역에서 수정·삭제할 수 있습니다."
@@ -339,14 +373,24 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
           )}
         </div>
       </Panel>
+      </div>
 
-      <TransactionCsvPanel accounts={accounts ?? []} instruments={instruments ?? []} onImported={reload} />
+      <details className="rounded-xl border border-white/10 bg-surface-900/50 md:hidden">
+        <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-zinc-300">CSV 파일 일괄 가져오기</summary>
+        <div className="border-t border-white/10 p-3">
+          <TransactionCsvPanel accounts={accounts ?? []} instruments={instruments ?? []} onImported={reload} />
+        </div>
+      </details>
+
+      <div className="hidden md:block">
+        <TransactionCsvPanel accounts={accounts ?? []} instruments={instruments ?? []} onImported={reload} />
+      </div>
 
       <Panel
         title="거래 내역"
         actions={
           <SelectInput
-            className="w-auto"
+            className="w-full sm:w-auto"
             value={filterAccountId ?? ""}
             onChange={(event) => {
               setFilterAccountId(event.target.value ? Number(event.target.value) : null);
@@ -365,56 +409,125 @@ export function TransactionsPanel({ initialAccountId }: TransactionsPanelProps) 
         <FormMessage error={loadError} />
         {transactions && transactions.items.length === 0 ? <EmptyState>거래가 없습니다.</EmptyState> : null}
         {transactions && transactions.items.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="text-xs text-zinc-500">
-                <tr className="border-b border-white/10">
-                  <th className="py-2 pr-3 font-medium">거래일</th>
-                  <th className="py-2 pr-3 font-medium">계좌</th>
-                  <th className="py-2 pr-3 font-medium">유형</th>
-                  <th className="py-2 pr-3 font-medium">종목</th>
-                  <th className="py-2 pr-3 text-right font-medium">수량</th>
-                  <th className="py-2 pr-3 text-right font-medium">단가</th>
-                  <th className="py-2 pr-3 text-right font-medium">금액</th>
-                  <th className="py-2 font-medium" />
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.items.map((transaction) => (
-                  <tr key={transaction.id} className="border-b border-white/5 align-top">
-                    <td className="py-2 pr-3 font-mono text-zinc-300">{transaction.tradeDate}</td>
-                    <td className="py-2 pr-3 text-zinc-300">{accountById.get(transaction.accountId)?.name ?? `#${transaction.accountId}`}</td>
-                    <td className="py-2 pr-3 text-zinc-100">{transactionTypeLabels[transaction.type]}</td>
-                    <td className="py-2 pr-3 text-zinc-300">
-                      {transaction.instrumentId ? instrumentById.get(transaction.instrumentId)?.name ?? `#${transaction.instrumentId}` : ""}
-                      {transaction.memo ? <span className="block text-xs text-zinc-500">{transaction.memo}</span> : null}
-                    </td>
-                    <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.quantity != null ? formatNumber(transaction.quantity) : ""}</td>
-                    <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.price != null ? formatNumber(transaction.price) : ""}</td>
-                    <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{formatKrw(transaction.amount)}</td>
-                    <td className="py-2 text-right">
-                      {transaction.editable ? (
-                        <div className="flex justify-end gap-1">
-                          {transaction.transferGroupId ? null : (
-                            <ActionButton variant="ghost" className="min-h-8 px-2" onClick={() => startEdit(transaction)}>
-                              수정
-                            </ActionButton>
-                          )}
-                          <ActionButton variant="ghost" className="min-h-8 px-2 text-rose-300" onClick={() => handleDelete(transaction)}>
-                            삭제
-                          </ActionButton>
+          <>
+            {/* Mobile Transaction Feed Cards (< md) */}
+            <div className="grid gap-2.5 md:hidden">
+              {transactions.items.map((transaction) => {
+                const accName = accountById.get(transaction.accountId)?.name ?? `#${transaction.accountId}`;
+                const instName = transaction.instrumentId ? instrumentById.get(transaction.instrumentId)?.name ?? `#${transaction.instrumentId}` : null;
+                return (
+                  <div key={transaction.id} className="grid gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${typeBadgeClass(transaction.type)}`}>
+                            {transactionTypeLabels[transaction.type]}
+                          </span>
+                          <span className="truncate text-sm font-semibold text-zinc-100">{instName ?? accName}</span>
                         </div>
+                        <p className="mt-1 text-[11px] text-zinc-400">
+                          <span className="font-mono">{transaction.tradeDate}</span>
+                          {" · "}
+                          {accName}
+                          {transaction.quantity != null ? (
+                            <span className="font-mono">
+                              {" · "}
+                              {formatNumber(transaction.quantity)}주
+                              {transaction.price != null ? ` × ${formatNumber(transaction.price)}` : ""}
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-zinc-50">
+                        {formatKrw(transaction.amount)}
+                      </span>
+                    </div>
+
+                    {transaction.memo ? <p className="text-xs text-zinc-400">{transaction.memo}</p> : null}
+
+                    <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] pt-2">
+                      {transaction.editable ? (
+                        <>
+                          {transaction.transferGroupId ? null : (
+                            <button
+                              type="button"
+                              onClick={() => startEdit(transaction)}
+                              className="rounded-md border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/[0.06]"
+                            >
+                              수정
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(transaction)}
+                            className="rounded-md border border-rose-300/20 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-400/10"
+                          >
+                            삭제
+                          </button>
+                        </>
                       ) : (
-                        <span className="cursor-help text-xs text-zinc-500" title={LOCK_HINT}>
-                          잠김
+                        <span className="text-[11px] text-zinc-500" title={LOCK_HINT}>
+                          스냅샷 반영 잠김
                         </span>
                       )}
-                    </td>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop 8-Column Table (>= md) */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full min-w-[720px] text-left text-sm">
+                <thead className="text-xs text-zinc-500">
+                  <tr className="border-b border-white/10">
+                    <th className="py-2 pr-3 font-medium">거래일</th>
+                    <th className="py-2 pr-3 font-medium">계좌</th>
+                    <th className="py-2 pr-3 font-medium">유형</th>
+                    <th className="py-2 pr-3 font-medium">종목</th>
+                    <th className="py-2 pr-3 text-right font-medium">수량</th>
+                    <th className="py-2 pr-3 text-right font-medium">단가</th>
+                    <th className="py-2 pr-3 text-right font-medium">금액</th>
+                    <th className="py-2 font-medium" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {transactions.items.map((transaction) => (
+                    <tr key={transaction.id} className="border-b border-white/5 align-top">
+                      <td className="py-2 pr-3 font-mono text-zinc-300">{transaction.tradeDate}</td>
+                      <td className="py-2 pr-3 text-zinc-300">{accountById.get(transaction.accountId)?.name ?? `#${transaction.accountId}`}</td>
+                      <td className="py-2 pr-3 text-zinc-100">{transactionTypeLabels[transaction.type]}</td>
+                      <td className="py-2 pr-3 text-zinc-300">
+                        {transaction.instrumentId ? instrumentById.get(transaction.instrumentId)?.name ?? `#${transaction.instrumentId}` : ""}
+                        {transaction.memo ? <span className="block text-xs text-zinc-500">{transaction.memo}</span> : null}
+                      </td>
+                      <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.quantity != null ? formatNumber(transaction.quantity) : ""}</td>
+                      <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.price != null ? formatNumber(transaction.price) : ""}</td>
+                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{formatKrw(transaction.amount)}</td>
+                      <td className="py-2 text-right">
+                        {transaction.editable ? (
+                          <div className="flex justify-end gap-1">
+                            {transaction.transferGroupId ? null : (
+                              <ActionButton variant="ghost" className="min-h-8 px-2" onClick={() => startEdit(transaction)}>
+                                수정
+                              </ActionButton>
+                            )}
+                            <ActionButton variant="ghost" className="min-h-8 px-2 text-rose-300" onClick={() => handleDelete(transaction)}>
+                              삭제
+                            </ActionButton>
+                          </div>
+                        ) : (
+                          <span className="cursor-help text-xs text-zinc-500" title={LOCK_HINT}>
+                            잠김
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : null}
         {totalPages > 1 ? (
           <div className="mt-4 flex items-center justify-end gap-2 text-sm text-zinc-400">

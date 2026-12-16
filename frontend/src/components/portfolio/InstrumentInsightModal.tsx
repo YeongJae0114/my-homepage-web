@@ -24,7 +24,17 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, o
       if (event.key === "Escape") onClose();
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const isMobile = window.innerWidth < 640;
+    const prevOverflow = document.body.style.overflow;
+    if (isMobile) {
+      document.body.style.overflow = "hidden";
+    }
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      if (isMobile) {
+        document.body.style.overflow = prevOverflow;
+      }
+    };
   }, [onClose]);
 
   const unit = data?.tradingCurrency === "KRW" ? "원" : ` ${data?.tradingCurrency ?? ""}`;
@@ -40,58 +50,70 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, o
 
   return (
     <div
-      className="animate-coach-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]"
+      className="animate-coach-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-[3px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="종목 상세 인사이트"
       onClick={onClose}
     >
       <div
-        className="animate-modal-pop coach-scroll max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/[0.12] bg-surface-950/95 p-5 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:p-6"
+        className="animate-sheet-or-modal flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-surface-950/95 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:h-auto sm:max-h-[90vh] sm:max-w-3xl sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
-          <div>
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-white/20" />
+        </div>
+
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 px-4 pb-3.5 pt-2.5 sm:px-6 sm:pb-4 sm:pt-5">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-zinc-50">{data?.name ?? "종목 인사이트"}</h2>
+              <h2 className="truncate text-base font-semibold text-zinc-50 sm:text-lg">{data?.name ?? "종목 인사이트"}</h2>
               {data ? (
-                <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-zinc-400">
+                <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
                   {data.market}/{data.symbol}
                 </span>
               ) : null}
               {data ? (
                 <span
-                  className={`rounded px-2 py-0.5 text-xs ${
+                  className={`rounded px-2 py-0.5 text-[11px] ${
                     data.source === "TOSS"
                       ? "border border-emerald-300/30 bg-emerald-300/10 text-emerald-200"
                       : "border border-white/10 bg-white/[0.04] text-zinc-400"
                   }`}
                 >
-                  {data.source === "TOSS" ? "토스 API 60일 일봉" : "저장된 시세 이력"}
+                  {data.source === "TOSS" ? "토스 60일 일봉" : "저장 시세"}
                 </span>
               ) : null}
             </div>
             {data?.avgBuyPriceLocal != null ? (
               <p className="mt-1 text-xs text-zinc-400">
-                보유 {formatNumber(data.holdingQuantity)}주 · 내 평균단가{" "}
+                보유 {formatNumber(data.holdingQuantity)}주 · 평단{" "}
                 <span className="font-mono text-zinc-200">
                   {formatNumber(data.avgBuyPriceLocal)}
                   {unit}
                 </span>
                 {data.returnFromAvgPct != null ? (
-                  <span className={`ml-2 font-mono ${profitClassName(data.returnFromAvgPct)}`}>
+                  <span className={`ml-1.5 font-mono ${profitClassName(data.returnFromAvgPct)}`}>
                     ({formatPercent(data.returnFromAvgPct)})
                   </span>
                 ) : null}
               </p>
             ) : null}
           </div>
-          <ActionButton variant="ghost" onClick={onClose}>
-            닫기
-          </ActionButton>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.07] hover:text-zinc-100"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="h-4 w-4" aria-hidden="true">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
 
-        <div className="mt-5 grid gap-5">
+        <div className="coach-scroll flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+          <div className="grid gap-4 sm:gap-5">
           {loading && !data ? <p className="py-8 text-center text-sm text-zinc-500">종목 데이터를 불러오는 중…</p> : null}
           <FormMessage error={error} />
 
@@ -128,7 +150,7 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, o
                 {data.candles.length < 2 ? (
                   <EmptyState>표시할 일별 시세가 아직 충분하지 않습니다 (2일 이상 누적 시 차트 표시).</EmptyState>
                 ) : (
-                  <div className="h-56 w-full">
+                  <div className="h-48 w-full sm:h-56">
                     <ResponsiveContainer width="100%" height="100%">
                       <ComposedChart data={data.candles} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                         <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
@@ -212,36 +234,43 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, o
                   {formatNumber(data.investorFlow.individualNetBuy)}
                 </div>
               ) : null}
-
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-                <span className="text-xs text-zinc-500">목표가 알림을 걸거나 전담 코치에게 이 종목 대응 전략을 물어볼 수 있습니다.</span>
-                <div className="flex flex-wrap gap-2">
-                  {onAskCoach ? (
-                    <ActionButton
-                      onClick={() => {
-                        onAskCoach(
-                          `내가 보유한 ${data.name}(${data.symbol})의 현재 평단, 비중, 최근 추세를 보고 앞으로 유지·분할매수·비중조절 중 어떤 전략이 좋을지 Option A/B로 조언해 줘.`,
-                        );
-                        onClose();
-                      }}
-                    >
-                      💬 이 종목 코치 조언
-                    </ActionButton>
-                  ) : null}
-                  <ActionButton
-                    variant="primary"
-                    onClick={() => {
-                      onCreateAlert(data.instrumentId);
-                      onClose();
-                    }}
-                  >
-                    이 종목 알림 추가 →
-                  </ActionButton>
-                </div>
-              </div>
             </>
           ) : null}
+          </div>
         </div>
+
+        {/* Sticky Bottom CTA Bar */}
+        {data ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-surface-950/95 px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-4">
+            <span className="hidden text-xs text-zinc-500 sm:inline">
+              목표가 알림을 걸거나 전담 코치에게 이 종목 대응 전략을 물어볼 수 있습니다.
+            </span>
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+              {onAskCoach ? (
+                <ActionButton
+                  onClick={() => {
+                    onAskCoach(
+                      `내가 보유한 ${data.name}(${data.symbol})의 현재 평단, 비중, 최근 추세를 보고 앞으로 유지·분할매수·비중조절 중 어떤 전략이 좋을지 Option A/B로 조언해 줘.`,
+                    );
+                    onClose();
+                  }}
+                >
+                  💬 코치 조언
+                </ActionButton>
+              ) : null}
+              <ActionButton
+                variant="primary"
+                className={!onAskCoach ? "col-span-2" : undefined}
+                onClick={() => {
+                  onCreateAlert(data.instrumentId);
+                  onClose();
+                }}
+              >
+                알림 추가 →
+              </ActionButton>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

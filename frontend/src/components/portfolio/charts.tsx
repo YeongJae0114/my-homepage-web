@@ -27,7 +27,7 @@ export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidd
 
   return (
     <div className="grid items-center gap-5 sm:grid-cols-[13rem_1fr]">
-      <div className="relative mx-auto h-52 w-52">
+      <div className="relative mx-auto h-44 w-44 sm:h-52 sm:w-52">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie data={data} dataKey="amount" nameKey="label" innerRadius="64%" outerRadius="96%" paddingAngle={1} stroke="none" isAnimationActive={false}>
@@ -79,7 +79,7 @@ export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidd
   }
 
   return (
-    <div className="h-64 w-full" role="img" aria-label="순자산과 총자산 추이">
+    <div className="h-52 w-full sm:h-64" role="img" aria-label="순자산과 총자산 추이">
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />

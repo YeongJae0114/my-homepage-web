@@ -130,9 +130,9 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         title="코치 브리핑 보관함"
         description="평일 07:45 출근길 미국·한국 모닝 브리핑, 평일 16:05 퇴근길 코치 브리핑, 토요일 10:00 주말 전략 편지가 자동 저장되고 Discord로 전송됩니다."
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {discordConfigured ? (
-              <label className="mr-1 flex items-center gap-1.5 text-xs text-zinc-300">
+              <label className="flex items-center gap-1.5 text-xs text-zinc-300 sm:mr-1">
                 <input
                   type="checkbox"
                   checked={notifyDiscord}
@@ -142,20 +142,22 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                 Discord 전송
               </label>
             ) : null}
-            <ActionButton
-              disabled={!geminiConfigured || generating}
-              onClick={() => void handleGenerate("MORNING_BRIEF")}
-              title="간밤 미국 4대 ETF + 밤새 한경/매경 뉴스 + 내 보유 종목 개장 전 포인트 생성"
-            >
-              🌅 모닝 브리핑
-            </ActionButton>
-            <ActionButton
-              variant="primary"
-              disabled={!geminiConfigured || generating}
-              onClick={() => void handleGenerate("DAILY_BRIEF")}
-            >
-              {generating ? "생성 중…" : "💬 퇴근길 코칭 생성"}
-            </ActionButton>
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+              <ActionButton
+                disabled={!geminiConfigured || generating}
+                onClick={() => void handleGenerate("MORNING_BRIEF")}
+                title="간밤 미국 4대 ETF + 밤새 한경/매경 뉴스 + 내 보유 종목 개장 전 포인트 생성"
+              >
+                🌅 모닝 브리핑
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                disabled={!geminiConfigured || generating}
+                onClick={() => void handleGenerate("DAILY_BRIEF")}
+              >
+                {generating ? "생성 중…" : "💬 퇴근길 코칭"}
+              </ActionButton>
+            </div>
           </div>
         }
       >
@@ -311,18 +313,22 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                   type="button"
                   onClick={() => setSelectedId(item.id)}
                   className={cn(
-                    "flex w-full flex-wrap items-center justify-between gap-2 rounded-md border px-3.5 py-2.5 text-left transition",
+                    "grid w-full gap-1.5 rounded-xl border px-3.5 py-3 text-left transition sm:flex sm:items-center sm:justify-between sm:gap-3",
                     item.id === activeId
                       ? "border-emerald-300/40 bg-emerald-300/10 text-zinc-50"
-                      : "border-white/10 hover:bg-white/[0.04] text-zinc-300",
+                      : "border-white/10 text-zinc-300 hover:bg-white/[0.04]",
                   )}
                 >
-                  <span className="min-w-0 truncate">
-                    <span className="mr-2 font-mono text-xs text-zinc-400">{item.reportDate}</span>
-                    <span className="mr-2 rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">{reportTypeLabels[item.reportType]}</span>
-                    {item.headline ?? (item.status === "GENERATING" ? "작성 중…" : "생성 실패")}
-                  </span>
-                  <span className="font-mono text-xs text-zinc-500">{item.createdAt.slice(0, 16).replace("T", " ")}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="font-mono text-zinc-400">{item.reportDate}</span>
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px]">{reportTypeLabels[item.reportType]}</span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug sm:truncate">
+                      {item.headline ?? (item.status === "GENERATING" ? "작성 중…" : "생성 실패")}
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-zinc-500">{item.createdAt.slice(0, 16).replace("T", " ")}</span>
                 </button>
               </li>
             ))}
