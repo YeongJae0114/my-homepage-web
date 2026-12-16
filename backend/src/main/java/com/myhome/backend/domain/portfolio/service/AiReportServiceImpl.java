@@ -4,6 +4,7 @@ import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.EmbedField;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
+import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedReport;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailResponse;
@@ -236,12 +237,13 @@ public class AiReportServiceImpl implements AiReportService {
 		try {
 			SnapshotPayload snapshot = buildAnonymizedSnapshot();
 			String inputJson = JSON.writeValueAsString(snapshot.payload());
-			StructuredReportContent content = geminiClient.generateReport(reportType, inputJson);
+			GeneratedReport generated = geminiClient.generateReportWithMeta(reportType, inputJson);
+			StructuredReportContent content = generated.content();
 			String contentJson = JSON.writeValueAsString(content);
 			Instant completedAt = clock.instant();
 
 			txTemplate.executeWithoutResult(status -> reportRepository.findById(reportId).ifPresent(entity ->
-					entity.complete(geminiClient.modelName(), snapshot.dataSource(), content.headline(), contentJson, inputJson, completedAt)));
+					entity.complete(generated.modelUsed(), snapshot.dataSource(), content.headline(), contentJson, inputJson, completedAt)));
 
 			if (notifyDiscord && discordSender.isConfigured()) {
 				sendReportToDiscord(reportId, reportType, snapshot.reportDate(), content);

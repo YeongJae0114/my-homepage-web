@@ -6,6 +6,7 @@ import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,8 +26,10 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Google Gemini REST client for structured JSON investment portfolio reports.
  * Passes the API key strictly via the x-goog-api-key header (never in URLs or logs),
- * enforces an anti-hallucination prompt, and self-heals HTTP 404 model errors by querying
- * GET /v1beta/models once to discover an active generateContent-capable Gemini Flash model.
+ * enforces an anti-hallucination prompt, and resiliently handles:
+ * - HTTP 404 (retired/unknown model) by permanently switching to an active discovered model
+ * - HTTP 503 / 429 (temporary high-demand spikes) by retrying with backoff and failing over across
+ *   alternate available Flash / Flash-Lite models discovered from GET /v1beta/models.
  */
 @Slf4j
 @Component
@@ -37,6 +40,7 @@ public class GeminiReportClient {
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 	private static final Set<String> EXCLUDED_MODEL_KEYWORDS = Set.of(
 			"tts", "image", "imagen", "embedding", "aqa", "veo", "audio", "live", "robotics", "computer-use", "learnlm");
+	private static final int MAX_FALLBACK_MODELS = 3;
 
 	private static final String SYSTEM_INSTRUCTION = """
 			당신은 개인 자산 포트폴리오 정량 점검 리포트를 작성하는 분석 도우미입니다.
@@ -62,6 +66,7 @@ public class GeminiReportClient {
 	private final PortfolioProperties.Gemini properties;
 	private final RestClient restClient;
 	private final IntegrationStatus integrationStatus;
+	private final long retryDelayMillis;
 	private volatile String resolvedModel;
 
 	@Autowired
@@ -71,7 +76,7 @@ public class GeminiReportClient {
 						.baseUrl(properties.effectiveGemini().effectiveBaseUrl())
 						.requestFactory(timeouts(properties.effectiveGemini().effectiveTimeout()))
 						.build(),
-				integrationStatus);
+				integrationStatus, 1500L);
 	}
 
 	public GeminiReportClient(
@@ -79,9 +84,19 @@ public class GeminiReportClient {
 			RestClient restClient,
 			IntegrationStatus integrationStatus
 	) {
+		this(properties, restClient, integrationStatus, 0L);
+	}
+
+	public GeminiReportClient(
+			PortfolioProperties.Gemini properties,
+			RestClient restClient,
+			IntegrationStatus integrationStatus,
+			long retryDelayMillis
+	) {
 		this.properties = properties;
 		this.restClient = restClient;
 		this.integrationStatus = integrationStatus;
+		this.retryDelayMillis = retryDelayMillis;
 	}
 
 	public boolean isConfigured() {
@@ -93,7 +108,14 @@ public class GeminiReportClient {
 		return StringUtils.hasText(active) ? active : properties.effectiveModel();
 	}
 
+	public record GeneratedReport(String modelUsed, StructuredReportContent content) {
+	}
+
 	public StructuredReportContent generateReport(ReportType reportType, String inputSnapshotJson) {
+		return generateReportWithMeta(reportType, inputSnapshotJson).content();
+	}
+
+	public GeneratedReport generateReportWithMeta(ReportType reportType, String inputSnapshotJson) {
 		String modePrompt = switch (reportType) {
 			case DAILY_BRIEF -> "모드: 장 마감 일일 브리핑. 간결하고 핵심적인 당일 변화와 주의 종목 위주로 작성하세요.";
 			case WEEKLY -> "모드: 주간 심층 포트폴리오 리포트. 자산군/지역 쏠림, 60일 추세·낙폭·이격도, 종목별 상세 점검을 포함하세요.";
@@ -109,26 +131,79 @@ public class GeminiReportClient {
 						"responseMimeType", "application/json",
 						"temperature", 0.2));
 
-		String currentModel = modelName();
+		String primaryModel = modelName();
+		Set<String> triedModels = new LinkedHashSet<>();
+		triedModels.add(primaryModel);
+
 		try {
-			return callGenerateContent(currentModel, body);
-		} catch (RestClientResponseException exception) {
-			if (exception.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
-				String fallbackModel = discoverAvailableModel(currentModel);
-				if (StringUtils.hasText(fallbackModel) && !fallbackModel.equals(currentModel)) {
-					log.info("Gemini model '{}' returned 404; switching to discovered model '{}'.", currentModel, fallbackModel);
-					resolvedModel = fallbackModel;
-					try {
-						return callGenerateContent(fallbackModel, body);
-					} catch (RestClientResponseException retryEx) {
-						throw failHttp(fallbackModel, retryEx);
-					}
+			return new GeneratedReport(primaryModel, callGenerateContent(primaryModel, body));
+		} catch (RestClientResponseException primaryEx) {
+			int status = primaryEx.getStatusCode().value();
+
+			// Transient overload (503 / 429): retry primary once after brief delay before failing over
+			if (isTransientOverload(status)) {
+				log.info("Gemini model '{}' overloaded (HTTP {}); retrying once after backoff.", primaryModel, status);
+				pause(retryDelayMillis);
+				try {
+					return new GeneratedReport(primaryModel, callGenerateContent(primaryModel, body));
+				} catch (RestClientResponseException retryPrimaryEx) {
+					status = retryPrimaryEx.getStatusCode().value();
+					primaryEx = retryPrimaryEx;
 				}
 			}
-			throw failHttp(currentModel, exception);
+
+			if (status == HttpStatus.NOT_FOUND.value() || isTransientOverload(status)) {
+				boolean permanentNotFound = status == HttpStatus.NOT_FOUND.value();
+				List<String> fallbacks = discoverAvailableModels(triedModels);
+				RestClientResponseException lastException = primaryEx;
+				String lastModel = primaryModel;
+
+				for (int i = 0; i < Math.min(fallbacks.size(), MAX_FALLBACK_MODELS); i++) {
+					String candidate = fallbacks.get(i);
+					triedModels.add(candidate);
+					lastModel = candidate;
+					log.info("Gemini failing over from '{}' (HTTP {}) to alternate model '{}'.", primaryModel, status, candidate);
+					if (!permanentNotFound) {
+						pause(retryDelayMillis / 2);
+					}
+					try {
+						StructuredReportContent content = callGenerateContent(candidate, body);
+						if (permanentNotFound) {
+							resolvedModel = candidate;
+						}
+						return new GeneratedReport(candidate, content);
+					} catch (RestClientResponseException candidateEx) {
+						lastException = candidateEx;
+						int candidateStatus = candidateEx.getStatusCode().value();
+						if (candidateStatus != HttpStatus.NOT_FOUND.value() && !isTransientOverload(candidateStatus)) {
+							break;
+						}
+					}
+				}
+				throw failHttp(lastModel, lastException);
+			}
+
+			throw failHttp(primaryModel, primaryEx);
 		} catch (RuntimeException exception) {
 			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
 			throw exception;
+		}
+	}
+
+	private static boolean isTransientOverload(int status) {
+		return status == HttpStatus.SERVICE_UNAVAILABLE.value()
+				|| status == HttpStatus.TOO_MANY_REQUESTS.value()
+				|| status == HttpStatus.BAD_GATEWAY.value();
+	}
+
+	private void pause(long millis) {
+		if (millis <= 0) {
+			return;
+		}
+		try {
+			Thread.sleep(millis);
+		} catch (InterruptedException ie) {
+			Thread.currentThread().interrupt();
 		}
 	}
 
@@ -156,9 +231,9 @@ public class GeminiReportClient {
 		return new IllegalStateException(msg);
 	}
 
-	/** Queries GET /v1beta/models to pick the best generateContent-capable Flash/text model enabled on this API key. */
+	/** Queries GET /v1beta/models to return ranked generateContent-capable Flash/Lite/Gemini models excluding already tried ones. */
 	@SuppressWarnings("unchecked")
-	String discoverAvailableModel(String failedModel) {
+	List<String> discoverAvailableModels(Set<String> excludedModels) {
 		try {
 			Map<String, Object> response = restClient.get()
 					.uri("/v1beta/models")
@@ -166,7 +241,7 @@ public class GeminiReportClient {
 					.retrieve()
 					.body(MAP_TYPE);
 			if (response == null || !(response.get("models") instanceof List<?> rawList)) {
-				return null;
+				return List.of();
 			}
 			List<String> candidates = new ArrayList<>();
 			for (Object item : rawList) {
@@ -187,7 +262,7 @@ public class GeminiReportClient {
 					id = id.substring("models/".length());
 				}
 				String lower = id.toLowerCase(Locale.ROOT);
-				if (!lower.startsWith("gemini-") || id.equals(failedModel)) {
+				if (!lower.startsWith("gemini-") || excludedModels.contains(id)) {
 					continue;
 				}
 				if (EXCLUDED_MODEL_KEYWORDS.stream().anyMatch(lower::contains)) {
@@ -196,11 +271,11 @@ public class GeminiReportClient {
 				candidates.add(id);
 			}
 			return candidates.stream()
-					.max(Comparator.comparingInt(GeminiReportClient::scoreModel).thenComparing(Comparator.naturalOrder()))
-					.orElse(null);
+					.sorted(Comparator.comparingInt(GeminiReportClient::scoreModel).thenComparing(Comparator.naturalOrder()).reversed())
+					.toList();
 		} catch (RuntimeException exception) {
 			log.warn("Gemini ListModels fallback discovery failed: {}", exception.getMessage());
-			return null;
+			return List.of();
 		}
 	}
 
@@ -209,12 +284,18 @@ public class GeminiReportClient {
 		if ("gemini-flash-latest".equals(lower)) {
 			return 1000;
 		}
+		if ("gemini-flash-lite-latest".equals(lower)) {
+			return 900;
+		}
 		int score = 0;
 		if (lower.contains("flash") || lower.contains("hydrogen")) {
 			score += 500;
 		}
+		// Keep both standard flash and flash-lite near the top so 503 failover picks a different pool quickly
 		if (!lower.contains("lite")) {
-			score += 100;
+			score += 60;
+		} else {
+			score += 40;
 		}
 		if (!lower.contains("preview") && !lower.contains("exp")) {
 			score += 50;

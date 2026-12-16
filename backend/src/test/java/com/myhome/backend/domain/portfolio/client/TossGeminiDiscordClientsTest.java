@@ -164,6 +164,46 @@ class TossGeminiDiscordClientsTest {
 	}
 
 	@Test
+	void geminiRetriesAndFailsOverToAlternateFlashLiteModelOn503HighDemand() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		// 1st attempt on gemini-flash-latest -> 503 high demand
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand.\"}}"));
+		// 2nd attempt (retry after backoff) on gemini-flash-latest -> still 503
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("{\"error\":{\"code\":503,\"message\":\"This model is currently experiencing high demand.\"}}"));
+		// 3rd: queries ListModels and fails over to gemini-flash-lite-latest -> 200 OK
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models"))
+				.andRespond(withSuccess("""
+						{
+						  "models": [
+						    {"name":"models/gemini-flash-latest","supportedGenerationMethods":["generateContent"]},
+						    {"name":"models/gemini-flash-lite-latest","supportedGenerationMethods":["generateContent"]}
+						  ]
+						}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"우회 성공\\",\\"overallSummary\\":\\"대체 모델 생성\\"}"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		GeminiReportClient.GeneratedReport generated = client.generateReportWithMeta(ReportType.ON_DEMAND, "{}");
+		assertThat(generated.modelUsed()).isEqualTo("gemini-flash-lite-latest");
+		assertThat(generated.content().headline()).isEqualTo("우회 성공");
+		// Primary model stays gemini-flash-latest for future runs after temporary 503 spike subsides
+		assertThat(client.modelName()).isEqualTo("gemini-flash-latest");
+		server.verify();
+	}
+
+	@Test
 	void discordSuppressesQuietHoursUnlessBypassedAndRedactsWebhookUrls() {
 		// 23:30 KST = quiet hours
 		Clock quietNightKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T23:30:00+09:00").toInstant(), ZoneOffset.UTC);
