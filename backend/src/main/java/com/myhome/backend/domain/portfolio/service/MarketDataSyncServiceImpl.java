@@ -46,7 +46,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 	private static final LocalTime US_OPEN = LocalTime.of(9, 30);
 	private static final LocalTime US_CLOSE = LocalTime.of(16, 0);
 	private static final int KEXIM_LOOKBACK_DAYS = 5;
-	private static final long DEFAULT_CALL_INTERVAL_MILLIS = 100L;
+	private static final long DEFAULT_CALL_INTERVAL_MILLIS = 350L;
 
 	private final KisClient kisClient;
 	private final KeximFxClient keximFxClient;

@@ -156,6 +156,43 @@ class MarketDataClientsTest {
 	}
 
 	@Test
+	void kisRetriesOnRateLimitAndSurfacesKisErrorMessageOnFailure() {
+		Clock clock = Clock.fixed(Instant.parse("2026-12-16T02:00:00Z"), ZoneOffset.UTC);
+		MapTokenStore store = new MapTokenStore();
+		String fp = KisClient.fingerprint("https://kis.test", "app-key");
+		store.save(KisClient.PROVIDER_ID, new CachedToken(fp, "valid-token", clock.instant().plusSeconds(7200)));
+
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		// Rate-limited (EGW00201) on first call -> retries and succeeds
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("""
+								{"rt_cd":"1","msg_cd":"EGW00201","msg1":"초당 거래건수를 초과하였습니다."}"""));
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"stck_prpr":"264500"}}""", MediaType.APPLICATION_JSON));
+		// Non-retryable HTTP 500 preserves msg_cd and msg1 in exception message
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("""
+								{"rt_cd":"1","msg_cd":"EGW00999","msg1":"기타 오류"}"""));
+
+		KisClient client = new KisClient(
+				new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"),
+				builder.build(), store, clock, 0L);
+
+		assertThat(client.fetchDomesticPrice("005380")).isEqualByComparingTo("264500");
+		assertThatThrownBy(() -> client.fetchDomesticPrice("005380"))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("EGW00999")
+				.hasMessageContaining("기타 오류");
+		server.verify();
+	}
+
+	@Test
 	void kisErrorOrMissingPriceIsRejected() {
 		assertThatThrownBy(() -> KisClient.priceFrom(new KisClient.QuoteResponse("1", "조회 실패", Map.of()), "stck_prpr", "069500"))
 				.hasMessageContaining("조회 실패");

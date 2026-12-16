@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -42,6 +44,11 @@ public class KisClient {
 	static final String PROVIDER_ID = "KIS";
 	private static final Duration TOKEN_REFRESH_MARGIN = Duration.ofMinutes(10);
 	private static final Set<String> TOKEN_ERROR_CODES = Set.of("EGW00123", "EGW00121");
+	private static final String RATE_LIMIT_ERROR_CODE = "EGW00201";
+	private static final int MAX_RATE_LIMIT_RETRIES = 2;
+	private static final long DEFAULT_RATE_LIMIT_BACKOFF_MILLIS = 600L;
+	private static final Pattern JSON_MSG_CD = Pattern.compile("\"msg_cd\"\\s*:\\s*\"([^\"]+)\"");
+	private static final Pattern JSON_MSG1 = Pattern.compile("\"msg1\"\\s*:\\s*\"([^\"]+)\"");
 	private static final Map<Market, String> OVERSEAS_EXCHANGE = Map.of(
 			Market.NASDAQ, "NAS",
 			Market.NYSE, "NYS",
@@ -51,6 +58,7 @@ public class KisClient {
 	private final RestClient restClient;
 	private final KisTokenStore tokenStore;
 	private final Clock clock;
+	private final long rateLimitBackoffMillis;
 	private final String keyFingerprint;
 	private CachedToken cachedToken;
 
@@ -59,18 +67,29 @@ public class KisClient {
 		this(properties.kis(), RestClient.builder()
 				.baseUrl(properties.kis().baseUrl())
 				.requestFactory(timeouts(properties.effectiveRequestTimeout()))
-				.build(), tokenStore, Clock.systemUTC());
+				.build(), tokenStore, Clock.systemUTC(), DEFAULT_RATE_LIMIT_BACKOFF_MILLIS);
 	}
 
 	KisClient(PortfolioProperties.Kis properties, RestClient restClient) {
-		this(properties, restClient, new InMemoryKisTokenStore(), Clock.systemUTC());
+		this(properties, restClient, new InMemoryKisTokenStore(), Clock.systemUTC(), 0L);
 	}
 
 	KisClient(PortfolioProperties.Kis properties, RestClient restClient, KisTokenStore tokenStore, Clock clock) {
+		this(properties, restClient, tokenStore, clock, 0L);
+	}
+
+	KisClient(
+			PortfolioProperties.Kis properties,
+			RestClient restClient,
+			KisTokenStore tokenStore,
+			Clock clock,
+			long rateLimitBackoffMillis
+	) {
 		this.properties = properties;
 		this.restClient = restClient;
 		this.tokenStore = tokenStore;
 		this.clock = clock;
+		this.rateLimitBackoffMillis = rateLimitBackoffMillis;
 		this.keyFingerprint = fingerprint(properties.baseUrl(), properties.appKey());
 	}
 
@@ -108,26 +127,44 @@ public class KisClient {
 	}
 
 	private BigDecimal executeWithTokenRetry(String symbol, String field, Supplier<QuoteResponse> call) {
-		for (int attempt = 0; attempt < 2; attempt++) {
+		boolean tokenRetried = false;
+		int rateLimitRetries = 0;
+		while (true) {
 			try {
 				QuoteResponse response = call.get();
-				if (attempt == 0 && isTokenExpiredResponse(response)) {
+				if (!tokenRetried && isTokenExpiredResponse(response)) {
 					log.info("KIS token expired/invalid ({}); reissuing once.", response.msgCd());
 					invalidateToken();
+					tokenRetried = true;
+					continue;
+				}
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES && isRateLimitedResponse(response)) {
+					rateLimitRetries++;
+					log.info("KIS rate limited ({}) for {}; backing off (attempt {}/{}).",
+							response.msgCd(), symbol, rateLimitRetries, MAX_RATE_LIMIT_RETRIES);
+					backoff(rateLimitRetries);
 					continue;
 				}
 				return priceFrom(response, field, symbol);
 			} catch (RestClientResponseException exception) {
-				if (attempt == 0 && isTokenExpiredError(exception)) {
-					log.info("KIS returned HTTP {} for token error; reissuing once.", exception.getStatusCode().value());
+				KisError error = parseError(exception);
+				if (!tokenRetried && isTokenExpiredError(exception, error)) {
+					log.info("KIS returned HTTP {} for token error ({}); reissuing once.",
+							exception.getStatusCode().value(), error.msgCd());
 					invalidateToken();
+					tokenRetried = true;
 					continue;
 				}
-				throw new IllegalStateException(
-						"KIS %s: HTTP %d".formatted(symbol, exception.getStatusCode().value()));
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES && isRateLimitedError(exception, error)) {
+					rateLimitRetries++;
+					log.info("KIS rate limited (HTTP {}, {}) for {}; backing off (attempt {}/{}).",
+							exception.getStatusCode().value(), error.msgCd(), symbol, rateLimitRetries, MAX_RATE_LIMIT_RETRIES);
+					backoff(rateLimitRetries);
+					continue;
+				}
+				throw new IllegalStateException(formatHttpError(symbol, exception.getStatusCode().value(), error));
 			}
 		}
-		throw new IllegalStateException("KIS %s: token retry exhausted".formatted(symbol));
 	}
 
 	private void authorize(HttpHeaders headers, String trId) {
@@ -202,12 +239,72 @@ public class KisClient {
 				&& TOKEN_ERROR_CODES.contains(response.msgCd());
 	}
 
-	private static boolean isTokenExpiredError(RestClientResponseException exception) {
+	private static boolean isRateLimitedResponse(QuoteResponse response) {
+		return response != null
+				&& !"0".equals(response.rtCd())
+				&& RATE_LIMIT_ERROR_CODE.equals(response.msgCd());
+	}
+
+	private static boolean isTokenExpiredError(RestClientResponseException exception, KisError error) {
 		if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()) {
 			return true;
 		}
+		return error.msgCd() != null && TOKEN_ERROR_CODES.contains(error.msgCd());
+	}
+
+	private static boolean isRateLimitedError(RestClientResponseException exception, KisError error) {
+		if (exception.getStatusCode().value() == HttpStatus.TOO_MANY_REQUESTS.value()) {
+			return true;
+		}
+		return RATE_LIMIT_ERROR_CODE.equals(error.msgCd());
+	}
+
+	private void backoff(int attempt) {
+		if (rateLimitBackoffMillis <= 0) {
+			return;
+		}
+		try {
+			Thread.sleep(rateLimitBackoffMillis * attempt);
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	private static KisError parseError(RestClientResponseException exception) {
+		try {
+			QuoteResponse parsed = exception.getResponseBodyAs(QuoteResponse.class);
+			if (parsed != null && (StringUtils.hasText(parsed.msgCd()) || StringUtils.hasText(parsed.msg1()))) {
+				return new KisError(parsed.msgCd(), parsed.msg1());
+			}
+		} catch (RuntimeException ignored) {
+			// Fall back to lightweight regex extraction below when no converter is bound.
+		}
 		String body = exception.getResponseBodyAsString();
-		return body != null && TOKEN_ERROR_CODES.stream().anyMatch(body::contains);
+		if (!StringUtils.hasText(body)) {
+			return new KisError(null, null);
+		}
+		return new KisError(firstGroup(JSON_MSG_CD, body), firstGroup(JSON_MSG1, body));
+	}
+
+	private static String firstGroup(Pattern pattern, String text) {
+		Matcher matcher = pattern.matcher(text);
+		return matcher.find() ? matcher.group(1) : null;
+	}
+
+	private static String formatHttpError(String symbol, int status, KisError error) {
+		if (StringUtils.hasText(error.msgCd()) && StringUtils.hasText(error.msg1())) {
+			return "KIS %s: HTTP %d (%s - %s)".formatted(symbol, status, error.msgCd(), error.msg1());
+		}
+		if (StringUtils.hasText(error.msg1())) {
+			return "KIS %s: HTTP %d (%s)".formatted(symbol, status, error.msg1());
+		}
+		if (StringUtils.hasText(error.msgCd())) {
+			return "KIS %s: HTTP %d (%s)".formatted(symbol, status, error.msgCd());
+		}
+		return "KIS %s: HTTP %d".formatted(symbol, status);
+	}
+
+	private record KisError(String msgCd, String msg1) {
 	}
 
 	static BigDecimal priceFrom(QuoteResponse response, String field, String symbol) {
