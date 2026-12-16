@@ -72,15 +72,22 @@ export function PortfolioPage() {
           <button
             type="button"
             onClick={() => openCoach()}
-            className="rounded-md border border-emerald-300/40 bg-emerald-300 px-3.5 py-2 text-sm font-semibold text-surface-950 shadow-sm transition hover:bg-emerald-200"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300/35 bg-emerald-300/15 px-3.5 py-2 text-sm font-medium text-emerald-100 transition hover:border-emerald-300/60 hover:bg-emerald-300/25"
           >
-            💬 AI 투자 코치
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 text-emerald-300" aria-hidden="true">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z"
+              />
+            </svg>
+            AI 투자 코치
           </button>
           <button
             type="button"
             onClick={handleLogout}
             disabled={loggingOut}
-            className="rounded-md border border-white/10 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-zinc-50 transition hover:bg-white/10 disabled:opacity-60"
+            className="rounded-lg border border-white/10 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-zinc-50 transition hover:bg-white/10 disabled:opacity-60"
           >
             {loggingOut ? "Signing out…" : "Sign out"}
           </button>
@@ -123,13 +130,25 @@ export function PortfolioPage() {
         />
       ) : null}
 
-      {/* Floating popup launcher for quick access while scrolling on mobile & desktop */}
+      {/* Floating popup launcher — morphs cleanly away while the popup is open */}
       <button
         type="button"
         onClick={() => openCoach()}
-        className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-emerald-300/40 bg-emerald-300 px-4 py-3 text-sm font-semibold text-surface-950 shadow-2xl transition hover:scale-[1.02] hover:bg-emerald-200"
+        aria-label="AI 투자 코치 열기"
+        className={cn(
+          "fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-emerald-300/35 bg-surface-900/90 px-4 py-2.5 text-sm font-medium text-emerald-100 shadow-[0_12px_40px_-8px_rgba(0,0,0,0.85),0_0_0_1px_rgba(52,211,153,0.12)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/60 hover:bg-surface-850",
+          coachOpen ? "pointer-events-none scale-90 opacity-0" : "scale-100 opacity-100",
+        )}
       >
-        <span>💬</span>
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-300/20 text-emerald-300">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5" aria-hidden="true">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z"
+            />
+          </svg>
+        </span>
         <span>AI 코치</span>
       </button>
 

@@ -40,14 +40,14 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, o
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="animate-coach-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-label="종목 상세 인사이트"
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-white/10 bg-surface-950 p-5 shadow-2xl sm:p-6"
+        className="animate-modal-pop coach-scroll max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-white/[0.12] bg-surface-950/95 p-5 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:p-6"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-4">
