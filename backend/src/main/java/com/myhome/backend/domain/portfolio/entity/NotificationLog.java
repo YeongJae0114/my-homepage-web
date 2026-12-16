@@ -22,7 +22,9 @@ public class NotificationLog {
 
 	public enum Channel { DISCORD }
 
-	public enum EventType { ALERT_RULE, STOCK_WARNING, DAILY_BRIEF, WEEKLY_REPORT, ON_DEMAND_REPORT, SYSTEM_ERROR, TEST }
+	public enum EventType {
+		ALERT_RULE, STOCK_WARNING, MORNING_BRIEF, DAILY_BRIEF, WEEKLY_REPORT, ON_DEMAND_REPORT, ADVISOR_SHARE, SYSTEM_ERROR, TEST
+	}
 
 	public enum DeliveryStatus { SENT, FAILED, SUPPRESSED }
 

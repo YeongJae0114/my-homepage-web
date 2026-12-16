@@ -40,10 +40,11 @@ public class DiscordNotificationSender {
 	public static final int COLOR_LOSS_BLUE = 0x38BDF8;
 	public static final int COLOR_WARNING_AMBER = 0xF59E0B;
 	public static final int COLOR_REPORT_EMERALD = 0x34D399;
+	public static final int COLOR_MORNING_CYAN = 0x22D3EE;
 
 	private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 	private static final LocalTime QUIET_START = LocalTime.of(22, 0);
-	private static final LocalTime QUIET_END = LocalTime.of(8, 0);
+	private static final LocalTime QUIET_END = LocalTime.of(7, 0);
 	private static final int MAX_TITLE = 256;
 	private static final int MAX_DESCRIPTION = 3800;
 	private static final int MAX_FIELD_NAME = 256;

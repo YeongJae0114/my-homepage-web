@@ -232,6 +232,62 @@ class TossGeminiDiscordClientsTest {
 		server.verify();
 	}
 
+	@Test
+	void discordAllowsMorningCommuteBriefingAt0745Kst() {
+		Clock morningKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T07:45:00+09:00").toInstant(), ZoneOffset.UTC);
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://discord.com/api/webhooks/999/morning-secret"))
+				.andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
+		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
+		DiscordNotificationSender sender = new DiscordNotificationSender(
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/morning-secret", "", true),
+				builder.build(), logRepo, new IntegrationStatus(), morningKst);
+
+		NotificationLog sent = sender.send(new DiscordNotificationSender.DiscordEmbedMessage(
+				EventType.MORNING_BRIEF, null, null, "출근길 모닝 브리핑", "미국장 요약", DiscordNotificationSender.COLOR_MORNING_CYAN, List.of()), false);
+		assertThat(sent.getStatus()).isEqualTo(DeliveryStatus.SENT);
+		server.verify();
+	}
+
+	@Test
+	void geminiAdvisorGeneratesMultiTurnCoachingAdviceWithContext() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andExpect(method(HttpMethod.POST))
+				.andExpect(header("x-goog-api-key", "gemini-secret-key"))
+				.andExpect(content().string(containsString("현대차")))
+				.andExpect(content().string(containsString("추가매수")))
+				.andRespond(withSuccess("""
+						{
+						  "candidates": [{
+						    "content": {
+						      "parts": [{
+						        "text": "### 핵심 한 줄 결론\\n현대차 손절 대신 신규 적립금으로 미국 ETF와 안전자산 균형을 맞추는 전략이 유리합니다."
+						      }]
+						    }
+						  }]
+						}""", MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		GeminiReportClient.GeneratedAdvice advice = client.generateAdvisorAdvice(
+				"{\"holdings\":[{\"name\":\"현대차\",\"returnPct\":-53.08}]}",
+				List.of(
+						new GeminiReportClient.ChatTurn("USER", "내 계좌 상태 어때?"),
+						new GeminiReportClient.ChatTurn("ASSISTANT", "미국 비중과 현대차 손실폭을 점검해야 합니다.")),
+				"현대차 추가매수 해야 할까요?");
+
+		assertThat(advice.modelUsed()).isEqualTo("gemini-flash-latest");
+		assertThat(advice.markdown()).contains("핵심 한 줄 결론");
+		server.verify();
+	}
+
 	private static final class InMemoryStore implements KisTokenStore {
 		private final Map<String, CachedToken> map = new HashMap<>();
 

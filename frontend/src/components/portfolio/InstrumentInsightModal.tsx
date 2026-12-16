@@ -10,11 +10,12 @@ type InstrumentInsightModalProps = {
   instrumentId: number;
   onClose: () => void;
   onCreateAlert: (instrumentId: number) => void;
+  onAskCoach?: (prompt: string) => void;
 };
 
 const tooltipStyle = "rounded-md border border-white/10 bg-surface-900/95 px-3 py-2 text-xs text-zinc-200 shadow-glow";
 
-export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert }: InstrumentInsightModalProps) {
+export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert, onAskCoach }: InstrumentInsightModalProps) {
   const loadInsight = useCallback(() => portfolioApi.getInstrumentInsight(instrumentId), [instrumentId]);
   const { data, error, loading } = usePortfolioResource(loadInsight);
 
@@ -213,16 +214,30 @@ export function InstrumentInsightModal({ instrumentId, onClose, onCreateAlert }:
               ) : null}
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
-                <span className="text-xs text-zinc-500">목표가 또는 등락률 도달 시 Discord로 즉시 알림을 받을 수 있습니다.</span>
-                <ActionButton
-                  variant="primary"
-                  onClick={() => {
-                    onCreateAlert(data.instrumentId);
-                    onClose();
-                  }}
-                >
-                  이 종목 알림 추가 →
-                </ActionButton>
+                <span className="text-xs text-zinc-500">목표가 알림을 걸거나 전담 코치에게 이 종목 대응 전략을 물어볼 수 있습니다.</span>
+                <div className="flex flex-wrap gap-2">
+                  {onAskCoach ? (
+                    <ActionButton
+                      onClick={() => {
+                        onAskCoach(
+                          `내가 보유한 ${data.name}(${data.symbol})의 현재 평단, 비중, 최근 추세를 보고 앞으로 유지·분할매수·비중조절 중 어떤 전략이 좋을지 Option A/B로 조언해 줘.`,
+                        );
+                        onClose();
+                      }}
+                    >
+                      💬 이 종목 코치 조언
+                    </ActionButton>
+                  ) : null}
+                  <ActionButton
+                    variant="primary"
+                    onClick={() => {
+                      onCreateAlert(data.instrumentId);
+                      onClose();
+                    }}
+                  >
+                    이 종목 알림 추가 →
+                  </ActionButton>
+                </div>
               </div>
             </>
           ) : null}

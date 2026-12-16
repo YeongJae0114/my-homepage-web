@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+import { cn } from "../../utils/cn";
+import { AccountsPanel } from "./AccountsPanel";
+import { AlertsPanel } from "./AlertsPanel";
+import { InstrumentsPanel } from "./InstrumentsPanel";
+import { MarketDataPanel } from "./MarketDataPanel";
+
+export type SettingsSection = "alerts" | "accounts" | "instruments" | "market";
+
+const sections: { id: SettingsSection; label: string }[] = [
+  { id: "alerts", label: "🔔 Discord 알림" },
+  { id: "accounts", label: "🏦 계좌 관리" },
+  { id: "instruments", label: "🏷️ 종목 마스터" },
+  { id: "market", label: "🔄 시세·환율·연동" },
+];
+
+type SettingsHubPanelProps = {
+  initialSection?: SettingsSection;
+  initialAlertInstrumentId?: number | null;
+  onAddTransaction: (accountId: number) => void;
+};
+
+export function SettingsHubPanel({
+  initialSection = "alerts",
+  initialAlertInstrumentId = null,
+  onAddTransaction,
+}: SettingsHubPanelProps) {
+  const [section, setSection] = useState<SettingsSection>(initialSection);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  return (
+    <div className="grid gap-6">
+      <div className="flex flex-wrap gap-1.5 rounded-lg border border-white/10 bg-white/[0.02] p-1.5">
+        {sections.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setSection(item.id)}
+            className={cn(
+              "rounded-md px-3 py-2 text-xs font-medium transition sm:text-sm",
+              section === item.id
+                ? "bg-white/10 text-emerald-100 shadow-sm"
+                : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",
+            )}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {section === "alerts" ? <AlertsPanel initialInstrumentId={initialAlertInstrumentId} /> : null}
+      {section === "accounts" ? <AccountsPanel onAddTransaction={onAddTransaction} /> : null}
+      {section === "instruments" ? <InstrumentsPanel /> : null}
+      {section === "market" ? <MarketDataPanel /> : null}
+    </div>
+  );
+}

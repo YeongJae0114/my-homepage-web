@@ -16,9 +16,12 @@ public interface AiReportService {
 
 	void deleteReport(Long id);
 
-	/** Scheduled daily market-close brief (skips when unconfigured, holiday, or empty portfolio). */
+	/** Scheduled 07:45 KST weekday morning commute US/KR market & holdings briefing. */
+	void generateScheduledMorningBrief();
+
+	/** Scheduled 16:05 KST daily market-close coaching brief. */
 	void generateScheduledDailyBrief();
 
-	/** Scheduled weekly deep report (skips when unconfigured or empty portfolio). */
+	/** Scheduled Saturday 10:00 KST weekly coaching letter. */
 	void generateScheduledWeeklyReport();
 }

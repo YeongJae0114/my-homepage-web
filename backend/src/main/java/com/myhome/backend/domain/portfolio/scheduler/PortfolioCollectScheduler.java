@@ -82,6 +82,14 @@ public class PortfolioCollectScheduler {
 		log.info("Portfolio snapshot {}.", captured ? "captured" : "skipped (no changes since the last one)");
 	}
 
+	/** 07:45 KST weekdays: morning commute US/KR overnight market & holdings briefing. */
+	@Scheduled(cron = "${portfolio.schedule.morning-brief:0 45 7 * * MON-FRI}", zone = SEOUL)
+	public void generateMorningBrief() {
+		if (aiReportService != null) {
+			aiReportService.generateScheduledMorningBrief();
+		}
+	}
+
 	/** 16:05 KST weekdays: after KRX close price is finalized, generates daily brief and pushes to Discord. */
 	@Scheduled(cron = "${portfolio.schedule.daily-brief:0 5 16 * * MON-FRI}", zone = SEOUL)
 	public void generateDailyBrief() {

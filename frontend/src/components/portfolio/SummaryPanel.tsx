@@ -75,12 +75,17 @@ type SummaryPanelProps = {
   onStart: () => void;
   onRecord: () => void;
   onCreateAlert?: (instrumentId: number) => void;
+  onAskCoach?: (prompt?: string) => void;
+  onOpenBriefings?: () => void;
 };
 
-export function SummaryPanel({ onStart, onRecord, onCreateAlert }: SummaryPanelProps) {
+const loadLatestReports = () => portfolioApi.getAiReports();
+
+export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onOpenBriefings }: SummaryPanelProps) {
   const [range, setRange] = useState<HistoryRange>("1Y");
   const [donutView, setDonutView] = useState<DonutView>("group");
   const [insightInstrumentId, setInsightInstrumentId] = useState<number | null>(null);
+  const { data: recentReports } = usePortfolioResource(loadLatestReports);
   const loadDashboard = useCallback(async () => {
     const [dashboard, integrations] = await Promise.all([portfolioApi.getDashboard(range), portfolioApi.getIntegrations()]);
     return { ...dashboard, integrations };
@@ -178,6 +183,43 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert }: SummaryPanelP
       </div>
       {error ? <FormMessage error={`갱신하지 못해 이전 값을 표시합니다. ${error}`} /> : null}
       <FormMessage error={syncFeedback.error} success={syncFeedback.success} />
+
+      {(() => {
+        const latestBrief = recentReports?.find((r) => r.status === "READY" && r.headline);
+        if (!latestBrief && !onAskCoach) return null;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300/20 bg-emerald-300/[0.05] px-4 py-3 text-xs">
+            <div className="min-w-0">
+              <span className="font-semibold text-emerald-200">
+                {latestBrief?.reportType === "MORNING_BRIEF" ? "🌅 최근 모닝 브리핑" : "💬 최근 코치 브리핑"}
+              </span>
+              <p className="mt-0.5 truncate text-sm text-zinc-100">
+                {latestBrief?.headline ?? "내 ISA · 퇴직연금 비중과 손실 종목 대응을 전담 AI 코치 팝업에서 바로 상담해 보세요."}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap gap-2">
+              {latestBrief && onOpenBriefings ? (
+                <button
+                  type="button"
+                  onClick={onOpenBriefings}
+                  className="rounded-md border border-white/10 px-2.5 py-1.5 text-zinc-200 hover:bg-white/[0.06]"
+                >
+                  브리핑 보기
+                </button>
+              ) : null}
+              {onAskCoach ? (
+                <button
+                  type="button"
+                  onClick={() => onAskCoach()}
+                  className="rounded-md border border-emerald-300/40 bg-emerald-300 px-3 py-1.5 font-semibold text-surface-950 hover:bg-emerald-200"
+                >
+                  💬 코치 팝업 열기
+                </button>
+              ) : null}
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="rounded-md border border-white/10 px-4 py-3 text-xs leading-6 text-zinc-400">
         <p>국내·미국 주식은 정규장 중 5분마다 수집합니다. 최근 시세 저장 {collectedTime(data.freshness.latestCollectedAt)}.</p>
@@ -335,6 +377,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert }: SummaryPanelP
           instrumentId={insightInstrumentId}
           onClose={() => setInsightInstrumentId(null)}
           onCreateAlert={(id) => onCreateAlert?.(id)}
+          onAskCoach={onAskCoach}
         />
       ) : null}
     </div>

@@ -288,7 +288,7 @@ export type NotificationLog = {
   sentAt: string;
 };
 
-export type ReportType = "DAILY_BRIEF" | "WEEKLY" | "ON_DEMAND";
+export type ReportType = "MORNING_BRIEF" | "DAILY_BRIEF" | "WEEKLY" | "ON_DEMAND";
 export type ReportStatus = "GENERATING" | "READY" | "FAILED";
 export type ReportDataSource = "TOSS_AND_KIS" | "KIS_ONLY";
 export type StructuredReportContent = {
@@ -313,6 +313,48 @@ export type AiReportSummary = {
 };
 export type AiReportDetail = AiReportSummary & {
   content: StructuredReportContent | null;
+};
+
+export type InvestorHorizon = "SHORT" | "MEDIUM" | "LONG";
+export type RiskTolerance = "CONSERVATIVE" | "BALANCED" | "AGGRESSIVE";
+export type AdvisorContextSummary = {
+  netWorthKrw: number;
+  usExposurePct: number | null;
+  dcTotalKrw: number;
+  dcRiskAssetPct: number | null;
+  dcSafeAssetPct: number | null;
+  dcRiskLimitWarning: boolean;
+  topHoldingName: string | null;
+  topHoldingWeightPct: number | null;
+};
+export type InvestorProfileInput = {
+  monthlyContributionKrw: number;
+  horizon: InvestorHorizon;
+  riskTolerance: RiskTolerance;
+  investmentGoal: string | null;
+};
+export type InvestorProfile = InvestorProfileInput & {
+  contextSummary: AdvisorContextSummary;
+};
+export type AdvisorThreadSummary = {
+  id: number;
+  title: string;
+  updatedAt: string;
+};
+export type AdvisorMessage = {
+  id: number;
+  role: "USER" | "ASSISTANT";
+  status: "READY" | "GENERATING" | "FAILED";
+  contentMarkdown: string;
+  modelName: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+};
+export type AdvisorThreadDetail = {
+  id: number;
+  title: string;
+  messages: AdvisorMessage[];
+  updatedAt: string;
 };
 
 function json(method: "POST" | "PUT", body: unknown): RequestInit {
@@ -377,4 +419,15 @@ export const portfolioApi = {
   generateAiReport: (type: ReportType = "ON_DEMAND", notifyDiscord = false) =>
     fetchJson<AiReportDetail>(`/portfolio/reports/generate?type=${type}&notifyDiscord=${notifyDiscord}`, { method: "POST" }),
   deleteAiReport: (id: number) => sendRequest(`/portfolio/reports/${id}`, { method: "DELETE" }),
+
+  getAdvisorProfile: () => fetchJson<InvestorProfile>("/portfolio/advisor/profile"),
+  updateAdvisorProfile: (input: InvestorProfileInput) =>
+    fetchJson<InvestorProfile>("/portfolio/advisor/profile", json("PUT", input)),
+  getAdvisorThreads: () => fetchJson<AdvisorThreadSummary[]>("/portfolio/advisor/threads"),
+  getAdvisorThread: (id: number) => fetchJson<AdvisorThreadDetail>(`/portfolio/advisor/threads/${id}`),
+  deleteAdvisorThread: (id: number) => sendRequest(`/portfolio/advisor/threads/${id}`, { method: "DELETE" }),
+  askAdvisor: (input: { threadId: number | null; question: string }) =>
+    fetchJson<AdvisorThreadDetail>("/portfolio/advisor/ask", json("POST", input)),
+  shareAdvisorMessageToDiscord: (messageId: number) =>
+    fetchJson<NotificationLog>(`/portfolio/advisor/messages/${messageId}/share-discord`, { method: "POST" }),
 };

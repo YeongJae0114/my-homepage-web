@@ -21,7 +21,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class AiReport {
 
-	public enum ReportType { DAILY_BRIEF, WEEKLY, ON_DEMAND }
+	public enum ReportType { MORNING_BRIEF, DAILY_BRIEF, WEEKLY, ON_DEMAND }
 
 	public enum ReportStatus { GENERATING, READY, FAILED }
 
