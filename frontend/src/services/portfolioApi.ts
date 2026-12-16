@@ -182,7 +182,13 @@ export type Dashboard = {
   calculatedAt: string;
 };
 export type SourceStatus = { configured: boolean; lastRunAt: string | null; lastResult: string | null };
-export type Integrations = { kis: SourceStatus; kexim: SourceStatus };
+export type Integrations = {
+  kis: SourceStatus;
+  kexim: SourceStatus;
+  toss?: SourceStatus | null;
+  gemini?: SourceStatus | null;
+  discord?: SourceStatus | null;
+};
 export type PriceSyncScope = "ALL" | "KR" | "US";
 export type SyncFailure = { instrumentId: number; symbol: string; name: string; reason: string };
 export type PriceSyncResult = {
@@ -202,6 +208,111 @@ export type FxSyncResult = {
   skippedManualCount: number;
   message: string;
   syncedAt: string;
+};
+
+export type CandleMetrics = {
+  latestClose: number | null;
+  return1dPct: number | null;
+  return5dPct: number | null;
+  return20dPct: number | null;
+  return60dPct: number | null;
+  ma20: number | null;
+  ma20DisparityPct: number | null;
+  high60d: number | null;
+  low60d: number | null;
+  drawdownFromHigh60dPct: number | null;
+  volumeRatio20d: number | null;
+};
+export type InvestorFlow = {
+  date: string | null;
+  foreignerNetBuy: number | null;
+  institutionNetBuy: number | null;
+  individualNetBuy: number | null;
+};
+export type CandlePoint = {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+};
+export type InstrumentInsight = {
+  instrumentId: number;
+  symbol: string;
+  name: string;
+  market: Market;
+  tradingCurrency: string;
+  source: "TOSS" | "STORED_PRICES" | string;
+  holdingQuantity: number | null;
+  avgBuyPriceLocal: number | null;
+  returnFromAvgPct: number | null;
+  metrics: CandleMetrics | null;
+  warnings: string[];
+  investorFlow: InvestorFlow | null;
+  candles: CandlePoint[];
+  fetchedAt: string;
+};
+
+export type AlertRuleType =
+  | "PRICE_ABOVE"
+  | "PRICE_BELOW"
+  | "DAILY_CHANGE_PCT"
+  | "RETURN_RATE_ABOVE"
+  | "RETURN_RATE_BELOW";
+export type AlertRuleInput = {
+  instrumentId: number | null;
+  ruleType: AlertRuleType;
+  thresholdValue: number;
+  oneShot: boolean;
+  cooldownMinutes: number;
+  enabled: boolean;
+  memo: string | null;
+};
+export type AlertRule = AlertRuleInput & {
+  id: number;
+  instrumentSymbol: string | null;
+  instrumentName: string | null;
+  lastTriggeredAt: string | null;
+};
+export type NotificationLog = {
+  id: number;
+  channel: "DISCORD";
+  eventType: string;
+  alertRuleId: number | null;
+  reportId: number | null;
+  title: string;
+  bodyPreview: string | null;
+  status: "SENT" | "FAILED" | "SUPPRESSED";
+  errorMessage: string | null;
+  sentAt: string;
+};
+
+export type ReportType = "DAILY_BRIEF" | "WEEKLY" | "ON_DEMAND";
+export type ReportStatus = "GENERATING" | "READY" | "FAILED";
+export type ReportDataSource = "TOSS_AND_KIS" | "KIS_ONLY";
+export type StructuredReportContent = {
+  headline: string;
+  overallSummary: string;
+  marketContext: string;
+  riskAlerts: { severity: string; title: string; detail: string }[];
+  holdingAnalyses: { symbol: string; name: string; stance: string; summary: string; watchPoint: string }[];
+  actionChecklist: string[];
+};
+export type AiReportSummary = {
+  id: number;
+  reportDate: string;
+  reportType: ReportType;
+  status: ReportStatus;
+  modelName: string;
+  marketDataSource: ReportDataSource;
+  headline: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  completedAt: string | null;
+};
+export type AiReportDetail = AiReportSummary & {
+  content: StructuredReportContent | null;
 };
 
 function json(method: "POST" | "PUT", body: unknown): RequestInit {
@@ -251,4 +362,19 @@ export const portfolioApi = {
     fetchJson<FxSyncResult>(`/portfolio/fx-rates/sync?force=${force}`, { method: "POST" }),
   captureSnapshot: () => fetchJson<{ snapshotDate: string; netWorth: number }>("/portfolio/snapshots", { method: "POST" }),
   getIntegrations: () => fetchJson<Integrations>("/portfolio/integrations"),
+
+  getInstrumentInsight: (instrumentId: number) => fetchJson<InstrumentInsight>(`/portfolio/instruments/${instrumentId}/insight`),
+
+  getAlerts: () => fetchJson<AlertRule[]>("/portfolio/alerts"),
+  createAlert: (input: AlertRuleInput) => fetchJson<AlertRule>("/portfolio/alerts", json("POST", input)),
+  updateAlert: (id: number, input: AlertRuleInput) => fetchJson<AlertRule>(`/portfolio/alerts/${id}`, json("PUT", input)),
+  deleteAlert: (id: number) => sendRequest(`/portfolio/alerts/${id}`, { method: "DELETE" }),
+  getNotificationLogs: () => fetchJson<NotificationLog[]>("/portfolio/notifications/logs"),
+  sendTestNotification: () => fetchJson<NotificationLog>("/portfolio/notifications/test", { method: "POST" }),
+
+  getAiReports: () => fetchJson<AiReportSummary[]>("/portfolio/reports"),
+  getAiReport: (id: number) => fetchJson<AiReportDetail>(`/portfolio/reports/${id}`),
+  generateAiReport: (type: ReportType = "ON_DEMAND", notifyDiscord = false) =>
+    fetchJson<AiReportDetail>(`/portfolio/reports/generate?type=${type}&notifyDiscord=${notifyDiscord}`, { method: "POST" }),
+  deleteAiReport: (id: number) => sendRequest(`/portfolio/reports/${id}`, { method: "DELETE" }),
 };

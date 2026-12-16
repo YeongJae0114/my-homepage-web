@@ -222,9 +222,12 @@ export function MarketDataPanel() {
               ))}
             </ul>
           ) : null}
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <IntegrationLine name="KIS 시세" status={integrations?.kis} />
             <IntegrationLine name="수출입은행 환율" status={integrations?.kexim} />
+            <IntegrationLine name="토스 종목정보·캔들" status={integrations?.toss ?? undefined} />
+            <IntegrationLine name="Gemini AI 리포트" status={integrations?.gemini ?? undefined} />
+            <IntegrationLine name="Discord 모바일 알림" status={integrations?.discord ?? undefined} />
           </div>
         </div>
       </Panel>

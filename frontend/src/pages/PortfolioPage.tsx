@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Container } from "../components/common/Container";
 import { AccountsPanel } from "../components/portfolio/AccountsPanel";
+import { AiReportPanel } from "../components/portfolio/AiReportPanel";
+import { AlertsPanel } from "../components/portfolio/AlertsPanel";
 import { InstrumentsPanel } from "../components/portfolio/InstrumentsPanel";
 import { MarketDataPanel } from "../components/portfolio/MarketDataPanel";
 import { SummaryPanel } from "../components/portfolio/SummaryPanel";
@@ -12,6 +14,8 @@ import { cn } from "../utils/cn";
 
 const tabs = [
   { id: "summary", label: "요약" },
+  { id: "reports", label: "AI 리포트" },
+  { id: "alerts", label: "알림" },
   { id: "transactions", label: "거래 입력" },
   { id: "accounts", label: "계좌" },
   { id: "instruments", label: "종목" },
@@ -20,12 +24,12 @@ const tabs = [
 
 type TabId = (typeof tabs)[number]["id"];
 
-/** Owner-only. Charts arrive with the dashboard step; this page already covers every input. */
 export function PortfolioPage() {
   const { refresh } = useOwner();
   const navigate = useNavigate();
   const [tab, setTab] = useState<TabId>("summary");
   const [transactionAccountId, setTransactionAccountId] = useState<number | null>(null);
+  const [alertInstrumentId, setAlertInstrumentId] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   async function handleLogout() {
@@ -41,6 +45,11 @@ export function PortfolioPage() {
   function openTransactions(accountId: number | null) {
     setTransactionAccountId(accountId);
     setTab("transactions");
+  }
+
+  function openAlerts(instrumentId: number) {
+    setAlertInstrumentId(instrumentId);
+    setTab("alerts");
   }
 
   return (
@@ -78,7 +87,15 @@ export function PortfolioPage() {
         ))}
       </nav>
 
-      {tab === "summary" ? <SummaryPanel onStart={() => setTab("accounts")} onRecord={() => openTransactions(null)} /> : null}
+      {tab === "summary" ? (
+        <SummaryPanel
+          onStart={() => setTab("accounts")}
+          onRecord={() => openTransactions(null)}
+          onCreateAlert={openAlerts}
+        />
+      ) : null}
+      {tab === "reports" ? <AiReportPanel /> : null}
+      {tab === "alerts" ? <AlertsPanel initialInstrumentId={alertInstrumentId} /> : null}
       {tab === "transactions" ? <TransactionsPanel initialAccountId={transactionAccountId} /> : null}
       {tab === "accounts" ? <AccountsPanel onAddTransaction={openTransactions} /> : null}
       {tab === "instruments" ? <InstrumentsPanel /> : null}

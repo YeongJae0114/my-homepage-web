@@ -15,6 +15,7 @@ import {
   regionLabels,
 } from "./labels";
 import { EmptyState, FormMessage, Panel } from "./fields";
+import { InstrumentInsightModal } from "./InstrumentInsightModal";
 
 function collectedTime(value: string | null) {
   if (!value) return "없음";
@@ -73,11 +74,13 @@ function SegmentedControl<T extends string>({ options, value, onChange }: { opti
 type SummaryPanelProps = {
   onStart: () => void;
   onRecord: () => void;
+  onCreateAlert?: (instrumentId: number) => void;
 };
 
-export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
+export function SummaryPanel({ onStart, onRecord, onCreateAlert }: SummaryPanelProps) {
   const [range, setRange] = useState<HistoryRange>("1Y");
   const [donutView, setDonutView] = useState<DonutView>("group");
+  const [insightInstrumentId, setInsightInstrumentId] = useState<number | null>(null);
   const loadDashboard = useCallback(async () => {
     const [dashboard, integrations] = await Promise.all([portfolioApi.getDashboard(range), portfolioApi.getIntegrations()]);
     return { ...dashboard, integrations };
@@ -242,7 +245,7 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
         </Panel>
       </div>
 
-      <Panel title="보유 종목" description="평가손익: 상승 빨강 · 하락 파랑. 해외 종목은 주가·환율 효과로 나눠 표시합니다.">
+      <Panel title="보유 종목" description="종목명을 클릭하면 60일 가격 추이·내 평단선·정량 지표·유의사항을 확인할 수 있습니다. 평가손익: 상승 빨강 · 하락 파랑.">
         {data.holdings.length === 0 ? (
           <EmptyState>보유 종목이 없습니다.</EmptyState>
         ) : (
@@ -263,7 +266,13 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
                 {data.holdings.map((holding) => (
                   <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
                     <td className="py-2 pr-3 text-zinc-100">
-                      {holding.name}
+                      <button
+                        type="button"
+                        onClick={() => setInsightInstrumentId(holding.instrumentId)}
+                        className="text-left font-medium text-zinc-100 underline decoration-white/20 underline-offset-4 transition hover:text-cyan-200 hover:decoration-cyan-300"
+                      >
+                        {holding.name}
+                      </button>
                       <span className="block font-mono text-xs text-zinc-500">
                         {holding.symbol}
                         {holding.priceStale ? <span className="ml-1 text-amber-300">{holding.priceDate ? "수집 지연·오래된 시세" : "시세 없음 · 기준가 평가"}</span> : null}
@@ -320,6 +329,13 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
             ))}
           </ul>
         </Panel>
+      ) : null}
+      {insightInstrumentId != null ? (
+        <InstrumentInsightModal
+          instrumentId={insightInstrumentId}
+          onClose={() => setInsightInstrumentId(null)}
+          onCreateAlert={(id) => onCreateAlert?.(id)}
+        />
       ) : null}
     </div>
   );
