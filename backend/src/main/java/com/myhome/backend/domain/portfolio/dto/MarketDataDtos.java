@@ -20,6 +20,8 @@ public final class MarketDataDtos {
 	public record OpeningBasis(BigDecimal price, BigDecimal fxRate) {
 	}
 
+	public enum PriceSyncScope { ALL, KR, US }
+
 	/** Manual close prices for one date (trading currency). Manual rows win over collected ones. */
 	public record PriceInputRequest(@NotNull LocalDate date, @NotEmpty List<@Valid PriceItem> items) {
 	}
@@ -59,5 +61,30 @@ public final class MarketDataDtos {
 	}
 
 	public record SourceStatus(boolean configured, OffsetDateTime lastRunAt, String lastResult) {
+	}
+
+	public record SyncFailure(Long instrumentId, String symbol, String name, String reason) {
+	}
+
+	public record PriceSyncResponse(
+			PriceSyncScope scope,
+			int targetCount,
+			int savedCount,
+			int skippedManualCount,
+			int failedCount,
+			boolean timedOut,
+			List<SyncFailure> failures,
+			OffsetDateTime syncedAt
+	) {
+	}
+
+	public record FxSyncResponse(
+			LocalDate rateDate,
+			int targetCount,
+			int savedCount,
+			int skippedManualCount,
+			String message,
+			OffsetDateTime syncedAt
+	) {
 	}
 }

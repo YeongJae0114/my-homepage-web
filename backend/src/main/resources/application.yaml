@@ -68,6 +68,7 @@ monitoring:
 # portfolio.schedule.us-intraday uses New York time; kr-prices, us-prices, fx and snapshot use KST.
 portfolio:
   request-timeout: ${PORTFOLIO_REQUEST_TIMEOUT:5s}
+  sync-deadline: ${PORTFOLIO_SYNC_DEADLINE:15s}
   kis:
     base-url: ${KIS_BASE_URL:https://openapi.koreainvestment.com:9443}
     app-key: ${KIS_APP_KEY:}

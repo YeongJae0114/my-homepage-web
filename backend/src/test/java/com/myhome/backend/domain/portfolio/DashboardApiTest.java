@@ -156,6 +156,13 @@ class DashboardApiTest {
 				.andExpect(jsonPath("$.kis.configured").value(false))
 				.andExpect(jsonPath("$.kis.lastResult").value("키 미설정: 수집 건너뜀"))
 				.andExpect(jsonPath("$.kexim.configured").value(false));
+
+		mockMvc.perform(post("/api/portfolio/prices/sync").with(csrf()))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("KIS")));
+		mockMvc.perform(post("/api/portfolio/fx-rates/sync").with(csrf()))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("환율")));
 	}
 
 	private long create(String path, String body) throws Exception {

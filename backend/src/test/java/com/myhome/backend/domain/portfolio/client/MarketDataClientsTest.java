@@ -10,15 +10,23 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.queryParam;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
@@ -57,6 +65,94 @@ class MarketDataClientsTest {
 		assertThat(client.fetchDomesticPrice("069500")).isEqualByComparingTo("35250");
 		assertThat(client.fetchOverseasPrice(Market.NASDAQ, "AAPL")).isEqualByComparingTo("190.12");
 		server.verify(); // the second quote reused the cached token
+	}
+
+	@Test
+	void kisReusesPersistedTokenAcrossRestartsAndInvalidatesOnKeyChange() {
+		Clock clock = Clock.fixed(Instant.parse("2026-12-16T02:00:00Z"), ZoneOffset.UTC);
+		MapTokenStore store = new MapTokenStore();
+		String key1Fingerprint = KisClient.fingerprint("https://kis.test", "app-key-1");
+		store.save(KisClient.PROVIDER_ID, new CachedToken(key1Fingerprint, "persisted-token", clock.instant().plusSeconds(7200)));
+
+		// First client (simulating a freshly restarted container) must reuse the DB token without calling /oauth2/tokenP.
+		RestClient.Builder builder1 = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server1 = MockRestServiceServer.bindTo(builder1).build();
+		server1.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andExpect(header("authorization", "Bearer persisted-token"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"stck_prpr":"21450"}}""", MediaType.APPLICATION_JSON));
+
+		KisClient restarted = new KisClient(
+				new PortfolioProperties.Kis("https://kis.test", "app-key-1", "secret-1"),
+				builder1.build(), store, clock);
+		assertThat(restarted.fetchDomesticPrice("360750")).isEqualByComparingTo("21450");
+		server1.verify();
+
+		// Rotating the appKey invalidates the cached fingerprint and triggers a fresh token issuance.
+		RestClient.Builder builder2 = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server2 = MockRestServiceServer.bindTo(builder2).build();
+		server2.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andExpect(jsonPath("$.appkey").value("app-key-2"))
+				.andRespond(withSuccess("""
+						{"access_token":"rotated-token","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server2.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andExpect(header("authorization", "Bearer rotated-token"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"stck_prpr":"21500"}}""", MediaType.APPLICATION_JSON));
+
+		KisClient rotated = new KisClient(
+				new PortfolioProperties.Kis("https://kis.test", "app-key-2", "secret-2"),
+				builder2.build(), store, clock);
+		assertThat(rotated.fetchDomesticPrice("360750")).isEqualByComparingTo("21500");
+		assertThat(store.find(KisClient.PROVIDER_ID)).get()
+				.extracting(CachedToken::accessToken)
+				.isEqualTo("rotated-token");
+		server2.verify();
+	}
+
+	@Test
+	void kisReissuesTokenOnceOnExpiredErrorCodeOrUnauthorized() {
+		Clock clock = Clock.fixed(Instant.parse("2026-12-16T02:00:00Z"), ZoneOffset.UTC);
+		MapTokenStore store = new MapTokenStore();
+		String fp = KisClient.fingerprint("https://kis.test", "app-key");
+		store.save(KisClient.PROVIDER_ID, new CachedToken(fp, "stale-token", clock.instant().plusSeconds(7200)));
+
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		// 1st attempt returns KIS HTTP 500 with EGW00123 expired token error body
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andExpect(header("authorization", "Bearer stale-token"))
+				.andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("""
+								{"rt_cd":"1","msg_cd":"EGW00123","msg1":"기간이 만료된 token 입니다."}"""));
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"fresh-token","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andExpect(header("authorization", "Bearer fresh-token"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"stck_prpr":"36100"}}""", MediaType.APPLICATION_JSON));
+
+		// Also verify HTTP 401 on overseas quote triggers a single reissue + retry
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/price")))
+				.andExpect(header("authorization", "Bearer fresh-token"))
+				.andRespond(withStatus(HttpStatus.UNAUTHORIZED));
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"fresh-token-2","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/price")))
+				.andExpect(header("authorization", "Bearer fresh-token-2"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"last":"225.40"}}""", MediaType.APPLICATION_JSON));
+
+		KisClient client = new KisClient(
+				new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"),
+				builder.build(), store, clock);
+
+		assertThat(client.fetchDomesticPrice("069500")).isEqualByComparingTo("36100");
+		assertThat(client.fetchOverseasPrice(Market.NASDAQ, "AAPL")).isEqualByComparingTo("225.40");
+		server.verify();
 	}
 
 	@Test
@@ -105,5 +201,24 @@ class MarketDataClientsTest {
 
 	private static KeximFxClient keximClient(RestClient.Builder builder) {
 		return new KeximFxClient(new PortfolioProperties.Kexim("https://kexim.test", "secret-key"), builder.build());
+	}
+
+	private static final class MapTokenStore implements KisTokenStore {
+		private final Map<String, CachedToken> tokens = new HashMap<>();
+
+		@Override
+		public Optional<CachedToken> find(String provider) {
+			return Optional.ofNullable(tokens.get(provider));
+		}
+
+		@Override
+		public void save(String provider, CachedToken token) {
+			tokens.put(provider, token);
+		}
+
+		@Override
+		public void delete(String provider) {
+			tokens.remove(provider);
+		}
 	}
 }

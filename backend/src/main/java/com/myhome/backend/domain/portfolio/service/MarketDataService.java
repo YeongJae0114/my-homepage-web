@@ -21,6 +21,7 @@ public interface MarketDataService {
 
 	IntegrationsResponse getIntegrations();
 
+	/** Reference price and FX for starting to track an existing holding from today. */
 	OpeningBasis openingBasis(Instrument instrument);
 
 	/** Held instruments that collectors should price: KIS-sourced, active, quantity > 0. */
@@ -29,7 +30,15 @@ public interface MarketDataService {
 	Set<String> heldForeignCurrencies();
 
 	/** Returns false when a MANUAL row already exists for that day (the owner's value wins). */
-	boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized);
+	default boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized) {
+		return recordCollectedPrice(instrumentId, date, closePrice, finalized, false);
+	}
 
-	boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw);
+	boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized, boolean force);
+
+	default boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw) {
+		return recordCollectedFx(currency, date, rateToKrw, false);
+	}
+
+	boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw, boolean force);
 }

@@ -33,7 +33,7 @@ public class KeximFxClient {
 	public KeximFxClient(PortfolioProperties properties) {
 		this(properties.kexim(), RestClient.builder()
 				.baseUrl(properties.kexim().baseUrl())
-				.requestFactory(timeouts(properties.requestTimeout()))
+				.requestFactory(timeouts(properties.effectiveRequestTimeout()))
 				.build());
 	}
 

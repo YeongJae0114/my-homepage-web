@@ -1,0 +1,215 @@
+package com.myhome.backend.domain.portfolio.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
+import com.myhome.backend.domain.portfolio.client.KeximFxClient;
+import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
+import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
+import com.myhome.backend.domain.portfolio.entity.Instrument.InstrumentType;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.Instrument.PriceSource;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
+import com.myhome.backend.domain.portfolio.entity.Instrument.TaxType;
+import com.myhome.backend.domain.portfolio.service.MarketDataSyncServiceImpl.TradingSession;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
+
+class MarketDataSyncServiceTest {
+
+	private static final PortfolioProperties PROPERTIES = new PortfolioProperties(
+			Duration.ofSeconds(5),
+			Duration.ofSeconds(15),
+			new PortfolioProperties.Kis("https://kis.test", "key", "secret"),
+			new PortfolioProperties.Kexim("https://kexim.test", "key"));
+
+	@Test
+	void clampsTradingDatesForWeekendsAndPreMarketHours() {
+		// Saturday 2026-12-19 12:00 KST -> Friday 2026-12-18 (finalized)
+		Instant satKst = ZonedDateTime.parse("2026-12-19T12:00:00+09:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.domesticSession(satKst))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 18), true));
+
+		// Wednesday 2026-12-16 14:00 KST (= 00:00 EST in NY, before US market opens)
+		Instant wedAfternoonKst = ZonedDateTime.parse("2026-12-16T14:00:00+09:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.domesticSession(wedAfternoonKst))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 16), false));
+		assertThat(MarketDataSyncServiceImpl.usSession(wedAfternoonKst))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 15), true));
+
+		// Wednesday 2026-12-16 15:40 KST -> KRX close finalized
+		Instant wedCloseKst = ZonedDateTime.parse("2026-12-16T15:40:00+09:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.domesticSession(wedCloseKst))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 16), true));
+
+		// Monday 2026-12-14 08:00 EST (pre-open) -> Friday 2026-12-11 (finalized)
+		Instant monPreOpenNy = ZonedDateTime.parse("2026-12-14T08:00:00-05:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.usSession(monPreOpenNy))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 11), true));
+
+		// Monday 2026-12-14 11:00 EST (intraday) -> Monday 2026-12-14 (not finalized)
+		Instant monIntradayNy = ZonedDateTime.parse("2026-12-14T11:00:00-05:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.usSession(monIntradayNy))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 14), false));
+	}
+
+	@Test
+	void onDemandPriceSyncRecordsResultsProtectsManualRowsAndCapturesFailures() {
+		KisClient kisClient = mock(KisClient.class);
+		KeximFxClient keximClient = mock(KeximFxClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		IntegrationStatus status = new IntegrationStatus();
+		Clock clock = Clock.fixed(ZonedDateTime.parse("2026-12-16T14:00:00+09:00").toInstant(), ZoneOffset.UTC);
+
+		Instrument kodex = instrument(1L, "069500", "KODEX 200", Market.KRX);
+		Instrument tiger = instrument(2L, "360750", "TIGER S&P500", Market.KRX);
+		Instrument apple = instrument(3L, "AAPL", "Apple", Market.NASDAQ);
+
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(marketDataService.collectionTargets(true)).thenReturn(List.of(kodex, tiger));
+		when(marketDataService.collectionTargets(false)).thenReturn(List.of(apple));
+		when(kisClient.fetchDomesticPrice("069500")).thenReturn(new BigDecimal("35000"));
+		when(kisClient.fetchDomesticPrice("360750")).thenThrow(new IllegalStateException("KIS 360750: 조회 오류"));
+		when(kisClient.fetchOverseasPrice(Market.NASDAQ, "AAPL")).thenReturn(new BigDecimal("230.50"));
+
+		when(marketDataService.recordCollectedPrice(1L, LocalDate.of(2026, 12, 16), new BigDecimal("35000"), false, false))
+				.thenReturn(true);
+		when(marketDataService.recordCollectedPrice(3L, LocalDate.of(2026, 12, 15), new BigDecimal("230.50"), true, false))
+				.thenReturn(false); // manual row kept
+
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(
+				kisClient, keximClient, marketDataService, status, PROPERTIES, clock, 0L);
+
+		PriceSyncResponse response = service.syncPricesOnDemand(PriceSyncScope.ALL, false);
+
+		assertThat(response.targetCount()).isEqualTo(3);
+		assertThat(response.savedCount()).isEqualTo(1);
+		assertThat(response.skippedManualCount()).isEqualTo(1);
+		assertThat(response.failedCount()).isEqualTo(1);
+		assertThat(response.timedOut()).isFalse();
+		assertThat(response.failures()).hasSize(1);
+		assertThat(response.failures().get(0).symbol()).isEqualTo("360750");
+	}
+
+	@Test
+	void onDemandFxSyncWalksBackToLatestPublishedBusinessDay() {
+		KisClient kisClient = mock(KisClient.class);
+		KeximFxClient keximClient = mock(KeximFxClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		IntegrationStatus status = new IntegrationStatus();
+		// Saturday 2026-12-19 10:00 KST -> clamps to Fri 12-18 (empty holiday), falls back to Thu 12-17
+		Clock clock = Clock.fixed(ZonedDateTime.parse("2026-12-19T10:00:00+09:00").toInstant(), ZoneOffset.UTC);
+
+		when(keximClient.isConfigured()).thenReturn(true);
+		when(marketDataService.heldForeignCurrencies()).thenReturn(Set.of("USD"));
+		when(keximClient.fetchRates(LocalDate.of(2026, 12, 18))).thenReturn(Map.of());
+		when(keximClient.fetchRates(LocalDate.of(2026, 12, 17))).thenReturn(Map.of("USD", new BigDecimal("1410.50")));
+		when(marketDataService.recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), false))
+				.thenReturn(true);
+
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(
+				kisClient, keximClient, marketDataService, status, PROPERTIES, clock, 0L);
+
+		FxSyncResponse response = service.syncFxRatesOnDemand(false);
+
+		assertThat(response.rateDate()).isEqualTo(LocalDate.of(2026, 12, 17));
+		assertThat(response.savedCount()).isEqualTo(1);
+		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), false);
+	}
+
+	@Test
+	void rejectsUnconfiguredAndConcurrentOnDemandSyncs() throws Exception {
+		KisClient kisClient = mock(KisClient.class);
+		KeximFxClient keximClient = mock(KeximFxClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		IntegrationStatus status = new IntegrationStatus();
+		Clock clock = Clock.fixed(ZonedDateTime.parse("2026-12-16T14:00:00+09:00").toInstant(), ZoneOffset.UTC);
+
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(
+				kisClient, keximClient, marketDataService, status, PROPERTIES, clock, 0L);
+
+		when(kisClient.isConfigured()).thenReturn(false);
+		assertThatThrownBy(() -> service.syncPricesOnDemand(PriceSyncScope.ALL, false))
+				.isInstanceOf(ResponseStatusException.class)
+				.extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
+				.isEqualTo(HttpStatus.BAD_REQUEST);
+
+		// Concurrent execution returns 409 Conflict
+		when(kisClient.isConfigured()).thenReturn(true);
+		Instrument kodex = instrument(1L, "069500", "KODEX 200", Market.KRX);
+		when(marketDataService.collectionTargets(true)).thenReturn(List.of(kodex));
+		when(marketDataService.collectionTargets(false)).thenReturn(List.of());
+		CountDownLatch entered = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		when(kisClient.fetchDomesticPrice("069500")).thenAnswer(invocation -> {
+			entered.countDown();
+			release.await(5, TimeUnit.SECONDS);
+			return new BigDecimal("35000");
+		});
+		when(marketDataService.recordCollectedPrice(eq(1L), any(), any(), anyBoolean(), eq(false))).thenReturn(true);
+
+		ExecutorService executor = Executors.newSingleThreadExecutor();
+		try {
+			Future<PriceSyncResponse> first = executor.submit(() -> service.syncPricesOnDemand(PriceSyncScope.KR, false));
+			assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+
+			assertThatThrownBy(() -> service.syncPricesOnDemand(PriceSyncScope.KR, false))
+					.isInstanceOf(ResponseStatusException.class)
+					.extracting(ex -> ((ResponseStatusException) ex).getStatusCode())
+					.isEqualTo(HttpStatus.CONFLICT);
+
+			release.countDown();
+			assertThat(first.get(5, TimeUnit.SECONDS).savedCount()).isEqualTo(1);
+		} finally {
+			release.countDown();
+			executor.shutdownNow();
+		}
+	}
+
+	private static Instrument instrument(Long id, String symbol, String name, Market market) {
+		Instrument entity = Instrument.builder()
+				.symbol(symbol)
+				.name(name)
+				.market(market)
+				.tradingCurrency(market == Market.KRX ? "KRW" : "USD")
+				.instrumentType(InstrumentType.ETF)
+				.underlyingAssetClass(AssetClass.EQUITY)
+				.exposureRegion(market == Market.KRX ? Region.KR : Region.US)
+				.fxHedged(false)
+				.taxType(TaxType.DOMESTIC_EQUITY_ETF)
+				.priceSource(PriceSource.KIS)
+				.active(true)
+				.build();
+		ReflectionTestUtils.setField(entity, "id", id);
+		return entity;
+	}
+}

@@ -16,8 +16,8 @@ import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.entity.Instrument.PriceSource;
 import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import com.myhome.backend.domain.portfolio.entity.Price;
-import com.myhome.backend.domain.portfolio.repository.FxRateRepository;
 import com.myhome.backend.domain.portfolio.repository.AccountRepository;
+import com.myhome.backend.domain.portfolio.repository.FxRateRepository;
 import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
 import com.myhome.backend.domain.portfolio.repository.PriceRepository;
@@ -57,7 +57,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public void savePrices(PriceInputRequest request) {
 		accountRepository.lockAllForLedgerWrite();
 		rejectFutureDate(request.date());
-		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime now = LocalDateTime.now(ZONE);
 		for (PriceItem item : request.items()) {
 			if (!instrumentRepository.existsById(item.instrumentId())) {
 				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "종목을 찾을 수 없습니다 (#%d)".formatted(item.instrumentId()));
@@ -74,7 +74,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public void saveFxRates(FxInputRequest request) {
 		accountRepository.lockAllForLedgerWrite();
 		rejectFutureDate(request.date());
-		LocalDateTime now = LocalDateTime.now();
+		LocalDateTime now = LocalDateTime.now(ZONE);
 		for (FxItem item : request.items()) {
 			if ("KRW".equals(item.currency())) {
 				throw new LedgerValidationException("KRW 환율은 입력할 필요가 없습니다");
@@ -119,7 +119,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 						: kisClient.fetchOverseasPrice(instrument.getMarket(), instrument.getSymbol());
 				ZonedDateTime marketNow = ZonedDateTime.now(PortfolioMarketHours.zone(instrument.getMarket()));
 				recordCollectedPrice(instrument.getId(), marketNow.toLocalDate(), price,
-						PortfolioMarketHours.afterClose(instrument.getMarket(), marketNow));
+						PortfolioMarketHours.afterClose(instrument.getMarket(), marketNow), false);
 			} catch (RuntimeException exception) {
 				throw new LedgerValidationException("시세를 가져오지 못했습니다. 잠시 후 다시 시도하거나 시작 기준가를 직접 입력하세요");
 			}
@@ -132,7 +132,9 @@ public class MarketDataServiceImpl implements MarketDataService {
 			if (fx == null && keximFxClient.isConfigured()) {
 				try {
 					fx = keximFxClient.fetchRates(today).get(instrument.getTradingCurrency());
-					if (fx != null) recordCollectedFx(instrument.getTradingCurrency(), today, fx);
+					if (fx != null) {
+						recordCollectedFx(instrument.getTradingCurrency(), today, fx, false);
+					}
 				} catch (RuntimeException exception) {
 					throw new LedgerValidationException("환율을 가져오지 못했습니다. 시세·환율 탭에서 환율을 입력하세요");
 				}
@@ -166,28 +168,29 @@ public class MarketDataServiceImpl implements MarketDataService {
 
 	@Override
 	@Transactional
-	public boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized) {
+	public boolean recordCollectedPrice(
+			Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized, boolean force) {
 		accountRepository.lockAllForLedgerWrite();
 		Price price = priceRepository.findByInstrumentIdAndPriceDate(instrumentId, date)
 				.orElseGet(() -> new Price(instrumentId, date));
-		if (price.getSource() == MarketDataSource.MANUAL) {
+		if (!force && price.getSource() == MarketDataSource.MANUAL) {
 			return false;
 		}
-		price.record(closePrice, MarketDataSource.KIS, finalized, LocalDateTime.now());
+		price.record(closePrice, MarketDataSource.KIS, finalized, LocalDateTime.now(ZONE));
 		priceRepository.save(price);
 		return true;
 	}
 
 	@Override
 	@Transactional
-	public boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw) {
+	public boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw, boolean force) {
 		accountRepository.lockAllForLedgerWrite();
 		FxRate rate = fxRateRepository.findByCurrencyAndRateDate(currency, date)
 				.orElseGet(() -> new FxRate(currency, date));
-		if (rate.getSource() == MarketDataSource.MANUAL) {
+		if (!force && rate.getSource() == MarketDataSource.MANUAL) {
 			return false;
 		}
-		rate.record(rateToKrw, MarketDataSource.KEXIM, LocalDateTime.now());
+		rate.record(rateToKrw, MarketDataSource.KEXIM, LocalDateTime.now(ZONE));
 		fxRateRepository.save(rate);
 		return true;
 	}

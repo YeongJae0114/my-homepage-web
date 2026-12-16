@@ -2,30 +2,46 @@ package com.myhome.backend.domain.portfolio.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 
 /**
  * Korea Investment & Securities Open API, QUOTES ONLY.
  * The real-account app key can also place orders: this class deliberately has no order or balance calls.
  * Keys and tokens travel in headers only and are never logged.
- * Endpoint paths, TR IDs and field names follow the KIS developer docs; re-check them when the key is issued.
+ * Access tokens are cached in memory backed by PostgreSQL so container restarts reuse valid tokens,
+ * and expired/invalid token responses trigger at most one transparent reissue and retry.
  */
+@Slf4j
 @Component
 public class KisClient {
 
+	static final String PROVIDER_ID = "KIS";
 	private static final Duration TOKEN_REFRESH_MARGIN = Duration.ofMinutes(10);
+	private static final Set<String> TOKEN_ERROR_CODES = Set.of("EGW00123", "EGW00121");
 	private static final Map<Market, String> OVERSEAS_EXCHANGE = Map.of(
 			Market.NASDAQ, "NAS",
 			Market.NYSE, "NYS",
@@ -33,20 +49,29 @@ public class KisClient {
 
 	private final PortfolioProperties.Kis properties;
 	private final RestClient restClient;
-	private String accessToken;
-	private Instant tokenExpiresAt = Instant.MIN;
+	private final KisTokenStore tokenStore;
+	private final Clock clock;
+	private final String keyFingerprint;
+	private CachedToken cachedToken;
 
 	@Autowired
-	public KisClient(PortfolioProperties properties) {
+	public KisClient(PortfolioProperties properties, KisTokenStore tokenStore) {
 		this(properties.kis(), RestClient.builder()
 				.baseUrl(properties.kis().baseUrl())
-				.requestFactory(timeouts(properties.requestTimeout()))
-				.build());
+				.requestFactory(timeouts(properties.effectiveRequestTimeout()))
+				.build(), tokenStore, Clock.systemUTC());
 	}
 
 	KisClient(PortfolioProperties.Kis properties, RestClient restClient) {
+		this(properties, restClient, new InMemoryKisTokenStore(), Clock.systemUTC());
+	}
+
+	KisClient(PortfolioProperties.Kis properties, RestClient restClient, KisTokenStore tokenStore, Clock clock) {
 		this.properties = properties;
 		this.restClient = restClient;
+		this.tokenStore = tokenStore;
+		this.clock = clock;
+		this.keyFingerprint = fingerprint(properties.baseUrl(), properties.appKey());
 	}
 
 	public boolean isConfigured() {
@@ -55,15 +80,14 @@ public class KisClient {
 
 	/** Current (or, after the close, closing) price of a KRX stock or ETF. */
 	public BigDecimal fetchDomesticPrice(String symbol) {
-		QuoteResponse response = restClient.get()
+		return executeWithTokenRetry(symbol, "stck_prpr", () -> restClient.get()
 				.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/inquire-price")
 						.queryParam("FID_COND_MRKT_DIV_CODE", "J")
 						.queryParam("FID_INPUT_ISCD", symbol)
 						.build())
 				.headers(headers -> authorize(headers, "FHKST01010100"))
 				.retrieve()
-				.body(QuoteResponse.class);
-		return priceFrom(response, "stck_prpr", symbol);
+				.body(QuoteResponse.class));
 	}
 
 	/** Last price of a US-listed stock or ETF; after the US close this is the closing price. */
@@ -72,7 +96,7 @@ public class KisClient {
 		if (exchange == null) {
 			throw new IllegalArgumentException("Not an overseas market: " + market);
 		}
-		QuoteResponse response = restClient.get()
+		return executeWithTokenRetry(symbol, "last", () -> restClient.get()
 				.uri(uri -> uri.path("/uapi/overseas-price/v1/quotations/price")
 						.queryParam("AUTH", "")
 						.queryParam("EXCD", exchange)
@@ -80,8 +104,30 @@ public class KisClient {
 						.build())
 				.headers(headers -> authorize(headers, "HHDFS00000300"))
 				.retrieve()
-				.body(QuoteResponse.class);
-		return priceFrom(response, "last", symbol);
+				.body(QuoteResponse.class));
+	}
+
+	private BigDecimal executeWithTokenRetry(String symbol, String field, Supplier<QuoteResponse> call) {
+		for (int attempt = 0; attempt < 2; attempt++) {
+			try {
+				QuoteResponse response = call.get();
+				if (attempt == 0 && isTokenExpiredResponse(response)) {
+					log.info("KIS token expired/invalid ({}); reissuing once.", response.msgCd());
+					invalidateToken();
+					continue;
+				}
+				return priceFrom(response, field, symbol);
+			} catch (RestClientResponseException exception) {
+				if (attempt == 0 && isTokenExpiredError(exception)) {
+					log.info("KIS returned HTTP {} for token error; reissuing once.", exception.getStatusCode().value());
+					invalidateToken();
+					continue;
+				}
+				throw new IllegalStateException(
+						"KIS %s: HTTP %d".formatted(symbol, exception.getStatusCode().value()));
+			}
+		}
+		throw new IllegalStateException("KIS %s: token retry exhausted".formatted(symbol));
 	}
 
 	private void authorize(HttpHeaders headers, String trId) {
@@ -92,11 +138,23 @@ public class KisClient {
 		headers.set("custtype", "P");
 	}
 
-	/** Cached; reissued only shortly before expiry (KIS throttles frequent token issuance). */
+	/** Two-tier cache (memory -> DB -> OAuth2 reissue). Reissued only near expiry (KIS limits to 1/min). */
 	private synchronized String token() {
-		if (accessToken != null && Instant.now().isBefore(tokenExpiresAt.minus(TOKEN_REFRESH_MARGIN))) {
-			return accessToken;
+		Instant now = clock.instant();
+		if (isUsable(cachedToken, now)) {
+			return cachedToken.accessToken();
 		}
+
+		try {
+			Optional<CachedToken> stored = tokenStore.find(PROVIDER_ID);
+			if (stored.isPresent() && isUsable(stored.get(), now)) {
+				cachedToken = stored.get();
+				return cachedToken.accessToken();
+			}
+		} catch (RuntimeException exception) {
+			log.warn("Failed to read cached KIS token from store; falling back to fresh issuance: {}", exception.getMessage());
+		}
+
 		TokenResponse response = restClient.post()
 				.uri("/oauth2/tokenP")
 				.contentType(MediaType.APPLICATION_JSON)
@@ -109,9 +167,47 @@ public class KisClient {
 		if (response == null || !StringUtils.hasText(response.accessToken())) {
 			throw new IllegalStateException("KIS token response was empty");
 		}
-		accessToken = response.accessToken();
-		tokenExpiresAt = Instant.now().plusSeconds(response.expiresIn() == null ? 3600 : response.expiresIn());
-		return accessToken;
+		long expiresIn = response.expiresIn() == null ? 3600L : response.expiresIn();
+		CachedToken fresh = new CachedToken(keyFingerprint, response.accessToken(), now.plusSeconds(expiresIn));
+		cachedToken = fresh;
+		try {
+			tokenStore.save(PROVIDER_ID, fresh);
+		} catch (RuntimeException exception) {
+			log.warn("Failed to persist KIS token to store (continuing with in-memory token): {}", exception.getMessage());
+		}
+		return fresh.accessToken();
+	}
+
+	private synchronized void invalidateToken() {
+		cachedToken = null;
+		try {
+			tokenStore.delete(PROVIDER_ID);
+		} catch (RuntimeException exception) {
+			log.warn("Failed to clear persisted KIS token: {}", exception.getMessage());
+		}
+	}
+
+	private boolean isUsable(CachedToken candidate, Instant now) {
+		return candidate != null
+				&& keyFingerprint.equals(candidate.keyFingerprint())
+				&& StringUtils.hasText(candidate.accessToken())
+				&& candidate.expiresAt() != null
+				&& now.isBefore(candidate.expiresAt().minus(TOKEN_REFRESH_MARGIN));
+	}
+
+	private static boolean isTokenExpiredResponse(QuoteResponse response) {
+		return response != null
+				&& !"0".equals(response.rtCd())
+				&& response.msgCd() != null
+				&& TOKEN_ERROR_CODES.contains(response.msgCd());
+	}
+
+	private static boolean isTokenExpiredError(RestClientResponseException exception) {
+		if (exception.getStatusCode().value() == HttpStatus.UNAUTHORIZED.value()) {
+			return true;
+		}
+		String body = exception.getResponseBodyAsString();
+		return body != null && TOKEN_ERROR_CODES.stream().anyMatch(body::contains);
 	}
 
 	static BigDecimal priceFrom(QuoteResponse response, String field, String symbol) {
@@ -133,6 +229,16 @@ public class KisClient {
 		return price;
 	}
 
+	static String fingerprint(String baseUrl, String appKey) {
+		String raw = (baseUrl == null ? "" : baseUrl.trim()) + ":" + (appKey == null ? "" : appKey.trim());
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(digest);
+		} catch (NoSuchAlgorithmException exception) {
+			throw new IllegalStateException("SHA-256 unavailable", exception);
+		}
+	}
+
 	private static SimpleClientHttpRequestFactory timeouts(Duration timeout) {
 		SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
 		factory.setConnectTimeout(timeout);
@@ -145,6 +251,33 @@ public class KisClient {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	record QuoteResponse(@JsonProperty("rt_cd") String rtCd, @JsonProperty("msg1") String msg1, Map<String, Object> output) {
+	record QuoteResponse(
+			@JsonProperty("rt_cd") String rtCd,
+			@JsonProperty("msg_cd") String msgCd,
+			@JsonProperty("msg1") String msg1,
+			Map<String, Object> output
+	) {
+		QuoteResponse(String rtCd, String msg1, Map<String, Object> output) {
+			this(rtCd, null, msg1, output);
+		}
+	}
+
+	private static final class InMemoryKisTokenStore implements KisTokenStore {
+		private CachedToken stored;
+
+		@Override
+		public Optional<CachedToken> find(String provider) {
+			return Optional.ofNullable(stored);
+		}
+
+		@Override
+		public void save(String provider, CachedToken token) {
+			this.stored = token;
+		}
+
+		@Override
+		public void delete(String provider) {
+			this.stored = null;
+		}
 	}
 }
