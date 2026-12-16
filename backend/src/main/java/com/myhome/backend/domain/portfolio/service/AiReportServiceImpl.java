@@ -241,7 +241,7 @@ public class AiReportServiceImpl implements AiReportService {
 			Instant completedAt = clock.instant();
 
 			txTemplate.executeWithoutResult(status -> reportRepository.findById(reportId).ifPresent(entity ->
-					entity.complete(snapshot.dataSource(), content.headline(), contentJson, inputJson, completedAt)));
+					entity.complete(geminiClient.modelName(), snapshot.dataSource(), content.headline(), contentJson, inputJson, completedAt)));
 
 			if (notifyDiscord && discordSender.isConfigured()) {
 				sendReportToDiscord(reportId, reportType, snapshot.reportDate(), content);

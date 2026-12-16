@@ -19,7 +19,7 @@ public record PortfolioProperties(
 	public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(5);
 	public static final Duration DEFAULT_SYNC_DEADLINE = Duration.ofSeconds(15);
 	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(25);
-	public static final String DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+	public static final String DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 
 	public static PortfolioProperties of(Duration requestTimeout, Duration syncDeadline, Kis kis, Kexim kexim) {
 		return new PortfolioProperties(requestTimeout, syncDeadline, kis, kexim, null, null, null);
@@ -73,11 +73,22 @@ public record PortfolioProperties(
 	public record Gemini(String baseUrl, String apiKey, String model, Duration requestTimeout) {
 
 		public String effectiveBaseUrl() {
-			return StringUtils.hasText(baseUrl) ? baseUrl : "https://generativelanguage.googleapis.com";
+			return StringUtils.hasText(baseUrl) ? baseUrl.trim().replaceAll("/+$", "") : "https://generativelanguage.googleapis.com";
 		}
 
 		public String effectiveModel() {
-			return StringUtils.hasText(model) ? model.trim() : DEFAULT_GEMINI_MODEL;
+			if (!StringUtils.hasText(model)) {
+				return DEFAULT_GEMINI_MODEL;
+			}
+			String cleaned = model.trim().replace("\"", "").replace("'", "").trim();
+			if (cleaned.startsWith("models/")) {
+				cleaned = cleaned.substring("models/".length());
+			}
+			// Guard against accidental display names with spaces in GEMINI_MODEL secret
+			if (cleaned.isEmpty() || cleaned.contains(" ")) {
+				return DEFAULT_GEMINI_MODEL;
+			}
+			return cleaned;
 		}
 
 		public Duration effectiveTimeout() {

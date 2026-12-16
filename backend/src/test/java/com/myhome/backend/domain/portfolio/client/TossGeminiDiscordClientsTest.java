@@ -126,6 +126,44 @@ class TossGeminiDiscordClientsTest {
 	}
 
 	@Test
+	void geminiSelfHeals404ByDiscoveringAvailableFlashModelViaListModels() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		// 1. Configured/retired model returns 404
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/retired-model:generateContent"))
+				.andRespond(withStatus(HttpStatus.NOT_FOUND)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("{\"error\":{\"code\":404,\"message\":\"models/retired-model is not found\"}}"));
+		// 2. Client queries GET /v1beta/models and picks active flash model (ignoring embedding/tts models)
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models"))
+				.andExpect(method(HttpMethod.GET))
+				.andExpect(header("x-goog-api-key", "gemini-secret-key"))
+				.andRespond(withSuccess("""
+						{
+						  "models": [
+						    {"name":"models/gemini-embedding-001","supportedGenerationMethods":["embedContent"]},
+						    {"name":"models/gemini-2.5-flash-tts","supportedGenerationMethods":["generateContent"]},
+						    {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent","countTokens"]}
+						  ]
+						}""", MediaType.APPLICATION_JSON));
+		// 3. Retries immediately with discovered gemini-3.8-flash
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-3.8-flash:generateContent"))
+				.andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"자동 탐색 성공\\",\\"overallSummary\\":\\"정상\\"}"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "models/retired-model", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus());
+
+		StructuredReportContent report = client.generateReport(ReportType.ON_DEMAND, "{}");
+		assertThat(report.headline()).isEqualTo("자동 탐색 성공");
+		assertThat(client.modelName()).isEqualTo("gemini-3.8-flash");
+		server.verify();
+	}
+
+	@Test
 	void discordSuppressesQuietHoursUnlessBypassedAndRedactsWebhookUrls() {
 		// 23:30 KST = quiet hours
 		Clock quietNightKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T23:30:00+09:00").toInstant(), ZoneOffset.UTC);

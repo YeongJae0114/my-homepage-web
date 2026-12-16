@@ -85,12 +85,16 @@ public class AiReport {
 	}
 
 	public void complete(
+			String resolvedModelName,
 			ReportDataSource dataSource,
 			String headline,
 			String contentJson,
 			String inputSnapshotJson,
 			Instant completedAt
 	) {
+		if (resolvedModelName != null && !resolvedModelName.isBlank()) {
+			this.modelName = resolvedModelName;
+		}
 		this.marketDataSource = dataSource;
 		this.status = ReportStatus.READY;
 		this.headline = headline;

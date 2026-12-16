@@ -4,11 +4,16 @@ import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -19,8 +24,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Google Gemini REST client for structured JSON investment portfolio reports.
- * Passes the API key strictly via the x-goog-api-key header (never in URLs or logs)
- * and enforces an anti-hallucination prompt that forbids inventing external news, earnings, or buy/sell orders.
+ * Passes the API key strictly via the x-goog-api-key header (never in URLs or logs),
+ * enforces an anti-hallucination prompt, and self-heals HTTP 404 model errors by querying
+ * GET /v1beta/models once to discover an active generateContent-capable Gemini Flash model.
  */
 @Slf4j
 @Component
@@ -29,6 +35,8 @@ public class GeminiReportClient {
 	private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
 	};
 	private static final JsonMapper JSON = JsonMapper.builder().build();
+	private static final Set<String> EXCLUDED_MODEL_KEYWORDS = Set.of(
+			"tts", "image", "imagen", "embedding", "aqa", "veo", "audio", "live", "robotics", "computer-use", "learnlm");
 
 	private static final String SYSTEM_INSTRUCTION = """
 			당신은 개인 자산 포트폴리오 정량 점검 리포트를 작성하는 분석 도우미입니다.
@@ -54,6 +62,7 @@ public class GeminiReportClient {
 	private final PortfolioProperties.Gemini properties;
 	private final RestClient restClient;
 	private final IntegrationStatus integrationStatus;
+	private volatile String resolvedModel;
 
 	@Autowired
 	public GeminiReportClient(PortfolioProperties properties, IntegrationStatus integrationStatus) {
@@ -80,7 +89,8 @@ public class GeminiReportClient {
 	}
 
 	public String modelName() {
-		return properties.effectiveModel();
+		String active = resolvedModel;
+		return StringUtils.hasText(active) ? active : properties.effectiveModel();
 	}
 
 	public StructuredReportContent generateReport(ReportType reportType, String inputSnapshotJson) {
@@ -99,27 +109,139 @@ public class GeminiReportClient {
 						"responseMimeType", "application/json",
 						"temperature", 0.2));
 
+		String currentModel = modelName();
 		try {
-			Map<String, Object> response = restClient.post()
-					.uri("/v1beta/models/{model}:generateContent", modelName())
-					.header("x-goog-api-key", properties.apiKey().trim())
-					.contentType(MediaType.APPLICATION_JSON)
-					.body(body)
-					.retrieve()
-					.body(MAP_TYPE);
-
-			String rawJson = extractCandidateText(response);
-			StructuredReportContent parsed = parseStructuredJson(rawJson);
-			integrationStatus.record(IntegrationStatus.GEMINI, true, "최근 생성 성공 (" + modelName() + ")");
-			return parsed;
+			return callGenerateContent(currentModel, body);
 		} catch (RestClientResponseException exception) {
-			String msg = "Gemini HTTP " + exception.getStatusCode().value();
-			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + msg);
-			throw new IllegalStateException(msg);
+			if (exception.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+				String fallbackModel = discoverAvailableModel(currentModel);
+				if (StringUtils.hasText(fallbackModel) && !fallbackModel.equals(currentModel)) {
+					log.info("Gemini model '{}' returned 404; switching to discovered model '{}'.", currentModel, fallbackModel);
+					resolvedModel = fallbackModel;
+					try {
+						return callGenerateContent(fallbackModel, body);
+					} catch (RestClientResponseException retryEx) {
+						throw failHttp(fallbackModel, retryEx);
+					}
+				}
+			}
+			throw failHttp(currentModel, exception);
 		} catch (RuntimeException exception) {
 			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
 			throw exception;
 		}
+	}
+
+	private StructuredReportContent callGenerateContent(String targetModel, Map<String, Object> body) {
+		Map<String, Object> response = restClient.post()
+				.uri("/v1beta/models/" + targetModel + ":generateContent")
+				.header("x-goog-api-key", properties.apiKey().trim())
+				.contentType(MediaType.APPLICATION_JSON)
+				.body(body)
+				.retrieve()
+				.body(MAP_TYPE);
+
+		String rawJson = extractCandidateText(response);
+		StructuredReportContent parsed = parseStructuredJson(rawJson);
+		integrationStatus.record(IntegrationStatus.GEMINI, true, "최근 생성 성공 (" + targetModel + ")");
+		return parsed;
+	}
+
+	private IllegalStateException failHttp(String model, RestClientResponseException exception) {
+		String detail = extractGoogleErrorMessage(exception);
+		String msg = StringUtils.hasText(detail)
+				? "Gemini HTTP %d (model=%s): %s".formatted(exception.getStatusCode().value(), model, detail)
+				: "Gemini HTTP %d (model=%s)".formatted(exception.getStatusCode().value(), model);
+		integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + msg);
+		return new IllegalStateException(msg);
+	}
+
+	/** Queries GET /v1beta/models to pick the best generateContent-capable Flash/text model enabled on this API key. */
+	@SuppressWarnings("unchecked")
+	String discoverAvailableModel(String failedModel) {
+		try {
+			Map<String, Object> response = restClient.get()
+					.uri("/v1beta/models")
+					.header("x-goog-api-key", properties.apiKey().trim())
+					.retrieve()
+					.body(MAP_TYPE);
+			if (response == null || !(response.get("models") instanceof List<?> rawList)) {
+				return null;
+			}
+			List<String> candidates = new ArrayList<>();
+			for (Object item : rawList) {
+				if (!(item instanceof Map<?, ?> map)) {
+					continue;
+				}
+				Object nameObj = map.get("name");
+				Object methodsObj = map.get("supportedGenerationMethods");
+				if (nameObj == null || !(methodsObj instanceof List<?> methods)) {
+					continue;
+				}
+				boolean supportsGenerate = methods.stream().anyMatch(m -> "generateContent".equals(String.valueOf(m)));
+				if (!supportsGenerate) {
+					continue;
+				}
+				String id = nameObj.toString().trim();
+				if (id.startsWith("models/")) {
+					id = id.substring("models/".length());
+				}
+				String lower = id.toLowerCase(Locale.ROOT);
+				if (!lower.startsWith("gemini-") || id.equals(failedModel)) {
+					continue;
+				}
+				if (EXCLUDED_MODEL_KEYWORDS.stream().anyMatch(lower::contains)) {
+					continue;
+				}
+				candidates.add(id);
+			}
+			return candidates.stream()
+					.max(Comparator.comparingInt(GeminiReportClient::scoreModel).thenComparing(Comparator.naturalOrder()))
+					.orElse(null);
+		} catch (RuntimeException exception) {
+			log.warn("Gemini ListModels fallback discovery failed: {}", exception.getMessage());
+			return null;
+		}
+	}
+
+	static int scoreModel(String id) {
+		String lower = id.toLowerCase(Locale.ROOT);
+		if ("gemini-flash-latest".equals(lower)) {
+			return 1000;
+		}
+		int score = 0;
+		if (lower.contains("flash") || lower.contains("hydrogen")) {
+			score += 500;
+		}
+		if (!lower.contains("lite")) {
+			score += 100;
+		}
+		if (!lower.contains("preview") && !lower.contains("exp")) {
+			score += 50;
+		}
+		if (lower.startsWith("gemini-4")) {
+			score += 40;
+		} else if (lower.startsWith("gemini-3")) {
+			score += 30;
+		} else if (lower.startsWith("gemini-2.5")) {
+			score += 25;
+		} else if (lower.startsWith("gemini-2")) {
+			score += 20;
+		}
+		return score;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static String extractGoogleErrorMessage(RestClientResponseException exception) {
+		try {
+			Map<String, Object> body = exception.getResponseBodyAs(MAP_TYPE);
+			if (body != null && body.get("error") instanceof Map<?, ?> errMap && errMap.get("message") != null) {
+				String msg = errMap.get("message").toString().trim();
+				return msg.length() > 160 ? msg.substring(0, 160) + "…" : msg;
+			}
+		} catch (RuntimeException ignored) {
+		}
+		return null;
 	}
 
 	@SuppressWarnings("unchecked")
