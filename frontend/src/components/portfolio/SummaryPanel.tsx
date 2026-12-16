@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { usePortfolioResource } from "../../hooks/usePortfolioResource";
+import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { portfolioApi, type AssetClass, type Dashboard, type HistoryRange, type Region } from "../../services/portfolioApi";
 import { MetricCard } from "../common/MetricCard";
 import { cn } from "../../utils/cn";
@@ -83,6 +83,9 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
     return { ...dashboard, integrations };
   }, [range]);
   const { data, error, loading, reload } = usePortfolioResource(loadDashboard, 60_000);
+  const handleError = usePortfolioErrorHandler();
+  const [syncing, setSyncing] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{ error?: string; success?: string }>({});
   const [hidden, setHidden] = useState(() => {
     try {
       return localStorage.getItem("portfolio.hideAmounts") === "1";
@@ -100,6 +103,32 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
       }
       return !value;
     });
+  }
+
+  async function handleRefreshMarketData() {
+    setSyncing(true);
+    setSyncFeedback({});
+    try {
+      const notes: string[] = [];
+      if (data?.integrations.kis.configured) {
+        const result = await portfolioApi.syncPrices("ALL", false);
+        notes.push(`시세 ${result.savedCount}건 갱신${result.failedCount > 0 ? ` (실패 ${result.failedCount}건)` : ""}`);
+      }
+      if (data?.integrations.kexim.configured) {
+        const fx = await portfolioApi.syncFxRates(false);
+        if (fx.targetCount > 0) {
+          notes.push(fx.message);
+        }
+      }
+      await reload();
+      if (notes.length > 0) {
+        setSyncFeedback({ success: notes.join(" · ") });
+      }
+    } catch (syncError) {
+      setSyncFeedback({ error: handleError(syncError) });
+    } finally {
+      setSyncing(false);
+    }
   }
 
   const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
@@ -125,6 +154,16 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
           ) : null}
         </span>
         <div className="flex flex-wrap gap-2">
+          {data.integrations.kis.configured || data.integrations.kexim.configured ? (
+            <button
+              type="button"
+              disabled={syncing}
+              className="rounded-md border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-emerald-100 hover:bg-emerald-300/20 disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={handleRefreshMarketData}
+            >
+              {syncing ? "시세 갱신 중…" : "시세 갱신"}
+            </button>
+          ) : null}
           <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06] disabled:opacity-50" disabled={loading} onClick={() => void reload()}>
             {loading ? "갱신 중…" : "새로고침"}
           </button>
@@ -135,6 +174,7 @@ export function SummaryPanel({ onStart, onRecord }: SummaryPanelProps) {
         </div>
       </div>
       {error ? <FormMessage error={`갱신하지 못해 이전 값을 표시합니다. ${error}`} /> : null}
+      <FormMessage error={syncFeedback.error} success={syncFeedback.success} />
 
       <div className="rounded-md border border-white/10 px-4 py-3 text-xs leading-6 text-zinc-400">
         <p>국내·미국 주식은 정규장 중 5분마다 수집합니다. 최근 시세 저장 {collectedTime(data.freshness.latestCollectedAt)}.</p>

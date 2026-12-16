@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
-import { portfolioApi, type SourceStatus } from "../../services/portfolioApi";
+import { portfolioApi, type SourceStatus, type SyncFailure } from "../../services/portfolioApi";
 import { formatNumber, parseNumber, todayInSeoul } from "./labels";
 import { ActionButton, EmptyState, Field, FormMessage, NumberInput, Panel, TextInput } from "./fields";
 
@@ -18,7 +18,10 @@ export function MarketDataPanel() {
   const [prices, setPrices] = useState<Record<number, string>>({});
   const [rates, setRates] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
+  const [syncMessage, setSyncMessage] = useState<{ error?: string; success?: string; failures?: SyncFailure[] }>({});
   const [saving, setSaving] = useState(false);
+  const [syncingPrices, setSyncingPrices] = useState(false);
+  const [syncingFx, setSyncingFx] = useState(false);
 
   // One row per instrument even when it sits in several accounts.
   const holdings = new Map(dashboard?.holdings.map((holding) => [holding.instrumentId, holding]) ?? []);
@@ -62,14 +65,48 @@ export function MarketDataPanel() {
     }
   }
 
+  async function handleSyncPrices() {
+    setSyncingPrices(true);
+    setSyncMessage({});
+    try {
+      const result = await portfolioApi.syncPrices("ALL", false);
+      const summary =
+        result.targetCount === 0
+          ? "수집 대상 보유 종목이 없습니다."
+          : `시세 동기화 완료: 저장 ${result.savedCount}건, 수동 유지 ${result.skippedManualCount}건, 실패 ${result.failedCount}건${
+              result.timedOut ? " (시간 제한으로 일부 중단)" : ""
+            }`;
+      setSyncMessage({ success: summary, failures: result.failures });
+      await Promise.all([reload(), reloadIntegrations()]);
+    } catch (error) {
+      setSyncMessage({ error: handleError(error) });
+    } finally {
+      setSyncingPrices(false);
+    }
+  }
+
+  async function handleSyncFx() {
+    setSyncingFx(true);
+    setSyncMessage({});
+    try {
+      const result = await portfolioApi.syncFxRates(false);
+      setSyncMessage({ success: result.message });
+      await Promise.all([reload(), reloadIntegrations()]);
+    } catch (error) {
+      setSyncMessage({ error: handleError(error) });
+    } finally {
+      setSyncingFx(false);
+    }
+  }
+
   async function handleSnapshot() {
     if (!window.confirm("지금 스냅샷을 저장할까요?\n지금까지 입력한 거래는 잠겨서 더 이상 수정·삭제할 수 없습니다.")) return;
     try {
       const snapshot = await portfolioApi.captureSnapshot();
-      setMessage({ success: `${snapshot.snapshotDate} 스냅샷 저장 (순자산 ₩${formatNumber(snapshot.netWorth)})` });
+      setSyncMessage({ success: `${snapshot.snapshotDate} 스냅샷 저장 (순자산 ₩${formatNumber(snapshot.netWorth)})` });
       await reloadIntegrations();
     } catch (error) {
-      setMessage({ error: handleError(error) });
+      setSyncMessage({ error: handleError(error) });
     }
   }
 
@@ -152,12 +189,43 @@ export function MarketDataPanel() {
 
       <Panel
         title="자동 수집·스냅샷"
-        description="스냅샷은 평일 18:00에 자동 저장되고, 그 전에 입력한 거래는 잠깁니다. 초기 입력을 마친 뒤 직접 저장해도 됩니다."
-        actions={<ActionButton onClick={handleSnapshot}>지금 스냅샷 저장</ActionButton>}
+        description="스냅샷은 평일 18:00에 자동 저장되고, 그 전에 입력한 거래는 잠깁니다. API 키가 연결되어 있으면 아래 버튼으로 시세·환율을 즉시 가져올 수 있습니다."
+        actions={
+          <>
+            <ActionButton
+              variant="primary"
+              onClick={handleSyncPrices}
+              disabled={!integrations?.kis.configured || syncingPrices}
+              title={integrations?.kis.configured ? "보유 종목 KIS 시세 즉시 동기화" : "KIS API 키를 먼저 설정하세요"}
+            >
+              {syncingPrices ? "시세 가져오는 중…" : "지금 시세 가져오기"}
+            </ActionButton>
+            <ActionButton
+              onClick={handleSyncFx}
+              disabled={!integrations?.kexim.configured || syncingFx}
+              title={integrations?.kexim.configured ? "보유 외화 수출입은행 환율 즉시 동기화" : "수출입은행 API 키를 먼저 설정하세요"}
+            >
+              {syncingFx ? "환율 가져오는 중…" : "환율 가져오기"}
+            </ActionButton>
+            <ActionButton onClick={handleSnapshot}>지금 스냅샷 저장</ActionButton>
+          </>
+        }
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <IntegrationLine name="KIS 시세" status={integrations?.kis} />
-          <IntegrationLine name="수출입은행 환율" status={integrations?.kexim} />
+        <div className="grid gap-3">
+          <FormMessage error={syncMessage.error} success={syncMessage.success} />
+          {syncMessage.failures && syncMessage.failures.length > 0 ? (
+            <ul className="grid gap-1 rounded-md border border-amber-300/20 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+              {syncMessage.failures.map((failure) => (
+                <li key={failure.instrumentId}>
+                  <span className="font-mono">{failure.symbol}</span> ({failure.name}): {failure.reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <IntegrationLine name="KIS 시세" status={integrations?.kis} />
+            <IntegrationLine name="수출입은행 환율" status={integrations?.kexim} />
+          </div>
         </div>
       </Panel>
     </div>

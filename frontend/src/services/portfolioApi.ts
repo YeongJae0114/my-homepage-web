@@ -183,6 +183,26 @@ export type Dashboard = {
 };
 export type SourceStatus = { configured: boolean; lastRunAt: string | null; lastResult: string | null };
 export type Integrations = { kis: SourceStatus; kexim: SourceStatus };
+export type PriceSyncScope = "ALL" | "KR" | "US";
+export type SyncFailure = { instrumentId: number; symbol: string; name: string; reason: string };
+export type PriceSyncResult = {
+  scope: PriceSyncScope;
+  targetCount: number;
+  savedCount: number;
+  skippedManualCount: number;
+  failedCount: number;
+  timedOut: boolean;
+  failures: SyncFailure[];
+  syncedAt: string;
+};
+export type FxSyncResult = {
+  rateDate: string | null;
+  targetCount: number;
+  savedCount: number;
+  skippedManualCount: number;
+  message: string;
+  syncedAt: string;
+};
 
 function json(method: "POST" | "PUT", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -225,6 +245,10 @@ export const portfolioApi = {
     sendRequest("/portfolio/prices", json("PUT", { date, items })),
   saveFxRates: (date: string, items: { currency: string; rateToKrw: number }[]) =>
     sendRequest("/portfolio/fx-rates", json("PUT", { date, items })),
+  syncPrices: (scope: PriceSyncScope = "ALL", force = false) =>
+    fetchJson<PriceSyncResult>(`/portfolio/prices/sync?scope=${scope}&force=${force}`, { method: "POST" }),
+  syncFxRates: (force = false) =>
+    fetchJson<FxSyncResult>(`/portfolio/fx-rates/sync?force=${force}`, { method: "POST" }),
   captureSnapshot: () => fetchJson<{ snapshotDate: string; netWorth: number }>("/portfolio/snapshots", { method: "POST" }),
   getIntegrations: () => fetchJson<Integrations>("/portfolio/integrations"),
 };
