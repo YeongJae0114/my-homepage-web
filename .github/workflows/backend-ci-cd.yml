@@ -89,10 +89,16 @@ jobs:
         env:
           OWNER_USERNAME: ${{ secrets.OWNER_USERNAME }}
           OWNER_PASSWORD_HASH: ${{ secrets.OWNER_PASSWORD_HASH }}
-          # Optional until issued: empty values keep market-data collection off (manual input still works).
+          # Optional until issued: empty values keep market-data / AI / Discord off.
           KIS_APP_KEY: ${{ secrets.KIS_APP_KEY }}
           KIS_APP_SECRET: ${{ secrets.KIS_APP_SECRET }}
           KEXIM_API_KEY: ${{ secrets.KEXIM_API_KEY }}
+          TOSS_CLIENT_ID: ${{ secrets.TOSS_CLIENT_ID }}
+          TOSS_CLIENT_SECRET: ${{ secrets.TOSS_CLIENT_SECRET }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PORTFOLIO_PUBLIC_URL: ${{ secrets.PORTFOLIO_PUBLIC_URL }}
         run: |
           cat > deploy.env <<EOF
           BACKEND_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
@@ -106,6 +112,12 @@ jobs:
           printf "OWNER_USERNAME='%s'\nOWNER_PASSWORD_HASH='%s'\n" "$OWNER_USERNAME" "$OWNER_PASSWORD_HASH" >> deploy.env
           printf "KIS_APP_KEY='%s'\nKIS_APP_SECRET='%s'\nKEXIM_API_KEY='%s'\n" \
             "$KIS_APP_KEY" "$KIS_APP_SECRET" "$KEXIM_API_KEY" >> deploy.env
+          printf "TOSS_CLIENT_ID='%s'\nTOSS_CLIENT_SECRET='%s'\n" \
+            "$TOSS_CLIENT_ID" "$TOSS_CLIENT_SECRET" >> deploy.env
+          printf "GEMINI_API_KEY='%s'\nGEMINI_MODEL='%s'\n" \
+            "$GEMINI_API_KEY" "$GEMINI_MODEL" >> deploy.env
+          printf "DISCORD_WEBHOOK_URL='%s'\nPORTFOLIO_PUBLIC_URL='%s'\n" \
+            "$DISCORD_WEBHOOK_URL" "$PORTFOLIO_PUBLIC_URL" >> deploy.env
 
       - name: Sync compose and env to server
         run: |

@@ -76,3 +76,16 @@ portfolio:
   kexim:
     base-url: ${KEXIM_BASE_URL:https://oapi.koreaexim.go.kr}
     api-key: ${KEXIM_API_KEY:}
+  toss:
+    base-url: ${TOSS_BASE_URL:https://openapi.tossinvest.com}
+    client-id: ${TOSS_CLIENT_ID:}
+    client-secret: ${TOSS_CLIENT_SECRET:}
+  gemini:
+    base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-2.5-flash}
+    request-timeout: ${GEMINI_REQUEST_TIMEOUT:25s}
+  discord:
+    webhook-url: ${DISCORD_WEBHOOK_URL:}
+    public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}
+    quiet-hours-enabled: ${DISCORD_QUIET_HOURS_ENABLED:true}

@@ -57,7 +57,16 @@ public final class MarketDataDtos {
 	}
 
 	/** Never contains keys: only whether a source is configured and how its last run went. */
-	public record IntegrationsResponse(SourceStatus kis, SourceStatus kexim) {
+	public record IntegrationsResponse(
+			SourceStatus kis,
+			SourceStatus kexim,
+			SourceStatus toss,
+			SourceStatus gemini,
+			SourceStatus discord
+	) {
+		public IntegrationsResponse(SourceStatus kis, SourceStatus kexim) {
+			this(kis, kexim, null, null, null);
+		}
 	}
 
 	public record SourceStatus(boolean configured, OffsetDateTime lastRunAt, String lastResult) {

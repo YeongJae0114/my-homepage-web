@@ -1,0 +1,175 @@
+package com.myhome.backend.domain.portfolio.client;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.startsWith;
+
+import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import com.myhome.backend.domain.portfolio.entity.NotificationLog;
+import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
+import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
+import com.myhome.backend.domain.portfolio.repository.NotificationLogRepository;
+import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.DailyCandle;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+class TossGeminiDiscordClientsTest {
+
+	@Test
+	void tossIssuesFormTokenParsesCandlesAndAlertsOnceOnForbiddenIp() {
+		Clock daytimeKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T14:00:00+09:00").toInstant(), ZoneOffset.UTC);
+		InMemoryStore tokenStore = new InMemoryStore();
+		IntegrationStatus status = new IntegrationStatus();
+
+		RestClient.Builder discordBuilder = RestClient.builder();
+		MockRestServiceServer discordServer = MockRestServiceServer.bindTo(discordBuilder).build();
+		discordServer.expect(once(), requestTo("https://discord.com/api/webhooks/123/secret-token"))
+				.andExpect(method(HttpMethod.POST))
+				.andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
+		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
+		DiscordNotificationSender discord = new DiscordNotificationSender(
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/123/secret-token", "https://zerojae.cloud/portfolio", true),
+				discordBuilder.build(), logRepo, status, daytimeKst);
+
+		RestClient.Builder tossBuilder = RestClient.builder().baseUrl("https://toss.test");
+		MockRestServiceServer tossServer = MockRestServiceServer.bindTo(tossBuilder).build();
+		tossServer.expect(once(), requestTo("https://toss.test/oauth2/token"))
+				.andExpect(method(HttpMethod.POST))
+				.andExpect(content().string(containsString("grant_type=client_credentials")))
+				.andExpect(content().string(containsString("client_id=toss-id")))
+				.andRespond(withSuccess("""
+						{"access_token":"toss-token-1","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		tossServer.expect(once(), requestTo(startsWith("https://toss.test/api/v1/candles")))
+				.andExpect(header("authorization", "Bearer toss-token-1"))
+				.andRespond(withSuccess("""
+						{"result":{"candles":[
+						  {"timestamp":"2026-12-15T00:00:00+09:00","openPrice":"260000","highPrice":"268000","lowPrice":"259000","closePrice":"264500","volume":"812340"}
+						]}}""", MediaType.APPLICATION_JSON));
+		// Next two calls return 403 -> Discord self-alert must fire ONLY once for the day!
+		tossServer.expect(once(), requestTo(startsWith("https://toss.test/api/v1/candles")))
+				.andRespond(withStatus(HttpStatus.FORBIDDEN));
+		tossServer.expect(once(), requestTo(startsWith("https://toss.test/api/v1/candles")))
+				.andRespond(withStatus(HttpStatus.FORBIDDEN));
+
+		TossInvestClient client = new TossInvestClient(
+				new PortfolioProperties.Toss("https://toss.test", "toss-id", "toss-secret"),
+				tossBuilder.build(), tokenStore, status, discord, daytimeKst, 0L);
+
+		List<DailyCandle> candles = client.fetchDailyCandles("005380", 60);
+		assertThat(candles).hasSize(1);
+		assertThat(candles.get(0).close()).isEqualByComparingTo("264500");
+
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.fetchDailyCandles("005380", 60))
+				.hasMessageContaining("403");
+		org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.fetchDailyCandles("005380", 60))
+				.hasMessageContaining("403");
+
+		tossServer.verify();
+		discordServer.verify(); // proved Discord alert sent once, not twice
+	}
+
+	@Test
+	void geminiSendsApiKeyInHeaderAndParsesStructuredReportJson() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-2.5-flash:generateContent"))
+				.andExpect(method(HttpMethod.POST))
+				.andExpect(header("x-goog-api-key", "gemini-secret-key"))
+				.andRespond(withSuccess("""
+						{
+						  "candidates": [{
+						    "content": {
+						      "parts": [{
+						        "text": "```json\\n{\\"headline\\":\\"미국 비중 70% 편중 점검\\",\\"overallSummary\\":\\"요약입니다.\\",\\"marketContext\\":\\"시장 안정\\",\\"riskAlerts\\":[{\\"severity\\":\\"MEDIUM\\",\\"title\\":\\"지역 편중\\",\\"detail\\":\\"미국 ETF 비중 높음\\"}],\\"holdingAnalyses\\":[{\\"symbol\\":\\"360750\\",\\"name\\":\\"TIGER 미국S&P500\\",\\"stance\\":\\"양호\\",\\"summary\\":\\"추세 양호\\",\\"watchPoint\\":\\"환율 변동\\"}],\\"actionChecklist\\":[\\"채권 비중 점검\\"]}\\n```"
+						      }]
+						    }
+						  }]
+						}""", MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-2.5-flash", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus());
+
+		StructuredReportContent report = client.generateReport(ReportType.ON_DEMAND, "{\"holdings\":[]}");
+		assertThat(report.headline()).isEqualTo("미국 비중 70% 편중 점검");
+		assertThat(report.riskAlerts()).hasSize(1);
+		assertThat(report.holdingAnalyses()).hasSize(1);
+		assertThat(report.actionChecklist()).containsExactly("채권 비중 점검");
+		server.verify();
+	}
+
+	@Test
+	void discordSuppressesQuietHoursUnlessBypassedAndRedactsWebhookUrls() {
+		// 23:30 KST = quiet hours
+		Clock quietNightKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T23:30:00+09:00").toInstant(), ZoneOffset.UTC);
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		// Only the bypassed TEST send should reach Discord
+		server.expect(once(), requestTo("https://discord.com/api/webhooks/999/top-secret"))
+				.andRespond(withStatus(HttpStatus.NO_CONTENT));
+
+		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
+		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
+		DiscordNotificationSender sender = new DiscordNotificationSender(
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/top-secret", "", true),
+				builder.build(), logRepo, new IntegrationStatus(), quietNightKst);
+
+		NotificationLog suppressed = sender.send(new DiscordNotificationSender.DiscordEmbedMessage(
+				EventType.ALERT_RULE, 1L, null, "야간 시세 알림", "본문", DiscordNotificationSender.COLOR_LOSS_BLUE, List.of()), false);
+		assertThat(suppressed.getStatus()).isEqualTo(DeliveryStatus.SUPPRESSED);
+
+		NotificationLog sent = sender.send(new DiscordNotificationSender.DiscordEmbedMessage(
+				EventType.TEST, null, null, "테스트 발송", "본문", DiscordNotificationSender.COLOR_REPORT_EMERALD, List.of()), true);
+		assertThat(sent.getStatus()).isEqualTo(DeliveryStatus.SENT);
+
+		assertThat(DiscordNotificationSender.redactWebhook("POST https://discord.com/api/webhooks/999/top-secret failed"))
+				.doesNotContain("top-secret");
+		server.verify();
+	}
+
+	private static final class InMemoryStore implements KisTokenStore {
+		private final Map<String, CachedToken> map = new HashMap<>();
+
+		@Override
+		public Optional<CachedToken> find(String provider) {
+			return Optional.ofNullable(map.get(provider));
+		}
+
+		@Override
+		public void save(String provider, CachedToken token) {
+			map.put(provider, token);
+		}
+
+		@Override
+		public void delete(String provider) {
+			map.remove(provider);
+		}
+	}
+}

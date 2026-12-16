@@ -2,25 +2,23 @@ package com.myhome.backend.domain.portfolio.scheduler;
 
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.service.AiReportService;
 import com.myhome.backend.domain.portfolio.service.MarketDataSyncService;
 import com.myhome.backend.domain.portfolio.service.SnapshotService;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * Market-data collection and the daily snapshot. Without API keys every collector logs once and skips;
- * registering the keys and redeploying is enough to start collection (no code change).
- * ponytail: no exchange holiday calendar. On a holiday KIS returns the previous close, stored under the
- * holiday's date (a flat day); the snapshot job skips days where nothing changed.
+ * Market-data collection, daily snapshot, and scheduled AI briefs. Without API keys every collector/report logs once
+ * and skips; registering the keys and redeploying is enough to start execution (no code change).
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class PortfolioCollectScheduler {
 
 	private static final String SEOUL = "Asia/Seoul";
@@ -29,6 +27,22 @@ public class PortfolioCollectScheduler {
 
 	private final MarketDataSyncService syncService;
 	private final SnapshotService snapshotService;
+	private final AiReportService aiReportService;
+
+	@Autowired
+	public PortfolioCollectScheduler(
+			MarketDataSyncService syncService,
+			SnapshotService snapshotService,
+			AiReportService aiReportService
+	) {
+		this.syncService = syncService;
+		this.snapshotService = snapshotService;
+		this.aiReportService = aiReportService;
+	}
+
+	public PortfolioCollectScheduler(MarketDataSyncService syncService, SnapshotService snapshotService) {
+		this(syncService, snapshotService, null);
+	}
 
 	/** Every five minutes, through ten minutes after the regular close. */
 	@Scheduled(cron = "${portfolio.schedule.kr-prices:0 */5 9-15 * * MON-FRI}", zone = SEOUL)
@@ -66,5 +80,21 @@ public class PortfolioCollectScheduler {
 	public void captureSnapshot() {
 		boolean captured = snapshotService.captureIfChanged(LocalDate.now(SEOUL_ZONE));
 		log.info("Portfolio snapshot {}.", captured ? "captured" : "skipped (no changes since the last one)");
+	}
+
+	/** 16:05 KST weekdays: after KRX close price is finalized, generates daily brief and pushes to Discord. */
+	@Scheduled(cron = "${portfolio.schedule.daily-brief:0 5 16 * * MON-FRI}", zone = SEOUL)
+	public void generateDailyBrief() {
+		if (aiReportService != null) {
+			aiReportService.generateScheduledDailyBrief();
+		}
+	}
+
+	/** 10:00 KST Saturday: after Friday US close is collected at 07:00, generates weekly deep AI report. */
+	@Scheduled(cron = "${portfolio.schedule.weekly-report:0 0 10 * * SAT}", zone = SEOUL)
+	public void generateWeeklyReport() {
+		if (aiReportService != null) {
+			aiReportService.generateScheduledWeeklyReport();
+		}
 	}
 }

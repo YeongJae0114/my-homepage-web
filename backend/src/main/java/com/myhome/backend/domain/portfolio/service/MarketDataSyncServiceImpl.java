@@ -3,6 +3,7 @@ package com.myhome.backend.domain.portfolio.service;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncResponse;
@@ -10,6 +11,7 @@ import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.SyncFailure;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.service.AlertService.QuotedInstrument;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -53,6 +55,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 	private final MarketDataService marketDataService;
 	private final IntegrationStatus integrationStatus;
 	private final PortfolioProperties properties;
+	private final AlertService alertService;
 	private final Clock clock;
 	private final long callIntervalMillis;
 	private final AtomicBoolean priceSyncing = new AtomicBoolean(false);
@@ -65,9 +68,21 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			KeximFxClient keximFxClient,
 			MarketDataService marketDataService,
 			IntegrationStatus integrationStatus,
+			PortfolioProperties properties,
+			AlertService alertService
+	) {
+		this(kisClient, keximFxClient, marketDataService, integrationStatus, properties, alertService,
+				Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MILLIS);
+	}
+
+	public MarketDataSyncServiceImpl(
+			KisClient kisClient,
+			KeximFxClient keximFxClient,
+			MarketDataService marketDataService,
+			IntegrationStatus integrationStatus,
 			PortfolioProperties properties
 	) {
-		this(kisClient, keximFxClient, marketDataService, integrationStatus, properties,
+		this(kisClient, keximFxClient, marketDataService, integrationStatus, properties, null,
 				Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MILLIS);
 	}
 
@@ -80,11 +95,26 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			Clock clock,
 			long callIntervalMillis
 	) {
+		this(kisClient, keximFxClient, marketDataService, integrationStatus, properties, null,
+				clock, callIntervalMillis);
+	}
+
+	MarketDataSyncServiceImpl(
+			KisClient kisClient,
+			KeximFxClient keximFxClient,
+			MarketDataService marketDataService,
+			IntegrationStatus integrationStatus,
+			PortfolioProperties properties,
+			AlertService alertService,
+			Clock clock,
+			long callIntervalMillis
+	) {
 		this.kisClient = kisClient;
 		this.keximFxClient = keximFxClient;
 		this.marketDataService = marketDataService;
 		this.integrationStatus = integrationStatus;
 		this.properties = properties;
+		this.alertService = alertService;
 		this.clock = clock;
 		this.callIntervalMillis = callIntervalMillis;
 	}
@@ -188,6 +218,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		int saved = 0;
 		int skippedManual = 0;
 		List<SyncFailure> failures = new ArrayList<>();
+		List<QuotedInstrument> collectedQuotes = new ArrayList<>();
 		boolean timedOut = false;
 
 		for (int i = 0; i < targets.size(); i++) {
@@ -199,15 +230,21 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			boolean domestic = instrument.getMarket() == Market.KRX;
 			TradingSession session = domestic ? krSession : usSession;
 			try {
-				BigDecimal price = domestic
-						? kisClient.fetchDomesticPrice(instrument.getSymbol())
-						: kisClient.fetchOverseasPrice(instrument.getMarket(), instrument.getSymbol());
+				KisQuote quote = domestic
+						? kisClient.fetchDomesticQuote(instrument.getSymbol())
+						: kisClient.fetchOverseasQuote(instrument.getMarket(), instrument.getSymbol());
+				BigDecimal price = quote != null ? quote.price()
+						: (domestic
+								? kisClient.fetchDomesticPrice(instrument.getSymbol())
+								: kisClient.fetchOverseasPrice(instrument.getMarket(), instrument.getSymbol()));
+				BigDecimal dailyChangePct = quote == null ? null : quote.dailyChangePct();
 				if (marketDataService.recordCollectedPrice(
 						instrument.getId(), session.tradingDate(), price, session.finalized(), force)) {
 					saved++;
 				} else {
 					skippedManual++;
 				}
+				collectedQuotes.add(new QuotedInstrument(instrument, price, dailyChangePct));
 			} catch (RuntimeException exception) {
 				String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
 				failures.add(new SyncFailure(instrument.getId(), instrument.getSymbol(), instrument.getName(), reason));
@@ -215,6 +252,14 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			}
 			if (i + 1 < targets.size()) {
 				pause();
+			}
+		}
+
+		if (alertService != null && !collectedQuotes.isEmpty()) {
+			try {
+				alertService.evaluateQuotes(collectedQuotes);
+			} catch (RuntimeException exception) {
+				log.warn("Alert evaluation failed after KIS sync: {}", exception.getMessage());
 			}
 		}
 

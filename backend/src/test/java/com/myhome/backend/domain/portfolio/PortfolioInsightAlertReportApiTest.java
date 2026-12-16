@@ -1,0 +1,130 @@
+package com.myhome.backend.domain.portfolio;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@TestPropertySource(properties = "spring.datasource.url="
+		+ "jdbc:h2:mem:portfolio_insight_alert_report_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
+@WithMockUser(roles = "OWNER")
+class PortfolioInsightAlertReportApiTest {
+
+	private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Seoul"));
+
+	@Autowired
+	private MockMvc mockMvc;
+
+	@Test
+	void insightFallsBackToStoredPricesAndAlertsAndReportsValidateCleanly() throws Exception {
+		long isa = create("/api/portfolio/accounts", """
+				{"name":"IBK ISA","institution":"IBK투자증권","accountType":"ISA","accountNumberLast4":"7766"}""");
+		long hyundai = create("/api/portfolio/instruments", """
+				{"symbol":"005380","name":"현대차","market":"KRX","instrumentType":"STOCK",
+				 "underlyingAssetClass":"EQUITY","exposureRegion":"KR","fxHedged":false,"taxType":"DOMESTIC_STOCK"}""");
+
+		send(post("/api/portfolio/transactions"), """
+				{"accountId":%d,"type":"OPENING","tradeDate":"%s","instrumentId":%d,
+				 "quantity":5,"price":563800,"amount":2819000,"useLatestPrice":false}"""
+				.formatted(isa, TODAY.minusDays(10), hyundai))
+				.andExpect(status().isCreated());
+
+		send(put("/api/portfolio/prices"), """
+				{"date":"%s","items":[{"instrumentId":%d,"closePrice":270000}]}"""
+				.formatted(TODAY.minusDays(2), hyundai))
+				.andExpect(status().isNoContent());
+		send(put("/api/portfolio/prices"), """
+				{"date":"%s","items":[{"instrumentId":%d,"closePrice":264500}]}"""
+				.formatted(TODAY.minusDays(1), hyundai))
+				.andExpect(status().isNoContent());
+
+		// 1. Insight endpoint falls back to STORED_PRICES with avgBuyPriceLocal & returnFromAvgPct when Toss is unconfigured
+		mockMvc.perform(get("/api/portfolio/instruments/%d/insight".formatted(hyundai)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.symbol").value("005380"))
+				.andExpect(jsonPath("$.source").value("STORED_PRICES"))
+				.andExpect(jsonPath("$.holdingQuantity").value(5))
+				.andExpect(jsonPath("$.avgBuyPriceLocal").value(563800))
+				.andExpect(jsonPath("$.returnFromAvgPct").value(-53.09))
+				.andExpect(jsonPath("$.candles.length()").value(2))
+				.andExpect(jsonPath("$.metrics.latestClose").value(264500));
+
+		// 2. Alert rule CRUD & validation
+		send(post("/api/portfolio/alerts"), """
+				{"ruleType":"PRICE_BELOW","thresholdValue":250000}""")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("종목")));
+
+		long ruleId = create("/api/portfolio/alerts", """
+				{"instrumentId":%d,"ruleType":"PRICE_BELOW","thresholdValue":250000,"oneShot":true,"cooldownMinutes":240,"memo":"1차 매수"}"""
+				.formatted(hyundai));
+
+		mockMvc.perform(get("/api/portfolio/alerts"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].id").value(ruleId))
+				.andExpect(jsonPath("$[0].instrumentSymbol").value("005380"))
+				.andExpect(jsonPath("$[0].enabled").value(true));
+
+		send(put("/api/portfolio/alerts/" + ruleId), """
+				{"instrumentId":%d,"ruleType":"PRICE_BELOW","thresholdValue":245000,"oneShot":false,"cooldownMinutes":120,"enabled":false}"""
+				.formatted(hyundai))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.enabled").value(false))
+				.andExpect(jsonPath("$.thresholdValue").value(245000));
+
+		mockMvc.perform(delete("/api/portfolio/alerts/" + ruleId).with(csrf()))
+				.andExpect(status().isNoContent());
+
+		// 3. Unconfigured Discord / Gemini return clear 400 ProblemDetail, and /integrations exposes all 5 sources
+		mockMvc.perform(post("/api/portfolio/notifications/test").with(csrf()))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("DISCORD_WEBHOOK_URL")));
+
+		mockMvc.perform(post("/api/portfolio/reports/generate").with(csrf()))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("GEMINI_API_KEY")));
+
+		mockMvc.perform(get("/api/portfolio/reports"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
+
+		mockMvc.perform(get("/api/portfolio/integrations"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.kis.configured").value(false))
+				.andExpect(jsonPath("$.kexim.configured").value(false))
+				.andExpect(jsonPath("$.toss.configured").value(false))
+				.andExpect(jsonPath("$.gemini.configured").value(false))
+				.andExpect(jsonPath("$.discord.configured").value(false));
+	}
+
+	private long create(String path, String body) throws Exception {
+		String response = send(post(path), body).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+		return ((Number) JsonPath.read(response, "$.id")).longValue();
+	}
+
+	private ResultActions send(MockHttpServletRequestBuilder request, String body) throws Exception {
+		return mockMvc.perform(request.with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+}

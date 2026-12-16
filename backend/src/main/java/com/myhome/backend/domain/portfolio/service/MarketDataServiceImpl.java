@@ -1,8 +1,11 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.TossInvestClient;
+import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxInputRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxItem;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.IntegrationsResponse;
@@ -50,6 +53,9 @@ public class MarketDataServiceImpl implements MarketDataService {
 	private final SnapshotService snapshotService;
 	private final KisClient kisClient;
 	private final KeximFxClient keximFxClient;
+	private final TossInvestClient tossClient;
+	private final DiscordNotificationSender discordSender;
+	private final PortfolioProperties portfolioProperties;
 	private final IntegrationStatus integrationStatus;
 
 	@Override
@@ -96,7 +102,10 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public IntegrationsResponse getIntegrations() {
 		return new IntegrationsResponse(
 				integrationStatus.get(IntegrationStatus.KIS, kisClient.isConfigured()),
-				integrationStatus.get(IntegrationStatus.KEXIM, keximFxClient.isConfigured()));
+				integrationStatus.get(IntegrationStatus.KEXIM, keximFxClient.isConfigured()),
+				integrationStatus.get(IntegrationStatus.TOSS, tossClient.isConfigured()),
+				integrationStatus.get(IntegrationStatus.GEMINI, portfolioProperties.effectiveGemini().configured()),
+				integrationStatus.get(IntegrationStatus.DISCORD, discordSender.isConfigured()));
 	}
 
 	@Override

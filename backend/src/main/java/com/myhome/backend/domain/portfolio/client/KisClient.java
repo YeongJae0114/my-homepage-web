@@ -97,9 +97,16 @@ public class KisClient {
 		return properties.configured();
 	}
 
+	public record KisQuote(BigDecimal price, BigDecimal dailyChangePct) {
+	}
+
 	/** Current (or, after the close, closing) price of a KRX stock or ETF. */
 	public BigDecimal fetchDomesticPrice(String symbol) {
-		return executeWithTokenRetry(symbol, "stck_prpr", () -> restClient.get()
+		return fetchDomesticQuote(symbol).price();
+	}
+
+	public KisQuote fetchDomesticQuote(String symbol) {
+		return executeWithTokenRetry(symbol, "stck_prpr", "prdy_ctrt", () -> restClient.get()
 				.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/inquire-price")
 						.queryParam("FID_COND_MRKT_DIV_CODE", "J")
 						.queryParam("FID_INPUT_ISCD", symbol)
@@ -111,11 +118,15 @@ public class KisClient {
 
 	/** Last price of a US-listed stock or ETF; after the US close this is the closing price. */
 	public BigDecimal fetchOverseasPrice(Market market, String symbol) {
+		return fetchOverseasQuote(market, symbol).price();
+	}
+
+	public KisQuote fetchOverseasQuote(Market market, String symbol) {
 		String exchange = OVERSEAS_EXCHANGE.get(market);
 		if (exchange == null) {
 			throw new IllegalArgumentException("Not an overseas market: " + market);
 		}
-		return executeWithTokenRetry(symbol, "last", () -> restClient.get()
+		return executeWithTokenRetry(symbol, "last", "rate", () -> restClient.get()
 				.uri(uri -> uri.path("/uapi/overseas-price/v1/quotations/price")
 						.queryParam("AUTH", "")
 						.queryParam("EXCD", exchange)
@@ -126,7 +137,8 @@ public class KisClient {
 				.body(QuoteResponse.class));
 	}
 
-	private BigDecimal executeWithTokenRetry(String symbol, String field, Supplier<QuoteResponse> call) {
+	private KisQuote executeWithTokenRetry(
+			String symbol, String priceField, String rateField, Supplier<QuoteResponse> call) {
 		boolean tokenRetried = false;
 		int rateLimitRetries = 0;
 		while (true) {
@@ -145,7 +157,9 @@ public class KisClient {
 					backoff(rateLimitRetries);
 					continue;
 				}
-				return priceFrom(response, field, symbol);
+				BigDecimal price = priceFrom(response, priceField, symbol);
+				BigDecimal rate = optionalDecimalFrom(response, rateField);
+				return new KisQuote(price, rate);
 			} catch (RestClientResponseException exception) {
 				KisError error = parseError(exception);
 				if (!tokenRetried && isTokenExpiredError(exception, error)) {
@@ -324,6 +338,22 @@ public class KisClient {
 			throw new IllegalStateException("KIS %s: no trade price (%s)".formatted(symbol, text));
 		}
 		return price;
+	}
+
+	static BigDecimal optionalDecimalFrom(QuoteResponse response, String field) {
+		if (response == null || response.output() == null || field == null) {
+			return null;
+		}
+		Object value = response.output().get(field);
+		String text = value == null ? "" : value.toString().replace(",", "").replace("+", "").trim();
+		if (text.isEmpty()) {
+			return null;
+		}
+		try {
+			return new BigDecimal(text);
+		} catch (NumberFormatException ignored) {
+			return null;
+		}
 	}
 
 	static String fingerprint(String baseUrl, String appKey) {

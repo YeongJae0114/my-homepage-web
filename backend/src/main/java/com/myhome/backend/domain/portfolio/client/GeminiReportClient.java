@@ -1,0 +1,191 @@
+package com.myhome.backend.domain.portfolio.client;
+
+import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Google Gemini REST client for structured JSON investment portfolio reports.
+ * Passes the API key strictly via the x-goog-api-key header (never in URLs or logs)
+ * and enforces an anti-hallucination prompt that forbids inventing external news, earnings, or buy/sell orders.
+ */
+@Slf4j
+@Component
+public class GeminiReportClient {
+
+	private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
+	};
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private static final String SYSTEM_INSTRUCTION = """
+			당신은 개인 자산 포트폴리오 정량 점검 리포트를 작성하는 분석 도우미입니다.
+			반드시 아래 원칙을 지키세요:
+			1. 오직 입력 JSON에 제공된 수치(자산 비중, 수익률, 평단 대비 손익, 60일 캔들 지표, 유의사항, 수급)만 인용하세요.
+			2. 입력에 없는 뉴스, 기업 실적 발표, 애널리스트 목표주가를 절대 추측하거나 지어내지 마세요.
+			3. 직접적인 매수·매도 지시("지금 매수하세요" 등)는 금지하며, 객관적인 리스크·비중 편중·추세 점검 포인트만 한국어로 작성하세요.
+			4. 반드시 아래 JSON 스키마 형식으로만 출력하세요(마크다운 코드블록 없이 순수 JSON 객체만 출력):
+			{
+			  "headline": "한 줄 핵심 요약 (60자 이내)",
+			  "overallSummary": "전체 포트폴리오 순자산·수익률·노출 요약 (2~4문장)",
+			  "marketContext": "제공된 캔들 추세·환율·수급 데이터 기반 시장 맥락 요약 (1~2문장, 데이터가 없으면 보유 시세 기준 요약)",
+			  "riskAlerts": [
+			    { "severity": "HIGH|MEDIUM|LOW", "title": "점검 항목 제목", "detail": "구체적 수치 근거 설명" }
+			  ],
+			  "holdingAnalyses": [
+			    { "symbol": "종목코드", "name": "종목명", "stance": "양호|관찰|주의", "summary": "수익률·캔들 지표 요약", "watchPoint": "점검 포인트" }
+			  ],
+			  "actionChecklist": [ "점검할 실행 체크리스트 항목 1", "항목 2" ]
+			}
+			""";
+
+	private final PortfolioProperties.Gemini properties;
+	private final RestClient restClient;
+	private final IntegrationStatus integrationStatus;
+
+	@Autowired
+	public GeminiReportClient(PortfolioProperties properties, IntegrationStatus integrationStatus) {
+		this(properties.effectiveGemini(),
+				RestClient.builder()
+						.baseUrl(properties.effectiveGemini().effectiveBaseUrl())
+						.requestFactory(timeouts(properties.effectiveGemini().effectiveTimeout()))
+						.build(),
+				integrationStatus);
+	}
+
+	public GeminiReportClient(
+			PortfolioProperties.Gemini properties,
+			RestClient restClient,
+			IntegrationStatus integrationStatus
+	) {
+		this.properties = properties;
+		this.restClient = restClient;
+		this.integrationStatus = integrationStatus;
+	}
+
+	public boolean isConfigured() {
+		return properties.configured();
+	}
+
+	public String modelName() {
+		return properties.effectiveModel();
+	}
+
+	public StructuredReportContent generateReport(ReportType reportType, String inputSnapshotJson) {
+		String modePrompt = switch (reportType) {
+			case DAILY_BRIEF -> "모드: 장 마감 일일 브리핑. 간결하고 핵심적인 당일 변화와 주의 종목 위주로 작성하세요.";
+			case WEEKLY -> "모드: 주간 심층 포트폴리오 리포트. 자산군/지역 쏠림, 60일 추세·낙폭·이격도, 종목별 상세 점검을 포함하세요.";
+			case ON_DEMAND -> "모드: 즉시 포트폴리오 종합 진단 리포트. 전체 자산 배분 균형과 보유 종목별 현재 위치·리스크를 균형 있게 분석하세요.";
+		};
+
+		Map<String, Object> body = Map.of(
+				"systemInstruction", Map.of("parts", List.of(Map.of("text", SYSTEM_INSTRUCTION))),
+				"contents", List.of(Map.of(
+						"role", "user",
+						"parts", List.of(Map.of("text", modePrompt + "\n\n입력 포트폴리오 데이터(JSON):\n" + inputSnapshotJson)))),
+				"generationConfig", Map.of(
+						"responseMimeType", "application/json",
+						"temperature", 0.2));
+
+		try {
+			Map<String, Object> response = restClient.post()
+					.uri("/v1beta/models/{model}:generateContent", modelName())
+					.header("x-goog-api-key", properties.apiKey().trim())
+					.contentType(MediaType.APPLICATION_JSON)
+					.body(body)
+					.retrieve()
+					.body(MAP_TYPE);
+
+			String rawJson = extractCandidateText(response);
+			StructuredReportContent parsed = parseStructuredJson(rawJson);
+			integrationStatus.record(IntegrationStatus.GEMINI, true, "최근 생성 성공 (" + modelName() + ")");
+			return parsed;
+		} catch (RestClientResponseException exception) {
+			String msg = "Gemini HTTP " + exception.getStatusCode().value();
+			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + msg);
+			throw new IllegalStateException(msg);
+		} catch (RuntimeException exception) {
+			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
+			throw exception;
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	static String extractCandidateText(Map<String, Object> response) {
+		if (response == null) {
+			throw new IllegalStateException("Gemini 응답이 비어 있습니다");
+		}
+		Object candidatesObj = response.get("candidates");
+		if (!(candidatesObj instanceof List<?> candidates) || candidates.isEmpty()) {
+			throw new IllegalStateException("Gemini 응답에 candidates가 없습니다");
+		}
+		Object first = candidates.get(0);
+		if (!(first instanceof Map<?, ?> candMap)) {
+			throw new IllegalStateException("Gemini candidate 형식 오류");
+		}
+		Object contentObj = candMap.get("content");
+		if (!(contentObj instanceof Map<?, ?> contentMap)) {
+			throw new IllegalStateException("Gemini content가 비어 있습니다");
+		}
+		Object partsObj = contentMap.get("parts");
+		if (!(partsObj instanceof List<?> parts) || parts.isEmpty()) {
+			throw new IllegalStateException("Gemini content.parts가 비어 있습니다");
+		}
+		Object part0 = parts.get(0);
+		if (!(part0 instanceof Map<?, ?> partMap) || partMap.get("text") == null) {
+			throw new IllegalStateException("Gemini 응답 텍스트가 없습니다");
+		}
+		return partMap.get("text").toString();
+	}
+
+	static StructuredReportContent parseStructuredJson(String raw) {
+		String cleaned = stripCodeFence(raw);
+		StructuredReportContent parsed = JSON.readValue(cleaned, StructuredReportContent.class);
+		if (parsed == null || !StringUtils.hasText(parsed.headline())) {
+			throw new IllegalStateException("Gemini 리포트 JSON에 headline이 누락되었습니다");
+		}
+		return new StructuredReportContent(
+				parsed.headline().trim(),
+				parsed.overallSummary() == null ? "" : parsed.overallSummary().trim(),
+				parsed.marketContext() == null ? "" : parsed.marketContext().trim(),
+				parsed.riskAlerts() == null ? List.of() : parsed.riskAlerts(),
+				parsed.holdingAnalyses() == null ? List.of() : parsed.holdingAnalyses(),
+				parsed.actionChecklist() == null ? List.of() : parsed.actionChecklist());
+	}
+
+	private static String stripCodeFence(String text) {
+		if (text == null) {
+			throw new IllegalStateException("Gemini 응답이 null입니다");
+		}
+		String trimmed = text.trim();
+		if (trimmed.startsWith("```")) {
+			int firstNewline = trimmed.indexOf('\n');
+			if (firstNewline > 0) {
+				trimmed = trimmed.substring(firstNewline + 1);
+			}
+			if (trimmed.endsWith("```")) {
+				trimmed = trimmed.substring(0, trimmed.length() - 3);
+			}
+		}
+		return trimmed.trim();
+	}
+
+	private static SimpleClientHttpRequestFactory timeouts(Duration timeout) {
+		SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+		factory.setConnectTimeout(timeout);
+		factory.setReadTimeout(timeout);
+		return factory;
+	}
+}

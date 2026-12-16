@@ -46,7 +46,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class MarketDataSyncServiceTest {
 
-	private static final PortfolioProperties PROPERTIES = new PortfolioProperties(
+	private static final PortfolioProperties PROPERTIES = PortfolioProperties.of(
 			Duration.ofSeconds(5),
 			Duration.ofSeconds(15),
 			new PortfolioProperties.Kis("https://kis.test", "key", "secret"),

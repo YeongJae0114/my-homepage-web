@@ -7,12 +7,15 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
 
-/** Last collection result per source, for the owner UI. In memory: resets on restart, which is fine for a status line. */
+/** Last execution result per external integration, for the owner UI. Resets on restart. */
 @Component
 public class IntegrationStatus {
 
 	public static final String KIS = "KIS";
 	public static final String KEXIM = "KEXIM";
+	public static final String TOSS = "TOSS";
+	public static final String GEMINI = "GEMINI";
+	public static final String DISCORD = "DISCORD";
 
 	private final Map<String, SourceStatus> latest = new ConcurrentHashMap<>();
 

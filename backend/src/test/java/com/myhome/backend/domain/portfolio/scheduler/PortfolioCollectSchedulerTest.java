@@ -29,7 +29,7 @@ class PortfolioCollectSchedulerTest {
 			mock(KeximFxClient.class),
 			data,
 			new IntegrationStatus(),
-			new PortfolioProperties(Duration.ofSeconds(5), Duration.ofSeconds(15), null, null));
+			PortfolioProperties.of(Duration.ofSeconds(5), Duration.ofSeconds(15), null, null));
 	private final PortfolioCollectScheduler scheduler = new PortfolioCollectScheduler(syncService, mock(SnapshotService.class));
 
 	@Test

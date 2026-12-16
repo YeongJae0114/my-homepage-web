@@ -1,0 +1,94 @@
+package com.myhome.backend.domain.portfolio.dto;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.myhome.backend.domain.portfolio.entity.AiReport;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportStatus;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.util.List;
+
+public final class AiReportDtos {
+
+	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+	private AiReportDtos() {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record StructuredReportContent(
+			String headline,
+			String overallSummary,
+			String marketContext,
+			List<RiskAlert> riskAlerts,
+			List<HoldingAnalysis> holdingAnalyses,
+			List<String> actionChecklist
+	) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record RiskAlert(String severity, String title, String detail) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record HoldingAnalysis(String symbol, String name, String stance, String summary, String watchPoint) {
+	}
+
+	public record AiReportSummaryResponse(
+			Long id,
+			LocalDate reportDate,
+			ReportType reportType,
+			ReportStatus status,
+			String modelName,
+			ReportDataSource marketDataSource,
+			String headline,
+			String errorMessage,
+			OffsetDateTime createdAt,
+			OffsetDateTime completedAt
+	) {
+		public static AiReportSummaryResponse from(AiReport report) {
+			return new AiReportSummaryResponse(
+					report.getId(),
+					report.getReportDate(),
+					report.getReportType(),
+					report.getStatus(),
+					report.getModelName(),
+					report.getMarketDataSource(),
+					report.getHeadline(),
+					report.getErrorMessage(),
+					report.getCreatedAt() == null ? null : OffsetDateTime.ofInstant(report.getCreatedAt(), SEOUL),
+					report.getCompletedAt() == null ? null : OffsetDateTime.ofInstant(report.getCompletedAt(), SEOUL));
+		}
+	}
+
+	public record AiReportDetailResponse(
+			Long id,
+			LocalDate reportDate,
+			ReportType reportType,
+			ReportStatus status,
+			String modelName,
+			ReportDataSource marketDataSource,
+			String headline,
+			StructuredReportContent content,
+			String errorMessage,
+			OffsetDateTime createdAt,
+			OffsetDateTime completedAt
+	) {
+		public static AiReportDetailResponse from(AiReport report, StructuredReportContent content) {
+			return new AiReportDetailResponse(
+					report.getId(),
+					report.getReportDate(),
+					report.getReportType(),
+					report.getStatus(),
+					report.getModelName(),
+					report.getMarketDataSource(),
+					report.getHeadline(),
+					content,
+					report.getErrorMessage(),
+					report.getCreatedAt() == null ? null : OffsetDateTime.ofInstant(report.getCreatedAt(), SEOUL),
+					report.getCompletedAt() == null ? null : OffsetDateTime.ofInstant(report.getCompletedAt(), SEOUL));
+		}
+	}
+}
