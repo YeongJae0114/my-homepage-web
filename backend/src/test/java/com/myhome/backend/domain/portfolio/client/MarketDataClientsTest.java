@@ -13,6 +13,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
@@ -65,6 +66,42 @@ class MarketDataClientsTest {
 		assertThat(client.fetchDomesticPrice("069500")).isEqualByComparingTo("35250");
 		assertThat(client.fetchOverseasPrice(Market.NASDAQ, "AAPL")).isEqualByComparingTo("190.12");
 		server.verify(); // the second quote reused the cached token
+	}
+
+	@Test
+	void kisParsesDomesticAndOverseasDailyChartsForBackfill() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"token-daily","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice")))
+				.andExpect(queryParam("FID_INPUT_ISCD", "360750"))
+				.andExpect(header("tr_id", "FHKST03010100"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output2":[
+						  {"stck_bsop_date":"20261216","stck_clpr":"23215"},
+						  {"stck_bsop_date":"20261215","stck_clpr":"23100"}
+						]}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/dailyprice")))
+				.andExpect(queryParam("EXCD", "NAS"))
+				.andExpect(queryParam("SYMB", "QQQ"))
+				.andExpect(header("tr_id", "HHDFS76240000"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output2":[
+						  {"xymd":"20261216","clos":"520.50"},
+						  {"xymd":"20261210","clos":"510.00"}
+						]}""", MediaType.APPLICATION_JSON));
+
+		KisClient client = new KisClient(new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"), builder.build());
+
+		assertThat(client.fetchDomesticDailyPrices("360750", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)))
+				.containsExactly(
+						new KisDailyPrice(LocalDate.of(2026, 12, 15), new BigDecimal("23100")),
+						new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("23215")));
+		assertThat(client.fetchOverseasDailyPrices(Market.NASDAQ, "QQQ", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)))
+				.containsExactly(new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("520.50")));
+		server.verify();
 	}
 
 	@Test

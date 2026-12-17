@@ -21,6 +21,7 @@ export function MarketDataPanel() {
   const [syncMessage, setSyncMessage] = useState<{ error?: string; success?: string; failures?: SyncFailure[] }>({});
   const [saving, setSaving] = useState(false);
   const [syncingPrices, setSyncingPrices] = useState(false);
+  const [backfillingPrices, setBackfillingPrices] = useState(false);
   const [syncingFx, setSyncingFx] = useState(false);
 
   // One row per instrument even when it sits in several accounts.
@@ -82,6 +83,28 @@ export function MarketDataPanel() {
       setSyncMessage({ error: handleError(error) });
     } finally {
       setSyncingPrices(false);
+    }
+  }
+
+  async function handleBackfillPrices() {
+    setBackfillingPrices(true);
+    setSyncMessage({});
+    try {
+      const result = await portfolioApi.backfillPrices(30);
+      const summary =
+        result.checkedInstruments === 0
+          ? "복구 대상 보유 종목이 없습니다."
+          : result.savedPriceRows === 0 && result.failedCount === 0
+            ? `최근 ${result.lookbackDays}일 누락된 영업일 종가가 없습니다 (점검 ${result.checkedInstruments}종목).`
+            : `누락 시세 복구 완료 (${result.lookbackDays}일): ${result.backfilledInstruments}종목 · ${result.savedPriceRows}건 저장, 실패 ${result.failedCount}건${
+                result.timedOut ? " (시간 제한으로 일부 중단)" : ""
+              }`;
+      setSyncMessage({ success: summary, failures: result.failures });
+      await Promise.all([reload(), reloadIntegrations()]);
+    } catch (error) {
+      setSyncMessage({ error: handleError(error) });
+    } finally {
+      setBackfillingPrices(false);
     }
   }
 
@@ -189,16 +212,23 @@ export function MarketDataPanel() {
 
       <Panel
         title="자동 수집·스냅샷"
-        description="스냅샷은 평일 18:00에 자동 저장되고, 그 전에 입력한 거래는 잠깁니다. API 키가 연결되어 있으면 아래 버튼으로 시세·환율을 즉시 가져올 수 있습니다."
+        description="평일 17:45 누락 영업일 자동 복구 후 18:00 스냅샷이 저장되며, 한·미 공휴일은 자동 보정됩니다. API 키가 연결되어 있으면 아래 버튼으로 시세·누락 일봉·환율을 즉시 동기화할 수 있습니다."
         actions={
           <>
             <ActionButton
               variant="primary"
               onClick={handleSyncPrices}
-              disabled={!integrations?.kis.configured || syncingPrices}
+              disabled={!integrations?.kis.configured || syncingPrices || backfillingPrices}
               title={integrations?.kis.configured ? "보유 종목 KIS 시세 즉시 동기화" : "KIS API 키를 먼저 설정하세요"}
             >
               {syncingPrices ? "시세 가져오는 중…" : "지금 시세 가져오기"}
+            </ActionButton>
+            <ActionButton
+              onClick={handleBackfillPrices}
+              disabled={!integrations?.kis.configured || syncingPrices || backfillingPrices}
+              title={integrations?.kis.configured ? "최근 30일 중 누락된 영업일 종가를 KIS 일봉으로 자동 복구합니다" : "KIS API 키를 먼저 설정하세요"}
+            >
+              {backfillingPrices ? "누락 시세 복구 중…" : "누락 시세 복구 (30일)"}
             </ActionButton>
             <ActionButton
               onClick={handleSyncFx}

@@ -1,19 +1,34 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
-import { portfolioApi, type AiReportDetail, type ReportType } from "../../services/portfolioApi";
+import {
+  portfolioApi,
+  type AiReportCategory,
+  type AiReportDetail,
+  type AiReportSummary,
+  type ReportType,
+} from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { ActionButton, EmptyState, FormMessage, Panel } from "./fields";
+import { todayInSeoul } from "./labels";
 
-const loadReports = () => portfolioApi.getAiReports();
+const PAGE_SIZE = 10;
 const loadIntegrations = () => portfolioApi.getIntegrations();
 
-type BriefingMarketFilter = "ALL" | "US" | "KR" | "WEEKLY";
+type DatePreset = "ALL" | "7D" | "THIS_MONTH" | "LAST_MONTH" | "CUSTOM";
 
-const marketFilterTabs: { id: BriefingMarketFilter; label: string }[] = [
+const marketFilterTabs: { id: AiReportCategory; label: string }[] = [
   { id: "ALL", label: "전체" },
   { id: "US", label: "🇺🇸 미장" },
   { id: "KR", label: "🇰🇷 국장" },
   { id: "WEEKLY", label: "☕ 주간" },
+];
+
+const datePresetTabs: { id: DatePreset; label: string }[] = [
+  { id: "ALL", label: "전체 기간" },
+  { id: "7D", label: "최근 7일" },
+  { id: "THIS_MONTH", label: "이번 달" },
+  { id: "LAST_MONTH", label: "지난 달" },
+  { id: "CUSTOM", label: "직접 선택" },
 ];
 
 const reportTypeLabels: Record<ReportType, string> = {
@@ -23,11 +38,50 @@ const reportTypeLabels: Record<ReportType, string> = {
   ON_DEMAND: "🧑‍💼 종합 코칭",
 };
 
-function matchesMarketFilter(type: ReportType, filter: BriefingMarketFilter): boolean {
+const generateMeta: Record<ReportType, { title: string; summary: string; successNotice: string }> = {
+  MORNING_BRIEF: {
+    title: "🇺🇸 미장 브리핑을 생성하시겠습니까?",
+    summary: "간밤 미국 4대 ETF 시세, WSJ·한경 글로벌 핵심 헤드라인, 내 보유 종목 개장 전 포인트를 한국어로 정리합니다.",
+    successNotice: "🇺🇸 미장 브리핑(WSJ · 한경 글로벌 · 미국 ETF 4종) 생성을 시작했습니다.",
+  },
+  DAILY_BRIEF: {
+    title: "🇰🇷 국장 브리핑을 생성하시겠습니까?",
+    summary: "오늘 한경 증권·경제 핵심 이슈와 내 ISA·DC 계좌 마감 변동을 종합해 한국어로 코칭 브리핑을 작성합니다.",
+    successNotice: "🇰🇷 국장 브리핑(한경 증권·경제 · 내 계좌 마감 진단) 생성을 시작했습니다.",
+  },
+  WEEKLY: {
+    title: "☕ 주말 전략 편지를 생성하시겠습니까?",
+    summary: "이번 주 한·미 시장 흐름과 주간 계좌·종목 기여도를 바탕으로 다음 주 투자 전략을 정리합니다.",
+    successNotice: "☕ 주말 전략 편지 생성을 시작했습니다.",
+  },
+  ON_DEMAND: {
+    title: "🧑‍💼 종합 코칭 리포트를 생성하시겠습니까?",
+    summary: "현재 포트폴리오 구성과 최근 시장 이슈를 바탕으로 종합 진단을 작성합니다.",
+    successNotice: "🧑‍💼 종합 코칭 리포트 생성을 시작했습니다.",
+  },
+};
+
+function matchesMarketFilter(type: ReportType, filter: AiReportCategory): boolean {
   if (filter === "ALL") return true;
   if (filter === "US") return type === "MORNING_BRIEF";
   if (filter === "KR") return type === "DAILY_BRIEF";
   return type === "WEEKLY" || type === "ON_DEMAND";
+}
+
+function shiftDate(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d + days));
+  return utc.toISOString().slice(0, 10);
+}
+
+function lastMonthRange(todayIso: string): { fromDate: string; toDate: string } {
+  const [y, m] = todayIso.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 2, 1));
+  const last = new Date(Date.UTC(y, m - 1, 0));
+  return {
+    fromDate: first.toISOString().slice(0, 10),
+    toDate: last.toISOString().slice(0, 10),
+  };
 }
 
 function severityStyle(severity: string) {
@@ -52,14 +106,32 @@ type AiReportPanelProps = {
 };
 
 export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
-  const { data: reports, error: listError, reload: reloadList } = usePortfolioResource(loadReports);
   const { data: integrations } = usePortfolioResource(loadIntegrations);
   const handleError = usePortfolioErrorHandler();
 
-  const [marketFilter, setMarketFilter] = useState<BriefingMarketFilter>("ALL");
+  const [marketFilter, setMarketFilter] = useState<AiReportCategory>("ALL");
+  const [datePreset, setDatePreset] = useState<DatePreset>("ALL");
+  const [customFromDate, setCustomFromDate] = useState("");
+  const [customToDate, setCustomToDate] = useState("");
+
+  const [reports, setReports] = useState<AiReportSummary[]>([]);
+  const [currentPage, setCurrentPage] = useState(0);
+  const [totalElements, setTotalElements] = useState(0);
+  const [hasNext, setHasNext] = useState(false);
+  const [categoryCounts, setCategoryCounts] = useState<Record<AiReportCategory, number>>({
+    ALL: 0,
+    US: 0,
+    KR: 0,
+    WEEKLY: 0,
+  });
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<AiReportDetail | null>(null);
   const [notifyDiscord, setNotifyDiscord] = useState(true);
+  const [pendingGenerateType, setPendingGenerateType] = useState<ReportType | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
 
@@ -67,17 +139,83 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
   const discordConfigured = !!integrations?.discord?.configured;
   const tossConfigured = !!integrations?.toss?.configured;
 
-  const filteredReports = useMemo(
-    () => (reports ?? []).filter((r) => matchesMarketFilter(r.reportType, marketFilter)),
-    [reports, marketFilter],
+  const { fromDate, toDate, invalidCustomRange } = useMemo(() => {
+    const today = todayInSeoul();
+    if (datePreset === "ALL") {
+      return { fromDate: undefined, toDate: undefined, invalidCustomRange: false };
+    }
+    if (datePreset === "7D") {
+      return { fromDate: shiftDate(today, -6), toDate: today, invalidCustomRange: false };
+    }
+    if (datePreset === "THIS_MONTH") {
+      return { fromDate: `${today.slice(0, 7)}-01`, toDate: today, invalidCustomRange: false };
+    }
+    if (datePreset === "LAST_MONTH") {
+      return { ...lastMonthRange(today), invalidCustomRange: false };
+    }
+    const invalid = !!(customFromDate && customToDate && customFromDate > customToDate);
+    return {
+      fromDate: customFromDate || undefined,
+      toDate: customToDate || undefined,
+      invalidCustomRange: invalid,
+    };
+  }, [datePreset, customFromDate, customToDate]);
+
+  const fetchPage = useCallback(
+    async (page: number, append: boolean) => {
+      if (invalidCustomRange) {
+        setListError("시작일이 종료일보다 늦을 수 없습니다.");
+        return;
+      }
+      setListError(null);
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoadingList(true);
+      }
+      try {
+        const res = await portfolioApi.getAiReportsPage({
+          category: marketFilter,
+          fromDate,
+          toDate,
+          page,
+          size: PAGE_SIZE,
+        });
+        setReports((prev) => {
+          if (!append) return res.items;
+          const seen = new Set(prev.map((item) => item.id));
+          const merged = [...prev];
+          for (const item of res.items) {
+            if (!seen.has(item.id)) {
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+        setCurrentPage(res.page);
+        setTotalElements(res.totalElements);
+        setHasNext(res.hasNext);
+        setCategoryCounts(res.categoryCounts);
+      } catch (err) {
+        setListError(handleError(err));
+      } finally {
+        setLoadingList(false);
+        setLoadingMore(false);
+      }
+    },
+    [marketFilter, fromDate, toDate, invalidCustomRange, handleError],
   );
+
+  useEffect(() => {
+    void fetchPage(0, false);
+  }, [fetchPage]);
 
   const activeId =
     selectedId != null &&
-    (filteredReports.some((r) => r.id === selectedId) ||
+    (reports.some((r) => r.id === selectedId) ||
       (detail?.id === selectedId && matchesMarketFilter(detail.reportType, marketFilter)))
       ? selectedId
-      : (filteredReports[0]?.id ?? null);
+      : (reports[0]?.id ?? null);
 
   useEffect(() => {
     if (activeId == null) {
@@ -105,33 +243,58 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         const updated = await portfolioApi.getAiReport(detail.id);
         setDetail(updated);
         if (updated.status !== "GENERATING") {
-          await reloadList();
+          await fetchPage(0, false);
         }
       } catch {
         // retry on next tick
       }
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [detail, reloadList]);
+  }, [detail, fetchPage]);
 
-  async function handleGenerate(type: ReportType) {
+  useEffect(() => {
+    if (!pendingGenerateType) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !submitting) {
+        setPendingGenerateType(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingGenerateType, submitting]);
+
+  async function handleConfirmGenerate() {
+    if (!pendingGenerateType) return;
+    const type = pendingGenerateType;
     setSubmitting(true);
     setMessage({});
     try {
       const created = await portfolioApi.generateAiReport(type, discordConfigured && notifyDiscord);
-      if (marketFilter !== "ALL" && !matchesMarketFilter(type, marketFilter)) {
-        setMarketFilter(type === "MORNING_BRIEF" ? "US" : type === "DAILY_BRIEF" ? "KR" : "WEEKLY");
+      setPendingGenerateType(null);
+      const nextFilter =
+        marketFilter !== "ALL" && !matchesMarketFilter(type, marketFilter)
+          ? type === "MORNING_BRIEF"
+            ? "US"
+            : type === "DAILY_BRIEF"
+              ? "KR"
+              : "WEEKLY"
+          : marketFilter;
+      const resetDate = datePreset === "LAST_MONTH" || datePreset === "CUSTOM";
+      const filterChanged = nextFilter !== marketFilter || resetDate;
+      if (nextFilter !== marketFilter) {
+        setMarketFilter(nextFilter);
+      }
+      if (resetDate) {
+        setDatePreset("ALL");
       }
       setSelectedId(created.id);
       setDetail(created);
-      await reloadList();
-      setMessage({
-        success:
-          type === "MORNING_BRIEF"
-            ? "🇺🇸 미장 브리핑(WSJ · 한경 글로벌 · 미국 ETF 4종) 생성을 시작했습니다."
-            : "🇰🇷 국장 브리핑(한경 증권·경제 · 내 계좌 마감 진단) 생성을 시작했습니다.",
-      });
+      if (!filterChanged) {
+        await fetchPage(0, false);
+      }
+      setMessage({ success: generateMeta[type].successNotice });
     } catch (err) {
+      setPendingGenerateType(null);
       setMessage({ error: handleError(err) });
     } finally {
       setSubmitting(false);
@@ -146,13 +309,14 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         setSelectedId(null);
         setDetail(null);
       }
-      await reloadList();
+      await fetchPage(0, false);
     } catch (err) {
       setMessage({ error: handleError(err) });
     }
   }
 
   const generating = submitting || detail?.status === "GENERATING";
+  const remainingCount = Math.max(0, totalElements - reports.length);
 
   return (
     <div className="grid gap-6">
@@ -175,7 +339,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
             <div className="grid grid-cols-2 gap-2 sm:flex">
               <ActionButton
                 disabled={!geminiConfigured || generating}
-                onClick={() => void handleGenerate("MORNING_BRIEF")}
+                onClick={() => setPendingGenerateType("MORNING_BRIEF")}
                 title="간밤 미국 4대 ETF + WSJ Markets/Business + 한경 글로벌 + 내 보유 종목 개장 전 포인트"
               >
                 🇺🇸 미장 브리핑
@@ -183,7 +347,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
               <ActionButton
                 variant="primary"
                 disabled={!geminiConfigured || generating}
-                onClick={() => void handleGenerate("DAILY_BRIEF")}
+                onClick={() => setPendingGenerateType("DAILY_BRIEF")}
                 title="오늘 한경 증권·경제 핵심 이슈 + 내 ISA/DC 계좌 마감 진단"
               >
                 {generating ? "생성 중…" : "🇰🇷 국장 브리핑"}
@@ -193,26 +357,84 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         }
       >
         <div className="grid gap-4">
-          {/* US / KR / Weekly Market Filter Segmented Tabs */}
-          <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.02] p-1 sm:inline-flex sm:w-fit">
-            {marketFilterTabs.map((tab) => {
-              const count = (reports ?? []).filter((r) => matchesMarketFilter(r.reportType, tab.id)).length;
-              const active = marketFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setMarketFilter(tab.id)}
-                  className={cn(
-                    "min-h-9 rounded-lg px-2.5 py-1.5 text-xs font-medium transition sm:px-3.5",
-                    active ? "bg-white/10 text-emerald-100 shadow-sm" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",
-                  )}
-                >
-                  <span>{tab.label}</span>
-                  {count > 0 ? <span className="ml-1 font-mono text-[10px] opacity-70">{count}</span> : null}
-                </button>
-              );
-            })}
+          {/* US / KR / Weekly Market Filter Tabs with Server-Side Totals */}
+          <div className="grid gap-2.5">
+            <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.02] p-1 sm:inline-flex sm:w-fit">
+              {marketFilterTabs.map((tab) => {
+                const count = categoryCounts[tab.id] ?? 0;
+                const active = marketFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setMarketFilter(tab.id)}
+                    className={cn(
+                      "min-h-9 rounded-lg px-2.5 py-1.5 text-xs font-medium transition sm:px-3.5",
+                      active ? "bg-white/10 text-emerald-100 shadow-sm" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    {count > 0 ? <span className="ml-1 font-mono text-[10px] opacity-70">{count}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Date Filter Presets + Optional Custom Range */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {datePresetTabs.map((preset) => {
+                const active = datePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setDatePreset(preset.id)}
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1 text-xs transition",
+                      active
+                        ? "border-cyan-300/35 bg-cyan-300/10 font-medium text-cyan-100"
+                        : "border-white/10 bg-white/[0.02] text-zinc-400 hover:border-white/20 hover:text-zinc-200",
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+
+              {datePreset === "CUSTOM" ? (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <input
+                    type="date"
+                    aria-label="브리핑 조회 시작일"
+                    max={todayInSeoul()}
+                    value={customFromDate}
+                    onChange={(e) => setCustomFromDate(e.target.value)}
+                    className="rounded-lg border border-white/15 bg-surface-900 px-2 py-1 text-xs text-zinc-100 focus:border-cyan-300/50 focus:outline-none"
+                  />
+                  <span className="text-zinc-500">~</span>
+                  <input
+                    type="date"
+                    aria-label="브리핑 조회 종료일"
+                    max={todayInSeoul()}
+                    value={customToDate}
+                    onChange={(e) => setCustomToDate(e.target.value)}
+                    className="rounded-lg border border-white/15 bg-surface-900 px-2 py-1 text-xs text-zinc-100 focus:border-cyan-300/50 focus:outline-none"
+                  />
+                  {(customFromDate || customToDate) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomFromDate("");
+                        setCustomToDate("");
+                      }}
+                      className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+                    >
+                      초기화
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2 text-xs">
@@ -232,12 +454,12 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
 
           <FormMessage error={message.error ?? listError} success={message.success} />
 
-          {!detail && filteredReports.length === 0 ? (
+          {!loadingList && !detail && reports.length === 0 ? (
             <EmptyState>
               {geminiConfigured
-                ? marketFilter === "ALL"
+                ? marketFilter === "ALL" && datePreset === "ALL"
                   ? "아직 저장된 브리핑이 없습니다. 상단에서 '🇺🇸 미장 브리핑' 또는 '🇰🇷 국장 브리핑'을 눌러보세요."
-                  : `선택한 분류(${marketFilterTabs.find((t) => t.id === marketFilter)?.label})에 저장된 브리핑이 아직 없습니다.`
+                  : "선택한 조건(분류·기간)에 해당하는 브리핑이 없습니다."
                 : "GitHub Secrets에 GEMINI_API_KEY를 등록하면 미장·국장·주말 자동 코칭 브리핑이 켜집니다."}
             </EmptyState>
           ) : null}
@@ -382,39 +604,110 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         </div>
       </Panel>
 
-      {filteredReports.length > 1 ? (
+      {reports.length > 0 ? (
         <Panel
           title={`이전 브리핑 목록 (${marketFilterTabs.find((t) => t.id === marketFilter)?.label})`}
-          description="최근 저장된 국장·미장·주간 브리핑입니다."
+          description={`총 ${totalElements}건 중 ${reports.length}건 표시${fromDate || toDate ? ` · 기간 ${fromDate ?? "처음"} ~ ${toDate ?? "오늘"}` : ""}`}
         >
-          <ul className="grid gap-2 text-sm">
-            {filteredReports.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(item.id)}
-                  className={cn(
-                    "grid w-full gap-1.5 rounded-xl border px-3.5 py-3 text-left transition sm:flex sm:items-center sm:justify-between sm:gap-3",
-                    item.id === activeId
-                      ? "border-emerald-300/40 bg-emerald-300/10 text-zinc-50"
-                      : "border-white/10 text-zinc-300 hover:bg-white/[0.04]",
-                  )}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-mono text-zinc-400">{item.reportDate}</span>
-                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px]">{reportTypeLabels[item.reportType]}</span>
+          <div className="grid gap-3">
+            <ul className="grid gap-2 text-sm">
+              {reports.map((item) => (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(item.id)}
+                    className={cn(
+                      "grid w-full gap-1.5 rounded-xl border px-3.5 py-3 text-left transition sm:flex sm:items-center sm:justify-between sm:gap-3",
+                      item.id === activeId
+                        ? "border-emerald-300/40 bg-emerald-300/10 text-zinc-50"
+                        : "border-white/10 text-zinc-300 hover:bg-white/[0.04]",
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="font-mono text-zinc-400">{item.reportDate}</span>
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[11px]">{reportTypeLabels[item.reportType]}</span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug sm:truncate">
+                        {item.headline ?? (item.status === "GENERATING" ? "작성 중…" : "생성 실패")}
+                      </p>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-sm font-medium leading-snug sm:truncate">
-                      {item.headline ?? (item.status === "GENERATING" ? "작성 중…" : "생성 실패")}
-                    </p>
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] text-zinc-500">{item.createdAt.slice(0, 16).replace("T", " ")}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+                    <span className="shrink-0 font-mono text-[11px] text-zinc-500">{item.createdAt.slice(0, 16).replace("T", " ")}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+
+            {hasNext ? (
+              <div className="flex justify-center pt-1">
+                <ActionButton
+                  disabled={loadingMore}
+                  onClick={() => void fetchPage(currentPage + 1, true)}
+                >
+                  {loadingMore ? "불러오는 중…" : `이전 브리핑 더보기 (${remainingCount}건 남음)`}
+                </ActionButton>
+              </div>
+            ) : null}
+          </div>
         </Panel>
+      ) : null}
+
+      {/* Briefing Generation Confirmation Popup */}
+      {pendingGenerateType ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="briefing-confirm-title"
+          onClick={() => {
+            if (!submitting) setPendingGenerateType(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-t-2xl border border-white/15 bg-surface-900 p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20 sm:hidden" aria-hidden="true" />
+            <h3 id="briefing-confirm-title" className="text-base font-semibold text-zinc-50 sm:text-lg">
+              {generateMeta[pendingGenerateType].title}
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-300 sm:text-sm">
+              {generateMeta[pendingGenerateType].summary}
+            </p>
+
+            {discordConfigured ? (
+              <label className="mt-4 flex cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-200">
+                <input
+                  type="checkbox"
+                  checked={notifyDiscord}
+                  onChange={(e) => setNotifyDiscord(e.target.checked)}
+                  className="rounded border-white/20 bg-surface-900"
+                />
+                <span>생성 완료 후 Discord로 알림 보내기</span>
+              </label>
+            ) : null}
+
+            <p className="mt-3 text-[11px] text-zinc-500">
+              예상 소요 시간: 약 15~30초 (Gemini AI 호출 · 완료 시 보관함에 자동 저장)
+            </p>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:flex sm:justify-end">
+              <ActionButton
+                disabled={submitting}
+                onClick={() => setPendingGenerateType(null)}
+              >
+                취소
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                disabled={submitting}
+                onClick={() => void handleConfirmGenerate()}
+              >
+                {submitting ? "요청 중…" : "생성하기"}
+              </ActionButton>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

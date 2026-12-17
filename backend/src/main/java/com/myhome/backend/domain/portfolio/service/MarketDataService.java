@@ -29,6 +29,16 @@ public interface MarketDataService {
 
 	Set<String> heldForeignCurrencies();
 
+	/** Dates in [from, to] that already have a finalized or MANUAL price row (no backfill needed). */
+	default Set<LocalDate> finalizedPriceDatesBetween(Long instrumentId, LocalDate from, LocalDate to) {
+		return Set.of();
+	}
+
+	/** Earliest recorded transaction date (tracking start), or null if ledger is empty. */
+	default LocalDate earliestTransactionDate() {
+		return null;
+	}
+
 	/** Returns false when a MANUAL row already exists for that day (the owner's value wins). */
 	default boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized) {
 		return recordCollectedPrice(instrumentId, date, closePrice, finalized, false);

@@ -15,5 +15,7 @@ public interface PriceRepository extends JpaRepository<Price, Long> {
 
 	List<Price> findTop60ByInstrumentIdOrderByPriceDateDesc(Long instrumentId);
 
+	List<Price> findByInstrumentIdAndPriceDateBetween(Long instrumentId, LocalDate from, LocalDate to);
+
 	boolean existsByCapturedAtAfter(LocalDateTime capturedAt);
 }

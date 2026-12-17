@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 public final class AiReportDtos {
 
@@ -63,6 +64,17 @@ public final class AiReportDtos {
 					report.getCreatedAt() == null ? null : OffsetDateTime.ofInstant(report.getCreatedAt(), SEOUL),
 					report.getCompletedAt() == null ? null : OffsetDateTime.ofInstant(report.getCompletedAt(), SEOUL));
 		}
+	}
+
+	public record AiReportPageResponse(
+			List<AiReportSummaryResponse> items,
+			int page,
+			int size,
+			long totalElements,
+			int totalPages,
+			boolean hasNext,
+			Map<String, Long> categoryCounts
+	) {
 	}
 
 	public record AiReportDetailResponse(

@@ -29,9 +29,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -173,6 +175,22 @@ public class MarketDataServiceImpl implements MarketDataService {
 				.filter(Instrument::isForeignCurrency)
 				.forEach(instrument -> currencies.add(instrument.getTradingCurrency()));
 		return currencies;
+	}
+
+	@Override
+	public Set<LocalDate> finalizedPriceDatesBetween(Long instrumentId, LocalDate from, LocalDate to) {
+		return priceRepository.findByInstrumentIdAndPriceDateBetween(instrumentId, from, to).stream()
+				.filter(price -> price.isFinalized() || price.getSource() == MarketDataSource.MANUAL)
+				.map(Price::getPriceDate)
+				.collect(Collectors.toSet());
+	}
+
+	@Override
+	public LocalDate earliestTransactionDate() {
+		return transactionRepository.findAllByOrderByTradeDateAscIdAsc().stream()
+				.map(tx -> tx.getTradeDate())
+				.min(Comparator.naturalOrder())
+				.orElse(null);
 	}
 
 	@Override

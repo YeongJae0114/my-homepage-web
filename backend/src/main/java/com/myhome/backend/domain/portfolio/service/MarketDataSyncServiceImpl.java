@@ -3,9 +3,11 @@ package com.myhome.backend.domain.portfolio.service;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceBackfillResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.SyncFailure;
@@ -14,7 +16,6 @@ import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.service.AlertService.QuotedInstrument;
 import java.math.BigDecimal;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -24,11 +25,15 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -44,10 +49,14 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 	private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
 	private static final ZoneId NEW_YORK_ZONE = ZoneId.of("America/New_York");
+	private static final LocalTime KRX_OPEN = LocalTime.of(9, 0);
 	private static final LocalTime KRX_CLOSE = LocalTime.of(15, 30);
 	private static final LocalTime US_OPEN = LocalTime.of(9, 30);
 	private static final LocalTime US_CLOSE = LocalTime.of(16, 0);
 	private static final int KEXIM_LOOKBACK_DAYS = 5;
+	private static final int AUTO_BACKFILL_LOOKBACK_DAYS = 14;
+	private static final int MIN_BACKFILL_DAYS = 1;
+	private static final int MAX_BACKFILL_DAYS = 90;
 	private static final long DEFAULT_CALL_INTERVAL_MILLIS = 350L;
 
 	private final KisClient kisClient;
@@ -119,6 +128,22 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		this.callIntervalMillis = callIntervalMillis;
 	}
 
+	@EventListener(ApplicationReadyEvent.class)
+	void scheduleStartupBackfill() {
+		if (!kisClient.isConfigured()) {
+			return;
+		}
+		Thread worker = new Thread(() -> {
+			try {
+				backfillMissingPricesScheduled();
+			} catch (RuntimeException exception) {
+				log.warn("Startup KIS price backfill failed: {}", exception.getMessage());
+			}
+		}, "portfolio-price-backfill-startup");
+		worker.setDaemon(true);
+		worker.start();
+	}
+
 	@Override
 	public PriceSyncResponse syncPricesOnDemand(PriceSyncScope scope, boolean force) {
 		PriceSyncScope effectiveScope = scope == null ? PriceSyncScope.ALL : scope;
@@ -130,6 +155,38 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		}
 		try {
 			return runPriceSync(effectiveScope, force, true, clock.instant());
+		} finally {
+			priceSyncing.set(false);
+		}
+	}
+
+	@Override
+	public PriceBackfillResponse backfillPricesOnDemand(int lookbackDays) {
+		if (!kisClient.isConfigured()) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "KIS API 키가 설정되지 않았습니다");
+		}
+		if (!priceSyncing.compareAndSet(false, true)) {
+			throw new ResponseStatusException(HttpStatus.CONFLICT, "시세 동기화 또는 복구가 이미 진행 중입니다. 잠시 후 다시 시도하세요.");
+		}
+		int days = Math.max(MIN_BACKFILL_DAYS, Math.min(MAX_BACKFILL_DAYS, lookbackDays));
+		try {
+			return runPriceBackfill(days, true, clock.instant());
+		} finally {
+			priceSyncing.set(false);
+		}
+	}
+
+	@Override
+	public void backfillMissingPricesScheduled() {
+		if (!readyForSchedule(IntegrationStatus.KIS, kisClient.isConfigured())) {
+			return;
+		}
+		if (!priceSyncing.compareAndSet(false, true)) {
+			log.info("Skipping scheduled KIS price backfill: another sync is already running.");
+			return;
+		}
+		try {
+			runPriceBackfill(AUTO_BACKFILL_LOOKBACK_DAYS, false, clock.instant());
 		} finally {
 			priceSyncing.set(false);
 		}
@@ -284,6 +341,120 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 				OffsetDateTime.ofInstant(clock.instant(), SEOUL_ZONE));
 	}
 
+	private PriceBackfillResponse runPriceBackfill(int lookbackDays, boolean manualTrigger, Instant referenceTime) {
+		Instant deadline = manualTrigger ? clock.instant().plus(properties.effectiveSyncDeadline()) : Instant.MAX;
+		List<Instrument> targets = new ArrayList<>();
+		targets.addAll(marketDataService.collectionTargets(true));
+		targets.addAll(marketDataService.collectionTargets(false));
+
+		LocalDate earliestTxDate = manualTrigger ? null : marketDataService.earliestTransactionDate();
+		int backfilledInstruments = 0;
+		int savedRows = 0;
+		int skippedExisting = 0;
+		List<SyncFailure> failures = new ArrayList<>();
+		boolean timedOut = false;
+		boolean madeApiCall = false;
+
+		for (Instrument instrument : targets) {
+			if (manualTrigger && !clock.instant().isBefore(deadline)) {
+				timedOut = true;
+				break;
+			}
+			Market market = instrument.getMarket();
+			LocalDate toDate = latestClosedTradingDay(market, referenceTime);
+			LocalDate fromDate = toDate.minusDays(lookbackDays - 1L);
+			if (earliestTxDate != null && earliestTxDate.isAfter(fromDate)) {
+				fromDate = earliestTxDate;
+			}
+			if (fromDate.isAfter(toDate)) {
+				continue;
+			}
+
+			Set<LocalDate> existingDates = marketDataService.finalizedPriceDatesBetween(instrument.getId(), fromDate, toDate);
+			NavigableSet<LocalDate> missingDates = missingTradingDays(market, fromDate, toDate, existingDates);
+			if (missingDates.isEmpty()) {
+				skippedExisting += existingDates.size();
+				continue;
+			}
+
+			if (madeApiCall) {
+				pause();
+			}
+			madeApiCall = true;
+			try {
+				LocalDate fetchFrom = missingDates.first();
+				LocalDate fetchTo = missingDates.last();
+				List<KisDailyPrice> candles = market == Market.KRX
+						? kisClient.fetchDomesticDailyPrices(instrument.getSymbol(), fetchFrom, fetchTo)
+						: kisClient.fetchOverseasDailyPrices(market, instrument.getSymbol(), fetchFrom, fetchTo);
+				int savedForInstrument = 0;
+				for (KisDailyPrice candle : candles) {
+					LocalDate date = candle.date();
+					if (date.isAfter(toDate) || !PortfolioMarketCalendar.isTradingDay(market, date)) {
+						continue;
+					}
+					if (existingDates.contains(date)) {
+						skippedExisting++;
+						continue;
+					}
+					if (marketDataService.recordCollectedPrice(instrument.getId(), date, candle.closePrice(), true, false)) {
+						savedRows++;
+						savedForInstrument++;
+					} else {
+						skippedExisting++;
+					}
+				}
+				if (savedForInstrument > 0) {
+					backfilledInstruments++;
+				}
+			} catch (RuntimeException exception) {
+				String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
+				failures.add(new SyncFailure(instrument.getId(), instrument.getSymbol(), instrument.getName(), reason));
+				log.warn("KIS daily backfill failed for {}: {}", instrument.getSymbol(), reason);
+			}
+		}
+
+		if (manualTrigger || savedRows > 0 || !failures.isEmpty()) {
+			String summary = "백필 %d일: %d/%d종목 보충 · %d건 저장 · 실패 %d%s".formatted(
+					lookbackDays, backfilledInstruments, targets.size(), savedRows, failures.size(),
+					timedOut ? " (시간 제한으로 일부 중단)" : "");
+			integrationStatus.record(IntegrationStatus.KIS, true, summary);
+			log.info("KIS backfill: {}", summary);
+		} else {
+			log.debug("KIS scheduled backfill: all {} held instruments up to date.", targets.size());
+		}
+
+		return new PriceBackfillResponse(
+				lookbackDays,
+				targets.size(),
+				backfilledInstruments,
+				savedRows,
+				skippedExisting,
+				failures.size(),
+				timedOut,
+				failures,
+				OffsetDateTime.ofInstant(clock.instant(), SEOUL_ZONE));
+	}
+
+	private static NavigableSet<LocalDate> missingTradingDays(
+			Market market, LocalDate from, LocalDate to, Set<LocalDate> existingDates) {
+		NavigableSet<LocalDate> missing = new TreeSet<>();
+		for (LocalDate cursor = from; !cursor.isAfter(to); cursor = cursor.plusDays(1)) {
+			if (PortfolioMarketCalendar.isTradingDay(market, cursor) && !existingDates.contains(cursor)) {
+				missing.add(cursor);
+			}
+		}
+		return missing;
+	}
+
+	static LocalDate latestClosedTradingDay(Market market, Instant referenceTime) {
+		TradingSession session = market == Market.KRX ? domesticSession(referenceTime) : usSession(referenceTime);
+		if (session.finalized()) {
+			return session.tradingDate();
+		}
+		return PortfolioMarketCalendar.previousTradingDay(market, session.tradingDate());
+	}
+
 	private FxSyncResponse runFxSync(boolean force, boolean manualTrigger) {
 		Set<String> currencies = marketDataService.heldForeignCurrencies();
 		OffsetDateTime now = OffsetDateTime.ofInstant(clock.instant(), SEOUL_ZONE);
@@ -338,15 +509,15 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		return new FxLookup(date, keximFxClient.fetchRates(date));
 	}
 
-	/** On manual sync (weekends or before 11:00 KST), walk back up to 5 business days to find the latest published rate. */
+	/** On manual sync (weekends, KRX holidays, or before 11:00 KST), walk back up to 5 business days to find the latest published rate. */
 	private FxLookup fetchLatestFxRates(LocalDate startDate) {
-		LocalDate cursor = clampToWeekday(startDate);
+		LocalDate cursor = PortfolioMarketCalendar.clampToTradingDay(Market.KRX, startDate);
 		for (int step = 0; step < KEXIM_LOOKBACK_DAYS; step++) {
 			Map<String, BigDecimal> rates = keximFxClient.fetchRates(cursor);
 			if (!rates.isEmpty()) {
 				return new FxLookup(cursor, rates);
 			}
-			cursor = previousWeekday(cursor);
+			cursor = PortfolioMarketCalendar.previousTradingDay(Market.KRX, cursor);
 		}
 		return new FxLookup(startDate, Map.of());
 	}
@@ -375,42 +546,30 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 	static TradingSession domesticSession(Instant instant) {
 		ZonedDateTime seoul = instant.atZone(SEOUL_ZONE);
-		DayOfWeek day = seoul.getDayOfWeek();
-		if (day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY) {
-			return new TradingSession(clampToWeekday(seoul.toLocalDate()), true);
+		LocalDate date = seoul.toLocalDate();
+		if (!PortfolioMarketCalendar.isTradingDay(Market.KRX, date)) {
+			return new TradingSession(PortfolioMarketCalendar.clampToTradingDay(Market.KRX, date), true);
 		}
-		boolean finalized = !seoul.toLocalTime().isBefore(KRX_CLOSE);
-		return new TradingSession(seoul.toLocalDate(), finalized);
+		LocalTime time = seoul.toLocalTime();
+		if (time.isBefore(KRX_OPEN)) {
+			return new TradingSession(PortfolioMarketCalendar.previousTradingDay(Market.KRX, date), true);
+		}
+		boolean finalized = !time.isBefore(KRX_CLOSE);
+		return new TradingSession(date, finalized);
 	}
 
 	static TradingSession usSession(Instant instant) {
 		ZonedDateTime ny = instant.atZone(NEW_YORK_ZONE);
-		DayOfWeek day = ny.getDayOfWeek();
-		if (day == DayOfWeek.SATURDAY || day == DayOfWeek.SUNDAY) {
-			return new TradingSession(clampToWeekday(ny.toLocalDate()), true);
+		LocalDate date = ny.toLocalDate();
+		if (!PortfolioMarketCalendar.isTradingDay(Market.NASDAQ, date)) {
+			return new TradingSession(PortfolioMarketCalendar.clampToTradingDay(Market.NASDAQ, date), true);
 		}
 		LocalTime time = ny.toLocalTime();
 		if (time.isBefore(US_OPEN)) {
-			return new TradingSession(previousWeekday(ny.toLocalDate()), true);
+			return new TradingSession(PortfolioMarketCalendar.previousTradingDay(Market.NASDAQ, date), true);
 		}
 		boolean finalized = !time.isBefore(US_CLOSE);
-		return new TradingSession(ny.toLocalDate(), finalized);
-	}
-
-	private static LocalDate clampToWeekday(LocalDate date) {
-		return switch (date.getDayOfWeek()) {
-			case SATURDAY -> date.minusDays(1);
-			case SUNDAY -> date.minusDays(2);
-			default -> date;
-		};
-	}
-
-	private static LocalDate previousWeekday(LocalDate date) {
-		return switch (date.getDayOfWeek()) {
-			case MONDAY -> date.minusDays(3);
-			case SUNDAY -> date.minusDays(2);
-			default -> date.minusDays(1);
-		};
+		return new TradingSession(date, finalized);
 	}
 
 	record TradingSession(LocalDate tradingDate, boolean finalized) {

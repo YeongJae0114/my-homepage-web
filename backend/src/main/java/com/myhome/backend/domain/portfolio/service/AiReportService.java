@@ -1,13 +1,17 @@
 package com.myhome.backend.domain.portfolio.service;
 
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailResponse;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportPageResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportSummaryResponse;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import java.time.LocalDate;
 import java.util.List;
 
 public interface AiReportService {
 
 	List<AiReportSummaryResponse> getReports();
+
+	AiReportPageResponse getReportsPage(String category, LocalDate fromDate, LocalDate toDate, int page, int size);
 
 	AiReportDetailResponse getReport(Long id);
 

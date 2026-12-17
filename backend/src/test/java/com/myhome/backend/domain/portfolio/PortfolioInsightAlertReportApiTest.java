@@ -10,6 +10,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.myhome.backend.domain.portfolio.entity.AiReport;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportStatus;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import com.myhome.backend.domain.portfolio.repository.AiReportRepository;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import org.junit.jupiter.api.Test;
@@ -36,6 +42,9 @@ class PortfolioInsightAlertReportApiTest {
 
 	@Autowired
 	private MockMvc mockMvc;
+
+	@Autowired
+	private AiReportRepository aiReportRepository;
 
 	@Test
 	void insightFallsBackToStoredPricesAndAlertsAndReportsValidateCleanly() throws Exception {
@@ -110,6 +119,40 @@ class PortfolioInsightAlertReportApiTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(0));
 
+		mockMvc.perform(post("/api/portfolio/prices/backfill?days=30").with(csrf()))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("KIS")));
+
+		// 4. Paginated AI report archive with category & date filtering
+		AiReport usOld = readyReport(TODAY.minusDays(10), ReportType.MORNING_BRIEF, "미국 증시 강세", Instant.now().minusSeconds(300));
+		AiReport krMid = readyReport(TODAY.minusDays(3), ReportType.DAILY_BRIEF, "코스피 반등", Instant.now().minusSeconds(200));
+		AiReport usRecent = readyReport(TODAY, ReportType.MORNING_BRIEF, "연준 동결 시사", Instant.now().minusSeconds(100));
+		aiReportRepository.save(usOld);
+		aiReportRepository.save(krMid);
+		aiReportRepository.save(usRecent);
+
+		mockMvc.perform(get("/api/portfolio/reports/page?category=ALL&page=0&size=2"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items.length()").value(2))
+				.andExpect(jsonPath("$.totalElements").value(3))
+				.andExpect(jsonPath("$.hasNext").value(true))
+				.andExpect(jsonPath("$.categoryCounts.ALL").value(3))
+				.andExpect(jsonPath("$.categoryCounts.US").value(2))
+				.andExpect(jsonPath("$.categoryCounts.KR").value(1));
+
+		mockMvc.perform(get("/api/portfolio/reports/page?category=US&fromDate=%s&toDate=%s"
+						.formatted(TODAY.minusDays(5), TODAY)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.items.length()").value(1))
+				.andExpect(jsonPath("$.items[0].headline").value("연준 동결 시사"))
+				.andExpect(jsonPath("$.categoryCounts.ALL").value(2))
+				.andExpect(jsonPath("$.categoryCounts.US").value(1))
+				.andExpect(jsonPath("$.categoryCounts.KR").value(1));
+
+		mockMvc.perform(get("/api/portfolio/reports/page?fromDate=%s&toDate=%s"
+						.formatted(TODAY, TODAY.minusDays(2))))
+				.andExpect(status().isBadRequest());
+
 		mockMvc.perform(get("/api/portfolio/integrations"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.kis.configured").value(false))
@@ -117,6 +160,19 @@ class PortfolioInsightAlertReportApiTest {
 				.andExpect(jsonPath("$.toss.configured").value(false))
 				.andExpect(jsonPath("$.gemini.configured").value(false))
 				.andExpect(jsonPath("$.discord.configured").value(false));
+	}
+
+	private static AiReport readyReport(LocalDate date, ReportType type, String headline, Instant createdAt) {
+		AiReport report = AiReport.builder()
+				.reportDate(date)
+				.reportType(type)
+				.status(ReportStatus.GENERATING)
+				.modelName("gemini-flash-latest")
+				.marketDataSource(ReportDataSource.KIS_ONLY)
+				.createdAt(createdAt)
+				.build();
+		report.complete("gemini-flash-latest", ReportDataSource.KIS_ONLY, headline, "{}", "{}", createdAt.plusSeconds(10));
+		return report;
 	}
 
 	private long create(String path, String body) throws Exception {

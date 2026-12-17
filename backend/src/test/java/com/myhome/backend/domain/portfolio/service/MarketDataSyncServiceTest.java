@@ -6,14 +6,17 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceBackfillResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
@@ -80,6 +83,62 @@ class MarketDataSyncServiceTest {
 		Instant monIntradayNy = ZonedDateTime.parse("2026-12-14T11:00:00-05:00").toInstant();
 		assertThat(MarketDataSyncServiceImpl.usSession(monIntradayNy))
 				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 14), false));
+
+		// KRX holiday (2026-02-17 Seollal Tue 14:00 KST) -> Fri 2026-02-13 (finalized)
+		Instant seollalKst = ZonedDateTime.parse("2026-02-17T14:00:00+09:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.domesticSession(seollalKst))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 2, 13), true));
+
+		// KRX pre-open (Wed 2026-12-16 08:30 KST) -> Tue 2026-12-15 (finalized)
+		Instant krPreOpen = ZonedDateTime.parse("2026-12-16T08:30:00+09:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.domesticSession(krPreOpen))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 12, 15), true));
+
+		// US observed holiday (Fri 2026-07-03 13:00 EDT) -> Thu 2026-07-02 (finalized)
+		Instant usHoliday = ZonedDateTime.parse("2026-07-03T13:00:00-04:00").toInstant();
+		assertThat(MarketDataSyncServiceImpl.usSession(usHoliday))
+				.isEqualTo(new TradingSession(LocalDate.of(2026, 7, 2), true));
+	}
+
+	@Test
+	void backfillPricesOnlyFetchesMissingTradingDaysAndSkipsUpToDateInstruments() {
+		KisClient kisClient = mock(KisClient.class);
+		KeximFxClient keximClient = mock(KeximFxClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		IntegrationStatus status = new IntegrationStatus();
+		// Wed 2026-12-16 17:45 KST (KRX already closed for 12-16)
+		Clock clock = Clock.fixed(ZonedDateTime.parse("2026-12-16T17:45:00+09:00").toInstant(), ZoneOffset.UTC);
+
+		Instrument kodex = instrument(1L, "069500", "KODEX 200", Market.KRX);
+		Instrument tiger = instrument(2L, "360750", "TIGER S&P500", Market.KRX);
+
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(marketDataService.collectionTargets(true)).thenReturn(List.of(kodex, tiger));
+		when(marketDataService.collectionTargets(false)).thenReturn(List.of());
+
+		// Lookback 5 days: 2026-12-12 (Sat) .. 2026-12-16 (Wed) -> trading days: 12-14, 12-15, 12-16
+		// kodex is missing 12-15 only; tiger already has all 3 days
+		when(marketDataService.finalizedPriceDatesBetween(1L, LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 16)))
+				.thenReturn(Set.of(LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 16)));
+		when(marketDataService.finalizedPriceDatesBetween(2L, LocalDate.of(2026, 12, 12), LocalDate.of(2026, 12, 16)))
+				.thenReturn(Set.of(LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)));
+
+		when(kisClient.fetchDomesticDailyPrices("069500", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 15)))
+				.thenReturn(List.of(new KisDailyPrice(LocalDate.of(2026, 12, 15), new BigDecimal("34900"))));
+		when(marketDataService.recordCollectedPrice(1L, LocalDate.of(2026, 12, 15), new BigDecimal("34900"), true, false))
+				.thenReturn(true);
+
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(
+				kisClient, keximClient, marketDataService, status, PROPERTIES, clock, 0L);
+
+		PriceBackfillResponse response = service.backfillPricesOnDemand(5);
+
+		assertThat(response.checkedInstruments()).isEqualTo(2);
+		assertThat(response.backfilledInstruments()).isEqualTo(1);
+		assertThat(response.savedPriceRows()).isEqualTo(1);
+		assertThat(response.failedCount()).isZero();
+		verify(kisClient).fetchDomesticDailyPrices("069500", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 15));
+		verify(kisClient, never()).fetchDomesticDailyPrices(eq("360750"), any(), any());
 	}
 
 	@Test

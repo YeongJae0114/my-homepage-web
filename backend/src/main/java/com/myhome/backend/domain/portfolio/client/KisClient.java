@@ -12,7 +12,13 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -49,6 +55,7 @@ public class KisClient {
 	private static final long DEFAULT_RATE_LIMIT_BACKOFF_MILLIS = 600L;
 	private static final Pattern JSON_MSG_CD = Pattern.compile("\"msg_cd\"\\s*:\\s*\"([^\"]+)\"");
 	private static final Pattern JSON_MSG1 = Pattern.compile("\"msg1\"\\s*:\\s*\"([^\"]+)\"");
+	private static final DateTimeFormatter KIS_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 	private static final Map<Market, String> OVERSEAS_EXCHANGE = Map.of(
 			Market.NASDAQ, "NAS",
 			Market.NYSE, "NYS",
@@ -100,6 +107,9 @@ public class KisClient {
 	public record KisQuote(BigDecimal price, BigDecimal dailyChangePct) {
 	}
 
+	public record KisDailyPrice(LocalDate date, BigDecimal closePrice) {
+	}
+
 	/** Current (or, after the close, closing) price of a KRX stock or ETF. */
 	public BigDecimal fetchDomesticPrice(String symbol) {
 		return fetchDomesticQuote(symbol).price();
@@ -135,6 +145,91 @@ public class KisClient {
 				.headers(headers -> authorize(headers, "HHDFS00000300"))
 				.retrieve()
 				.body(QuoteResponse.class));
+	}
+
+	/** Daily closing prices of a KRX stock or ETF in [from, to] (inclusive). Used to backfill missed trading days. */
+	public List<KisDailyPrice> fetchDomesticDailyPrices(String symbol, LocalDate from, LocalDate to) {
+		return executeDailyWithTokenRetry(symbol, "stck_bsop_date", "stck_clpr", from, to, () -> restClient.get()
+				.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice")
+						.queryParam("FID_COND_MRKT_DIV_CODE", "J")
+						.queryParam("FID_INPUT_ISCD", symbol)
+						.queryParam("FID_INPUT_DATE_1", from.format(KIS_DATE))
+						.queryParam("FID_INPUT_DATE_2", to.format(KIS_DATE))
+						.queryParam("FID_PERIOD_DIV_CODE", "D")
+						.queryParam("FID_ORG_ADJ_PRC", "0")
+						.build())
+				.headers(headers -> authorize(headers, "FHKST03010100"))
+				.retrieve()
+				.body(DailyChartResponse.class));
+	}
+
+	/** Daily closing prices of a US-listed stock or ETF in [from, to] (inclusive). Used to backfill missed trading days. */
+	public List<KisDailyPrice> fetchOverseasDailyPrices(Market market, String symbol, LocalDate from, LocalDate to) {
+		String exchange = OVERSEAS_EXCHANGE.get(market);
+		if (exchange == null) {
+			throw new IllegalArgumentException("Not an overseas market: " + market);
+		}
+		return executeDailyWithTokenRetry(symbol, "xymd", "clos", from, to, () -> restClient.get()
+				.uri(uri -> uri.path("/uapi/overseas-price/v1/quotations/dailyprice")
+						.queryParam("AUTH", "")
+						.queryParam("EXCD", exchange)
+						.queryParam("SYMB", symbol)
+						.queryParam("GUBN", "0")
+						.queryParam("BYMD", to.format(KIS_DATE))
+						.queryParam("MODP", "1")
+						.build())
+				.headers(headers -> authorize(headers, "HHDFS76240000"))
+				.retrieve()
+				.body(DailyChartResponse.class));
+	}
+
+	private List<KisDailyPrice> executeDailyWithTokenRetry(
+			String symbol,
+			String dateField,
+			String closeField,
+			LocalDate from,
+			LocalDate to,
+			Supplier<DailyChartResponse> call
+	) {
+		boolean tokenRetried = false;
+		int rateLimitRetries = 0;
+		while (true) {
+			try {
+				DailyChartResponse response = call.get();
+				if (!tokenRetried && isTokenExpired(response == null ? null : response.rtCd(), response == null ? null : response.msgCd())) {
+					log.info("KIS token expired/invalid ({}); reissuing once.", response.msgCd());
+					invalidateToken();
+					tokenRetried = true;
+					continue;
+				}
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES
+						&& isRateLimited(response == null ? null : response.rtCd(), response == null ? null : response.msgCd())) {
+					rateLimitRetries++;
+					log.info("KIS rate limited ({}) for {} daily chart; backing off (attempt {}/{}).",
+							response.msgCd(), symbol, rateLimitRetries, MAX_RATE_LIMIT_RETRIES);
+					backoff(rateLimitRetries);
+					continue;
+				}
+				return dailyPricesFrom(response, dateField, closeField, from, to, symbol);
+			} catch (RestClientResponseException exception) {
+				KisError error = parseError(exception);
+				if (!tokenRetried && isTokenExpiredError(exception, error)) {
+					log.info("KIS returned HTTP {} for token error ({}); reissuing once.",
+							exception.getStatusCode().value(), error.msgCd());
+					invalidateToken();
+					tokenRetried = true;
+					continue;
+				}
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES && isRateLimitedError(exception, error)) {
+					rateLimitRetries++;
+					log.info("KIS rate limited (HTTP {}, {}) for {} daily chart; backing off (attempt {}/{}).",
+							exception.getStatusCode().value(), error.msgCd(), symbol, rateLimitRetries, MAX_RATE_LIMIT_RETRIES);
+					backoff(rateLimitRetries);
+					continue;
+				}
+				throw new IllegalStateException(formatHttpError(symbol, exception.getStatusCode().value(), error));
+			}
+		}
 	}
 
 	private KisQuote executeWithTokenRetry(
@@ -247,16 +342,19 @@ public class KisClient {
 	}
 
 	private static boolean isTokenExpiredResponse(QuoteResponse response) {
-		return response != null
-				&& !"0".equals(response.rtCd())
-				&& response.msgCd() != null
-				&& TOKEN_ERROR_CODES.contains(response.msgCd());
+		return response != null && isTokenExpired(response.rtCd(), response.msgCd());
 	}
 
 	private static boolean isRateLimitedResponse(QuoteResponse response) {
-		return response != null
-				&& !"0".equals(response.rtCd())
-				&& RATE_LIMIT_ERROR_CODE.equals(response.msgCd());
+		return response != null && isRateLimited(response.rtCd(), response.msgCd());
+	}
+
+	private static boolean isTokenExpired(String rtCd, String msgCd) {
+		return !"0".equals(rtCd) && msgCd != null && TOKEN_ERROR_CODES.contains(msgCd);
+	}
+
+	private static boolean isRateLimited(String rtCd, String msgCd) {
+		return !"0".equals(rtCd) && RATE_LIMIT_ERROR_CODE.equals(msgCd);
 	}
 
 	private static boolean isTokenExpiredError(RestClientResponseException exception, KisError error) {
@@ -373,8 +471,66 @@ public class KisClient {
 		return factory;
 	}
 
+	static List<KisDailyPrice> dailyPricesFrom(
+			DailyChartResponse response,
+			String dateField,
+			String closeField,
+			LocalDate from,
+			LocalDate to,
+			String symbol
+	) {
+		if (response == null) {
+			throw new IllegalStateException("KIS %s: empty daily response".formatted(symbol));
+		}
+		if (!"0".equals(response.rtCd())) {
+			throw new IllegalStateException("KIS %s: %s".formatted(symbol, response.msg1()));
+		}
+		if (response.output2() == null || response.output2().isEmpty()) {
+			return List.of();
+		}
+		List<KisDailyPrice> result = new ArrayList<>();
+		for (Map<String, Object> row : response.output2()) {
+			if (row == null) {
+				continue;
+			}
+			Object rawDate = row.get(dateField);
+			Object rawClose = row.get(closeField);
+			if (rawDate == null || rawClose == null) {
+				continue;
+			}
+			String dateText = rawDate.toString().trim();
+			String closeText = rawClose.toString().replace(",", "").trim();
+			if (dateText.length() != 8 || closeText.isEmpty()) {
+				continue;
+			}
+			try {
+				LocalDate date = LocalDate.parse(dateText, KIS_DATE);
+				if (date.isBefore(from) || date.isAfter(to)) {
+					continue;
+				}
+				BigDecimal close = new BigDecimal(closeText);
+				if (close.signum() > 0) {
+					result.add(new KisDailyPrice(date, close));
+				}
+			} catch (DateTimeParseException | NumberFormatException ignored) {
+				// skip malformed candle row
+			}
+		}
+		result.sort(Comparator.comparing(KisDailyPrice::date));
+		return result;
+	}
+
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	record TokenResponse(@JsonProperty("access_token") String accessToken, @JsonProperty("expires_in") Long expiresIn) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record DailyChartResponse(
+			@JsonProperty("rt_cd") String rtCd,
+			@JsonProperty("msg_cd") String msgCd,
+			@JsonProperty("msg1") String msg1,
+			List<Map<String, Object>> output2
+	) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

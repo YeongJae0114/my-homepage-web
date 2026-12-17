@@ -96,4 +96,17 @@ public final class MarketDataDtos {
 			OffsetDateTime syncedAt
 	) {
 	}
+
+	public record PriceBackfillResponse(
+			int lookbackDays,
+			int checkedInstruments,
+			int backfilledInstruments,
+			int savedPriceRows,
+			int skippedExistingRows,
+			int failedCount,
+			boolean timedOut,
+			List<SyncFailure> failures,
+			OffsetDateTime syncedAt
+	) {
+	}
 }

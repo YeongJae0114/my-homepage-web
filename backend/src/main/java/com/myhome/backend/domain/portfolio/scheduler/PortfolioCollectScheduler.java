@@ -72,6 +72,12 @@ public class PortfolioCollectScheduler {
 		syncService.collectScheduledFxRates();
 	}
 
+	/** 17:45 KST weekdays: fills any missed past trading-day closes via KIS daily candles right before 18:00 snapshot. */
+	@Scheduled(cron = "${portfolio.schedule.price-backfill:0 45 17 * * MON-FRI}", zone = SEOUL)
+	public void backfillMissingPrices() {
+		syncService.backfillMissingPricesScheduled();
+	}
+
 	/**
 	 * 18:00 KST: after KRX after-hours trading ends (the official 15:30 close is already final). Capturing freezes
 	 * the day: entries made before it become read-only, so later is friendlier for same-day corrections.

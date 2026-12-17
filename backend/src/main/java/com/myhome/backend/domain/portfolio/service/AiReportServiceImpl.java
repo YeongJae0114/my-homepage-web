@@ -12,6 +12,7 @@ import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailResponse;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportPageResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportSummaryResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.HoldingAnalysis;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.RiskAlert;
@@ -60,6 +61,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -82,6 +85,8 @@ public class AiReportServiceImpl implements AiReportService {
 	private static final Duration NEWS_DEDUP_WINDOW = Duration.ofHours(48);
 	private static final Duration BRIEFING_MEMORY_WINDOW = Duration.ofDays(7);
 	private static final int MAX_MEMORY_BRIEFINGS = 3;
+	private static final LocalDate MIN_FILTER_DATE = LocalDate.of(2000, 1, 1);
+	private static final LocalDate MAX_FILTER_DATE = LocalDate.of(2999, 12, 31);
 
 	private static final List<UsBenchmarkSpec> US_BENCHMARKS = List.of(
 			new UsBenchmarkSpec("SPY", "미국 S&P500 지수", Market.AMEX),
@@ -195,6 +200,68 @@ public class AiReportServiceImpl implements AiReportService {
 		return txTemplate.execute(status -> reportRepository.findTop20ByOrderByCreatedAtDesc().stream()
 				.map(AiReportSummaryResponse::from)
 				.toList());
+	}
+
+	@Override
+	public AiReportPageResponse getReportsPage(String category, LocalDate fromDate, LocalDate toDate, int page, int size) {
+		if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "시작일이 종료일보다 늦을 수 없습니다.");
+		}
+		int safePage = Math.max(0, page);
+		int safeSize = Math.max(1, Math.min(50, size));
+		LocalDate effectiveFrom = fromDate != null ? fromDate : MIN_FILTER_DATE;
+		LocalDate effectiveTo = toDate != null ? toDate : MAX_FILTER_DATE;
+		List<ReportType> filterTypes = reportTypesForCategory(category);
+
+		return txTemplate.execute(status -> {
+			Page<AiReport> slice = reportRepository.findByReportTypeInAndReportDateBetweenOrderByCreatedAtDesc(
+					filterTypes, effectiveFrom, effectiveTo, PageRequest.of(safePage, safeSize));
+			List<AiReportSummaryResponse> items = slice.getContent().stream()
+					.map(AiReportSummaryResponse::from)
+					.toList();
+
+			Map<String, Long> categoryCounts = new LinkedHashMap<>();
+			categoryCounts.put("ALL", 0L);
+			categoryCounts.put("US", 0L);
+			categoryCounts.put("KR", 0L);
+			categoryCounts.put("WEEKLY", 0L);
+
+			List<Object[]> rawCounts = reportRepository.countByReportTypeBetween(effectiveFrom, effectiveTo);
+			for (Object[] row : rawCounts) {
+				if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+					continue;
+				}
+				ReportType type = (ReportType) row[0];
+				long count = ((Number) row[1]).longValue();
+				categoryCounts.merge("ALL", count, Long::sum);
+				switch (type) {
+					case MORNING_BRIEF -> categoryCounts.merge("US", count, Long::sum);
+					case DAILY_BRIEF -> categoryCounts.merge("KR", count, Long::sum);
+					case WEEKLY, ON_DEMAND -> categoryCounts.merge("WEEKLY", count, Long::sum);
+				}
+			}
+
+			return new AiReportPageResponse(
+					items,
+					slice.getNumber(),
+					slice.getSize(),
+					slice.getTotalElements(),
+					slice.getTotalPages(),
+					slice.hasNext(),
+					categoryCounts);
+		});
+	}
+
+	private static List<ReportType> reportTypesForCategory(String category) {
+		if (category == null || category.isBlank()) {
+			return List.of(ReportType.values());
+		}
+		return switch (category.trim().toUpperCase(Locale.ROOT)) {
+			case "US", "MORNING", "MORNING_BRIEF" -> List.of(ReportType.MORNING_BRIEF);
+			case "KR", "DAILY", "DAILY_BRIEF" -> List.of(ReportType.DAILY_BRIEF);
+			case "WEEKLY", "ON_DEMAND" -> List.of(ReportType.WEEKLY, ReportType.ON_DEMAND);
+			default -> List.of(ReportType.values());
+		};
 	}
 
 	@Override

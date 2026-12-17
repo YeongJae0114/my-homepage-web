@@ -244,6 +244,17 @@ export type PriceSyncResult = {
   failures: SyncFailure[];
   syncedAt: string;
 };
+export type PriceBackfillResult = {
+  lookbackDays: number;
+  checkedInstruments: number;
+  backfilledInstruments: number;
+  savedPriceRows: number;
+  skippedExistingRows: number;
+  failedCount: number;
+  timedOut: boolean;
+  failures: SyncFailure[];
+  syncedAt: string;
+};
 export type FxSyncResult = {
   rateDate: string | null;
   targetCount: number;
@@ -332,6 +343,7 @@ export type NotificationLog = {
 };
 
 export type ReportType = "MORNING_BRIEF" | "DAILY_BRIEF" | "WEEKLY" | "ON_DEMAND";
+export type AiReportCategory = "ALL" | "US" | "KR" | "WEEKLY";
 export type ReportStatus = "GENERATING" | "READY" | "FAILED";
 export type ReportDataSource = "TOSS_AND_KIS" | "KIS_ONLY";
 export type StructuredReportContent = {
@@ -355,6 +367,15 @@ export type AiReportSummary = {
   errorMessage: string | null;
   createdAt: string;
   completedAt: string | null;
+};
+export type AiReportPage = {
+  items: AiReportSummary[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
+  categoryCounts: Record<AiReportCategory, number>;
 };
 export type AiReportDetail = AiReportSummary & {
   content: StructuredReportContent | null;
@@ -446,6 +467,8 @@ export const portfolioApi = {
     sendRequest("/portfolio/fx-rates", json("PUT", { date, items })),
   syncPrices: (scope: PriceSyncScope = "ALL", force = false) =>
     fetchJson<PriceSyncResult>(`/portfolio/prices/sync?scope=${scope}&force=${force}`, { method: "POST" }),
+  backfillPrices: (days = 30) =>
+    fetchJson<PriceBackfillResult>(`/portfolio/prices/backfill?days=${days}`, { method: "POST" }),
   syncFxRates: (force = false) =>
     fetchJson<FxSyncResult>(`/portfolio/fx-rates/sync?force=${force}`, { method: "POST" }),
   captureSnapshot: () => fetchJson<{ snapshotDate: string; netWorth: number }>("/portfolio/snapshots", { method: "POST" }),
@@ -461,6 +484,21 @@ export const portfolioApi = {
   sendTestNotification: () => fetchJson<NotificationLog>("/portfolio/notifications/test", { method: "POST" }),
 
   getAiReports: () => fetchJson<AiReportSummary[]>("/portfolio/reports"),
+  getAiReportsPage: (params: {
+    category?: AiReportCategory;
+    fromDate?: string;
+    toDate?: string;
+    page?: number;
+    size?: number;
+  } = {}) => {
+    const query = new URLSearchParams();
+    query.set("category", params.category ?? "ALL");
+    if (params.fromDate) query.set("fromDate", params.fromDate);
+    if (params.toDate) query.set("toDate", params.toDate);
+    query.set("page", String(params.page ?? 0));
+    query.set("size", String(params.size ?? 10));
+    return fetchJson<AiReportPage>(`/portfolio/reports/page?${query}`);
+  },
   getAiReport: (id: number) => fetchJson<AiReportDetail>(`/portfolio/reports/${id}`),
   generateAiReport: (type: ReportType = "ON_DEMAND", notifyDiscord = false) =>
     fetchJson<AiReportDetail>(`/portfolio/reports/generate?type=${type}&notifyDiscord=${notifyDiscord}`, { method: "POST" }),

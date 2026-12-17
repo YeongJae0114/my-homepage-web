@@ -3,6 +3,7 @@ package com.myhome.backend.domain.portfolio.controller;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxInputRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.IntegrationsResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceBackfillResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceInputRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
@@ -48,6 +49,11 @@ public class MarketDataController {
 			@RequestParam(defaultValue = "false") boolean force
 	) {
 		return syncService.syncPricesOnDemand(scope, force);
+	}
+
+	@PostMapping("/prices/backfill")
+	public PriceBackfillResponse backfillPrices(@RequestParam(defaultValue = "30") int days) {
+		return syncService.backfillPricesOnDemand(days);
 	}
 
 	@PostMapping("/fx-rates/sync")
