@@ -26,7 +26,7 @@ class MarketNewsRssClientTest {
 		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
 
 		RestClient.Builder builder = RestClient.builder();
-		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
 
 		String globalFeed = """
 				<?xml version="1.0" encoding="UTF-8"?>
@@ -88,6 +88,64 @@ class MarketNewsRssClientTest {
 		assertThat(headlines.get(1).title()).contains("코스피");
 		assertThat(headlines.get(2).title()).contains("나스닥");
 		assertThat(headlines.get(2).summary()).isEqualTo("엔비디아 & 브로드컴 상승");
+		server.verify();
+	}
+
+	@Test
+	void separatesUsWsjAndKrHankyungFeedsAndMatchesEnglishHoldingKeywords() {
+		Instant now = Instant.parse("2026-12-16T22:45:00Z");
+		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
+
+		String wsjFeed = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<rss version="2.0"><channel>
+				  <item>
+				    <title>Oil Prices Edge Higher Ahead of Fed</title>
+				    <description>Energy markets steady.</description>
+				    <pubDate>Wed, 16 Dec 2026 22:10:00 GMT</pubDate>
+				  </item>
+				  <item>
+				    <title>Hyundai Expands US Robotics Factory Output</title>
+				    <description>Auto maker boosts humanoid robot investment.</description>
+				    <pubDate>Wed, 16 Dec 2026 20:00:00 GMT</pubDate>
+				  </item>
+				</channel></rss>
+				""";
+
+		String krFeed = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<rss version="2.0"><channel>
+				  <item>
+				    <title>코스피 외국인 순매수 전환</title>
+				    <description>반도체·자동차 강세</description>
+				    <pubDate>Wed, 16 Dec 2026 22:00:00 GMT</pubDate>
+				  </item>
+				</channel></rss>
+				""";
+
+		server.expect(once(), requestTo("https://wsj.test/markets"))
+				.andRespond(withSuccess(wsjFeed, MediaType.APPLICATION_XML));
+		server.expect(once(), requestTo("https://hk.test/finance"))
+				.andRespond(withSuccess(krFeed, MediaType.APPLICATION_XML));
+
+		MarketNewsRssClient client = new MarketNewsRssClient(
+				builder.build(),
+				List.of(new FeedSource("WSJ Markets", "https://wsj.test/markets", 4)),
+				List.of(new FeedSource("한경 증권", "https://hk.test/finance", 6)),
+				fixedClock);
+
+		List<NewsHeadline> us = client.fetchUsMarketHeadlines(List.of("현대차"));
+		assertThat(us).hasSize(2);
+		// Cross-language hint: "현대차" prioritizes "Hyundai" WSJ headline first!
+		assertThat(us.get(0).title()).contains("Hyundai");
+		assertThat(us.get(0).source()).isEqualTo("WSJ Markets");
+
+		List<NewsHeadline> kr = client.fetchKrMarketHeadlines(List.of("현대차"));
+		assertThat(kr).hasSize(1);
+		assertThat(kr.get(0).source()).isEqualTo("한경 증권");
 		server.verify();
 	}
 

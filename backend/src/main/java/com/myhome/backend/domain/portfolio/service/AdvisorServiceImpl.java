@@ -52,6 +52,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -128,6 +130,20 @@ public class AdvisorServiceImpl implements AdvisorService {
 		this.txTemplate = txTemplate;
 		this.clock = clock;
 		this.asyncExecution = asyncExecution;
+	}
+
+	@EventListener(ApplicationReadyEvent.class)
+	void recoverStuckGeneratingMessages() {
+		Instant now = clock.instant();
+		txTemplate.executeWithoutResult(status -> {
+			List<AdvisorMessage> stuck = messageRepository.findByStatus(MessageStatus.GENERATING);
+			if (!stuck.isEmpty()) {
+				for (AdvisorMessage msg : stuck) {
+					msg.fail("서버 재시작으로 중단되었습니다. 다시 질문해 주세요.", now);
+				}
+				log.warn("Recovered {} stuck GENERATING advisor message(s) on startup.", stuck.size());
+			}
+		});
 	}
 
 	@PreDestroy

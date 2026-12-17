@@ -390,7 +390,13 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
         >
           <div className="min-w-0 flex-1">
             <span className="font-semibold text-emerald-200">
-              {latestBrief?.reportType === "MORNING_BRIEF" ? "🌅 최근 모닝 브리핑" : "💬 최근 코치 브리핑"}
+              {latestBrief?.reportType === "MORNING_BRIEF"
+                ? "🇺🇸 최근 미장 브리핑"
+                : latestBrief?.reportType === "DAILY_BRIEF"
+                  ? "🇰🇷 최근 국장 브리핑"
+                  : latestBrief?.reportType === "WEEKLY"
+                    ? "☕ 최근 주말 전략 편지"
+                    : "💬 최근 코치 브리핑"}
             </span>
             <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-zinc-100 sm:truncate sm:text-sm">
               {latestBrief?.headline ?? "내 ISA · 퇴직연금 비중과 손실 종목 대응을 AI 코치 팝업에서 바로 상담해 보세요."}

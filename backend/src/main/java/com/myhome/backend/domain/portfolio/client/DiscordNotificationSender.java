@@ -93,8 +93,8 @@ public class DiscordNotificationSender {
 			return saveLog(message, DeliveryStatus.SUPPRESSED, "Discord Webhook 미설정", now);
 		}
 		if (!bypassQuietHours && properties.isQuietHoursEnabled() && isQuietHours(now)) {
-			integrationStatus.record(IntegrationStatus.DISCORD, true, "방해금지 시간(22:00~08:00) 발송 보류");
-			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간(22:00~08:00 KST) 억제", now);
+			integrationStatus.record(IntegrationStatus.DISCORD, true, "방해금지 시간(22:00~07:00) 발송 보류");
+			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간(22:00~07:00 KST) 억제", now);
 		}
 
 		Map<String, Object> payload = buildPayload(message, now);

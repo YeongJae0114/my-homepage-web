@@ -17,9 +17,9 @@ const loadIntegrations = () => portfolioApi.getIntegrations();
 const QUICK_PROMPTS = [
   {
     title: "이번 달 여유자금 배분",
-    subtitle: "ISA · 퇴직연금 비중과 한도 기준 Option A/B",
+    subtitle: "ISA · 퇴직연금 비중과 한도 기준 선택지 1안/2안",
     question:
-      "이번 달 여유자금이 생겼는데, 지금 내 계좌(ISA·퇴직연금 DC) 비중과 한도를 고려해서 어디에 어떻게 배분하는 게 좋을지 Option A/B로 조언해 줘.",
+      "이번 달 여유자금이 생겼는데, 지금 내 계좌(ISA·퇴직연금) 비중과 한도를 고려해서 어디에 어떻게 배분하는 게 좋을지 쉬운 한국어 선택지 1안/2안으로 조언해 줘.",
   },
   {
     title: "물린 종목 대응 전략",
@@ -182,7 +182,11 @@ function CoachMarkdown({ text }: { text: string }) {
         }
         if (line.startsWith("- ") || line.startsWith("* ")) {
           const body = line.slice(2);
-          const isOption = body.includes("Option A") || body.includes("Option B");
+          const isOption =
+            body.includes("선택지 1안") ||
+            body.includes("선택지 2안") ||
+            body.includes("Option A") ||
+            body.includes("Option B");
           return (
             <div
               key={index}

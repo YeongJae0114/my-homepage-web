@@ -1,0 +1,235 @@
+package com.myhome.backend.domain.portfolio.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
+import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
+import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
+import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
+import com.myhome.backend.domain.portfolio.client.TossInvestClient;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Exposure;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Freshness;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Performance;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Summary;
+import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
+import com.myhome.backend.domain.portfolio.entity.AiReport;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportStatus;
+import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
+import com.myhome.backend.domain.portfolio.entity.Instrument.InstrumentType;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
+import com.myhome.backend.domain.portfolio.entity.Instrument.TaxType;
+import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
+import com.myhome.backend.domain.portfolio.repository.AiReportRepository;
+import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
+import com.myhome.backend.domain.portfolio.repository.InvestorProfileRepository;
+import com.myhome.backend.domain.portfolio.service.AiReportServiceImpl.ClassifiedNews;
+import com.myhome.backend.domain.portfolio.service.AiReportServiceImpl.SnapshotPayload;
+import com.myhome.backend.domain.portfolio.service.AiReportServiceImpl.TopicSignature;
+import com.myhome.backend.domain.portfolio.service.PortfolioValuator.AssetGroup;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class AiReportQualityAndDeduplicationTest {
+
+	@Test
+	void classifiesBrandNewVsCrossLingualOngoingTopicsAndDropsSameRunDuplicates() {
+		List<TopicSignature> prior = new ArrayList<>();
+		AiReportServiceImpl.extractPriorTopicSignatures("""
+				{
+				  "brandNewHeadlines": [
+				    {"source":"월스트리트저널(시장)","title":"Fed Holds Interest Rates Steady, Signals Caution","summary":"Central bank pauses rate cuts."}
+				  ]
+				}""", null, "미국 중앙은행 기준금리 동결", prior);
+
+		Instant now = Instant.parse("2026-12-17T00:00:00Z");
+		// Cross-lingual same topic (English WSJ -> Korean Hankyung on Fed rate hold)
+		NewsHeadline crossLingualOngoing = new NewsHeadline("한경 글로벌마켓", "미 연준 기준금리 동결 시사…신중론 강조", "파월 의장 동결 언급", now);
+		// Truly brand-new event
+		NewsHeadline brandNew = new NewsHeadline("월스트리트저널(미국기업)", "Nvidia Unveils Next-Gen Robotics Chip", "New chip boosts physical AI.", now);
+		// Same-run near-duplicate of brandNew from another outlet
+		NewsHeadline sameRunDup = new NewsHeadline("한경 글로벌마켓", "엔비디아 차세대 로봇 칩 공개…피지컬AI 기대", "엔비디아 반도체 로봇 신제품", now);
+
+		ClassifiedNews classified = AiReportServiceImpl.classifyFreshVsOngoingHeadlines(
+				List.of(crossLingualOngoing, brandNew, sameRunDup), prior);
+
+		assertThat(classified.brandNew()).containsExactly(brandNew);
+		assertThat(classified.ongoingFollowUps()).containsExactly(crossLingualOngoing);
+		assertThat(classified.sameRunDuplicateDropped()).isEqualTo(1);
+		assertThat(classified.allReused()).isFalse();
+	}
+
+	@Test
+	void focusAnglesDifferAcrossWeekdays() {
+		Set<String> angles = Set.of(
+				AiReportServiceImpl.focusAngleFor(DayOfWeek.MONDAY, ReportType.DAILY_BRIEF),
+				AiReportServiceImpl.focusAngleFor(DayOfWeek.TUESDAY, ReportType.DAILY_BRIEF),
+				AiReportServiceImpl.focusAngleFor(DayOfWeek.WEDNESDAY, ReportType.DAILY_BRIEF),
+				AiReportServiceImpl.focusAngleFor(DayOfWeek.THURSDAY, ReportType.DAILY_BRIEF),
+				AiReportServiceImpl.focusAngleFor(DayOfWeek.FRIDAY, ReportType.DAILY_BRIEF));
+		assertThat(angles).hasSize(5);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void krDailyBriefSnapshotSeparatesBrandNewAndOngoingTopicsAndInjectsBenchmarksAndDcRatio() {
+		Instant now = Instant.parse("2026-12-17T07:05:00Z"); // 2026-12-17 16:05 KST (Thursday)
+		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+
+		AiReportRepository reportRepo = mock(AiReportRepository.class);
+		InvestorProfileRepository profileRepo = mock(InvestorProfileRepository.class);
+		InstrumentRepository instrumentRepo = mock(InstrumentRepository.class);
+		DashboardService dashboardService = mock(DashboardService.class);
+		InstrumentInsightService insightService = mock(InstrumentInsightService.class);
+		GeminiReportClient geminiClient = mock(GeminiReportClient.class);
+		KisClient kisClient = mock(KisClient.class);
+		TossInvestClient tossClient = mock(TossInvestClient.class);
+		MarketNewsRssClient rssClient = mock(MarketNewsRssClient.class);
+		DiscordNotificationSender discordSender = mock(DiscordNotificationSender.class);
+
+		// Morning US brief (8h ago) already covered Fed rate hold in English
+		AiReport prevReport = AiReport.builder()
+				.reportDate(LocalDate.of(2026, 12, 17))
+				.reportType(ReportType.MORNING_BRIEF)
+				.status(ReportStatus.GENERATING)
+				.modelName("gemini-flash-latest")
+				.marketDataSource(ReportDataSource.KIS_ONLY)
+				.createdAt(now.minusSeconds(8 * 3600))
+				.build();
+		ReflectionTestUtils.setField(prevReport, "id", 10L);
+		prevReport.complete(
+				"gemini-flash-latest",
+				ReportDataSource.KIS_ONLY,
+				"나스닥100 +1.2% 상승 마감",
+				"{\"headline\":\"나스닥100 +1.2% 상승 마감\",\"overallSummary\":\"요약\",\"marketContext\":\"맥락\",\"riskAlerts\":[{\"severity\":\"LOW\",\"title\":\"미국 중앙은행 금리 동결\",\"detail\":\"동결\"}],\"holdingAnalyses\":[],\"actionChecklist\":[\"미국 대표 지수 적립 유지\"]}",
+				"{\"brandNewHeadlines\":[{\"source\":\"월스트리트저널(시장)\",\"title\":\"Fed Holds Interest Rates Steady\",\"summary\":\"Rates unchanged\"}]}",
+				now.minusSeconds(8 * 3600));
+		when(reportRepo.findTop20ByOrderByCreatedAtDesc()).thenReturn(List.of(prevReport));
+		when(profileRepo.findById(any())).thenReturn(Optional.empty());
+
+		Instrument sp500 = Instrument.builder()
+				.symbol("360750").name("TIGER 미국S&P500").market(Market.KRX).instrumentType(InstrumentType.ETF)
+				.tradingCurrency("KRW").underlyingAssetClass(AssetClass.EQUITY).exposureRegion(Region.US)
+				.fxHedged(false).taxType(TaxType.OTHER_ETF).active(true).build();
+		ReflectionTestUtils.setField(sp500, "id", 1L);
+		Instrument ktb3y = Instrument.builder()
+				.symbol("114460").name("ACE 국고채3년").market(Market.KRX).instrumentType(InstrumentType.ETF)
+				.tradingCurrency("KRW").underlyingAssetClass(AssetClass.BOND).exposureRegion(Region.KR)
+				.fxHedged(false).taxType(TaxType.OTHER_ETF).active(true).build();
+		ReflectionTestUtils.setField(ktb3y, "id", 2L);
+		when(instrumentRepo.findAll()).thenReturn(List.of(sp500, ktb3y));
+
+		AccountSummary dcAccount = new AccountSummary(100L, "미래에셋 DC", "미래에셋", AccountType.IRP, AssetGroup.PENSION_INSURANCE, new BigDecimal("1000000"));
+		Holding h1 = new Holding(1L, "360750", "TIGER 미국S&P500", Market.KRX, "KRW", Region.US, false,
+				100L, "미래에셋 DC", new BigDecimal("70"), new BigDecimal("10000"), new BigDecimal("10100"),
+				LocalDate.of(2026, 12, 17), false, MarketDataSource.KIS, OffsetDateTime.now(ZoneOffset.UTC),
+				new BigDecimal("708000"), new BigDecimal("700000"), new BigDecimal("8000"), new BigDecimal("1.14"),
+				null, null, new BigDecimal("70.80"));
+		Holding h2 = new Holding(2L, "114460", "ACE 국고채3년", Market.KRX, "KRW", Region.KR, false,
+				100L, "미래에셋 DC", new BigDecimal("3"), new BigDecimal("100000"), new BigDecimal("97333"),
+				LocalDate.of(2026, 12, 17), false, MarketDataSource.KIS, OffsetDateTime.now(ZoneOffset.UTC),
+				new BigDecimal("292000"), new BigDecimal("300000"), new BigDecimal("-8000"), new BigDecimal("-2.67"),
+				null, null, new BigDecimal("29.20"));
+
+		DashboardResponse dashboard = new DashboardResponse(
+				new Summary(new BigDecimal("1000000"), BigDecimal.ZERO, new BigDecimal("1000000"), null, null, null, null),
+				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000000")),
+				List.of(),
+				new Exposure(List.of(), List.of(), List.of()),
+				List.of(),
+				List.of(h1, h2),
+				List.of(dcAccount),
+				List.of(),
+				new Freshness(null, null, 0, null, List.of()),
+				OffsetDateTime.now(ZoneOffset.UTC));
+		when(dashboardService.getDashboard(anyString())).thenReturn(dashboard);
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(kisClient.fetchDomesticQuote("069500")).thenReturn(new KisQuote(new BigDecimal("35000"), new BigDecimal("0.85")));
+		when(kisClient.fetchDomesticQuote("229200")).thenReturn(new KisQuote(new BigDecimal("12500"), new BigDecimal("-0.42")));
+		when(rssClient.fetchKrMarketHeadlines(any())).thenReturn(List.of(
+				new NewsHeadline("한경 증권", "미 연준 금리 동결 여파로 코스피 혼조", "연준 기준금리 동결 후속", now),
+				new NewsHeadline("한경 경제", "현대차 북미 전기차 공장 증설 확정", "신규 투자 발표", now)));
+
+		TransactionTemplate passThroughTx = new TransactionTemplate() {
+			@Override
+			public <T> T execute(TransactionCallback<T> action) {
+				return action.doInTransaction(mock(TransactionStatus.class));
+			}
+		};
+
+		AiReportServiceImpl service = new AiReportServiceImpl(
+				reportRepo, profileRepo, instrumentRepo, dashboardService, insightService,
+				geminiClient, kisClient, tossClient, rssClient, discordSender,
+				new IntegrationStatus(), passThroughTx, fixedClock, false);
+
+		SnapshotPayload payload = service.buildAnonymizedPortfolioSnapshot(ReportType.DAILY_BRIEF);
+		Map<String, Object> root = payload.payload();
+
+		// 1. Pure Korean KR Benchmarks injected & formatted for Discord
+		List<Map<String, Object>> krBenchmarks = (List<Map<String, Object>>) root.get("krBenchmarks");
+		assertThat(krBenchmarks).hasSize(2);
+		assertThat(payload.benchmarkLines()).anyMatch(line -> line.contains("코스피200 지수") && line.contains("+0.85%"));
+
+		// 2. DC 70% risk ratio calculated accurately (70.8% -> warning = true)
+		Map<String, Object> dcRisk = (Map<String, Object>) root.get("dcRiskSummary");
+		assertThat((BigDecimal) dcRisk.get("dcRiskAssetPct")).isEqualByComparingTo("70.8");
+		assertThat(dcRisk.get("dcRiskLimitWarning")).isEqualTo(true);
+
+		// 3. Cross-lingual Fed topic moved to ongoingFollowUpHeadlines; Hyundai news stays in brandNewKrHeadlines
+		List<Map<String, Object>> brandNewKr = (List<Map<String, Object>>) root.get("brandNewKrHeadlines");
+		assertThat(brandNewKr).hasSize(1);
+		assertThat(brandNewKr.get(0).get("title")).isEqualTo("현대차 북미 전기차 공장 증설 확정");
+
+		List<Map<String, Object>> ongoing = (List<Map<String, Object>>) root.get("ongoingFollowUpHeadlines");
+		assertThat(ongoing).hasSize(1);
+		assertThat(ongoing.get(0).get("title")).isEqualTo("미 연준 금리 동결 여파로 코스피 혼조");
+
+		// 4. Previous briefing memory & Thursday focus angle injected
+		List<Map<String, Object>> memory = (List<Map<String, Object>>) root.get("alreadyCoveredBriefings");
+		assertThat(memory).hasSize(1);
+		assertThat(memory.get(0).get("headline")).isEqualTo("나스닥100 +1.2% 상승 마감");
+		assertThat(root.get("dailyFocusAngle").toString()).contains("목요일 관점");
+
+		// 5. Startup recovery marks leftover GENERATING reports as FAILED
+		AiReport stuck = AiReport.builder()
+				.reportDate(LocalDate.of(2026, 12, 17))
+				.reportType(ReportType.MORNING_BRIEF)
+				.status(ReportStatus.GENERATING)
+				.modelName("gemini-flash-latest")
+				.marketDataSource(ReportDataSource.KIS_ONLY)
+				.createdAt(now.minusSeconds(300))
+				.build();
+		when(reportRepo.findByStatus(ReportStatus.GENERATING)).thenReturn(List.of(stuck));
+		service.recoverStuckGeneratingReports();
+		assertThat(stuck.getStatus()).isEqualTo(ReportStatus.FAILED);
+		assertThat(stuck.getErrorMessage()).contains("재시작");
+	}
+}

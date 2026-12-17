@@ -295,6 +295,8 @@ export type StructuredReportContent = {
   headline: string;
   overallSummary: string;
   marketContext: string;
+  ongoingContextSummary?: string | null;
+  finalEasySummary?: string | null;
   riskAlerts: { severity: string; title: string; detail: string }[];
   holdingAnalyses: { symbol: string; name: string; stance: string; summary: string; watchPoint: string }[];
   actionChecklist: string[];

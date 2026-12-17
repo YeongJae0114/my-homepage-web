@@ -114,7 +114,7 @@ class TossGeminiDiscordClientsTest {
 						}""", MediaType.APPLICATION_JSON));
 
 		GeminiReportClient client = new GeminiReportClient(
-				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-2.5-flash", Duration.ofSeconds(10)),
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-2.5-flash", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus());
 
 		StructuredReportContent report = client.generateReport(ReportType.ON_DEMAND, "{\"holdings\":[]}");
@@ -154,7 +154,7 @@ class TossGeminiDiscordClientsTest {
 						MediaType.APPLICATION_JSON));
 
 		GeminiReportClient client = new GeminiReportClient(
-				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "models/retired-model", Duration.ofSeconds(10)),
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "models/retired-model", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus());
 
 		StructuredReportContent report = client.generateReport(ReportType.ON_DEMAND, "{}");
@@ -192,7 +192,7 @@ class TossGeminiDiscordClientsTest {
 						MediaType.APPLICATION_JSON));
 
 		GeminiReportClient client = new GeminiReportClient(
-				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus(), 0L);
 
 		GeminiReportClient.GeneratedReport generated = client.generateReportWithMeta(ReportType.ON_DEMAND, "{}");
@@ -273,7 +273,7 @@ class TossGeminiDiscordClientsTest {
 						}""", MediaType.APPLICATION_JSON));
 
 		GeminiReportClient client = new GeminiReportClient(
-				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus(), 0L);
 
 		GeminiReportClient.GeneratedAdvice advice = client.generateAdvisorAdvice(
@@ -285,6 +285,70 @@ class TossGeminiDiscordClientsTest {
 
 		assertThat(advice.modelUsed()).isEqualTo("gemini-flash-latest");
 		assertThat(advice.markdown()).contains("핵심 한 줄 결론");
+		server.verify();
+	}
+
+	@Test
+	void geminiParsesOctetStreamJsonAndFailsOverOnEmptyOctetStreamResponse() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+		// Case 1: valid JSON delivered with application/octet-stream (or missing Content-Type)
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andExpect(header("Accept", "application/json"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"옥텟스트림 파싱 성공\\",\\"overallSummary\\":\\"정상\\"}"}]}}]}""",
+						MediaType.APPLICATION_OCTET_STREAM));
+
+		// Case 2: empty octet-stream response twice -> fails over to alternate Flash Lite model
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(withSuccess("", MediaType.APPLICATION_OCTET_STREAM));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(withSuccess("", MediaType.APPLICATION_OCTET_STREAM));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models"))
+				.andRespond(withSuccess("""
+						{"models":[{"name":"models/gemini-flash-lite-latest","supportedGenerationMethods":["generateContent"]}]}""",
+						MediaType.APPLICATION_OCTET_STREAM));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"빈 응답 우회 성공\\",\\"overallSummary\\":\\"정상\\"}"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		StructuredReportContent first = client.generateReport(ReportType.MORNING_BRIEF, "{}");
+		assertThat(first.headline()).isEqualTo("옥텟스트림 파싱 성공");
+
+		GeminiReportClient.GeneratedReport second = client.generateReportWithMeta(ReportType.MORNING_BRIEF, "{}");
+		assertThat(second.modelUsed()).isEqualTo("gemini-flash-lite-latest");
+		assertThat(second.content().headline()).isEqualTo("빈 응답 우회 성공");
+		server.verify();
+	}
+
+	@Test
+	void geminiHybridAdvisorTriesProModelFirstThenFallsBackToFlashOn429() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-2.5-pro:generateContent"))
+				.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
+						.contentType(MediaType.APPLICATION_JSON)
+						.body("{\"error\":{\"code\":429,\"message\":\"Quota exceeded\"}}"));
+		// Immediately falls back to base Flash model without an extra ListModels roundtrip
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"### 코치 결론\\nFlash 폴백 성공"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", "gemini-2.5-pro", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		GeminiReportClient.GeneratedAdvice advice = client.generateAdvisorAdvice("{}", List.of(), "리밸런싱 조언해줘");
+		assertThat(advice.modelUsed()).isEqualTo("gemini-flash-latest");
+		assertThat(advice.markdown()).contains("Flash 폴백 성공");
 		server.verify();
 	}
 

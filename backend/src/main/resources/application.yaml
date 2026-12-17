@@ -84,7 +84,8 @@ portfolio:
     base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
     api-key: ${GEMINI_API_KEY:}
     model: ${GEMINI_MODEL:gemini-flash-latest}
-    request-timeout: ${GEMINI_REQUEST_TIMEOUT:25s}
+    pro-model: ${GEMINI_PRO_MODEL:}
+    request-timeout: ${GEMINI_REQUEST_TIMEOUT:45s}
   discord:
     webhook-url: ${DISCORD_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}

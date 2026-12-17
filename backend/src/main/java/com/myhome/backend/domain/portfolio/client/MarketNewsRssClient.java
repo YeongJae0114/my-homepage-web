@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.client;
 
+import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.time.Clock;
@@ -14,6 +15,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -30,9 +35,10 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 /**
- * Fetches public financial RSS feeds (Hankyung International/Finance, MK Securities)
- * for the weekday morning commute market briefing. Uses XXE-hardened XML parsing and strict timeouts;
- * individual feed failures degrade gracefully without interrupting briefing generation.
+ * Fetches public financial RSS feeds separated by market scope:
+ * - US Market Briefing: WSJ Markets, WSJ US Business (primary English headlines) + Hankyung Global Market
+ * - KR Market Briefing: Hankyung Securities + Hankyung Economy
+ * Uses XXE-hardened XML parsing, strict timeouts, per-source quotas, and holding-keyword prioritization.
  */
 @Slf4j
 @Component
@@ -40,61 +46,125 @@ public class MarketNewsRssClient {
 
 	private static final Duration TIMEOUT = Duration.ofSeconds(4);
 	private static final Duration LOOKBACK_WINDOW = Duration.ofHours(18);
-	private static final int MAX_HEADLINES = 22;
-	private static final List<FeedSource> DEFAULT_FEEDS = List.of(
-			new FeedSource("한경 글로벌마켓", "https://www.hankyung.com/feed/international"),
-			new FeedSource("한경 증권", "https://www.hankyung.com/feed/finance"),
-			new FeedSource("매경 증권", "https://www.mk.co.kr/rss/50200011/"));
+	private static final int DEFAULT_MAX_HEADLINES = 14;
+
+	private static final List<FeedSource> US_FEEDS = List.of(
+			new FeedSource("월스트리트저널(시장)", "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain", 5),
+			new FeedSource("월스트리트저널(미국기업)", "https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness", 4),
+			new FeedSource("한경 글로벌마켓", "https://www.hankyung.com/feed/international", 5));
+
+	private static final List<FeedSource> KR_FEEDS = List.of(
+			new FeedSource("한경 증권", "https://www.hankyung.com/feed/finance", 6),
+			new FeedSource("한경 경제", "https://www.hankyung.com/feed/economy", 5));
 
 	private final RestClient restClient;
-	private final List<FeedSource> feeds;
+	private final List<FeedSource> usFeeds;
+	private final List<FeedSource> krFeeds;
 	private final Clock clock;
+	private final ExecutorService fetchExecutor = Executors.newFixedThreadPool(4, runnable -> {
+		Thread thread = new Thread(runnable, "portfolio-rss-fetch");
+		thread.setDaemon(true);
+		return thread;
+	});
 
 	@Autowired
 	public MarketNewsRssClient() {
-		this(RestClient.builder().requestFactory(timeouts(TIMEOUT)).build(), DEFAULT_FEEDS, Clock.systemUTC());
+		this(RestClient.builder().requestFactory(timeouts(TIMEOUT)).build(), US_FEEDS, KR_FEEDS, Clock.systemUTC());
 	}
 
+	/** Convenience constructor for unit tests using a single list of feeds. */
 	public MarketNewsRssClient(RestClient restClient, List<FeedSource> feeds, Clock clock) {
+		this(restClient, feeds, feeds, clock);
+	}
+
+	public MarketNewsRssClient(RestClient restClient, List<FeedSource> usFeeds, List<FeedSource> krFeeds, Clock clock) {
 		this.restClient = restClient;
-		this.feeds = feeds;
+		this.usFeeds = usFeeds;
+		this.krFeeds = krFeeds;
 		this.clock = clock;
 	}
 
+	@PreDestroy
+	void shutdown() {
+		fetchExecutor.shutdownNow();
+	}
+
+	/** Fetches balanced overnight US/global market headlines (WSJ Markets/Business + Hankyung Global). */
+	public List<NewsHeadline> fetchUsMarketHeadlines(Collection<String> holdingKeywords) {
+		return fetchFromFeeds(usFeeds, holdingKeywords, 12);
+	}
+
+	/** Fetches Korean market & macro headlines (Hankyung Securities + Hankyung Economy). */
+	public List<NewsHeadline> fetchKrMarketHeadlines(Collection<String> holdingKeywords) {
+		return fetchFromFeeds(krFeeds, holdingKeywords, 10);
+	}
+
+	/** Backwards-compatible alias delegating to US/overnight feeds. */
 	public List<NewsHeadline> fetchOvernightHeadlines(Collection<String> holdingKeywords) {
+		return fetchFromFeeds(usFeeds, holdingKeywords, DEFAULT_MAX_HEADLINES);
+	}
+
+	private List<NewsHeadline> fetchFromFeeds(List<FeedSource> targetFeeds, Collection<String> holdingKeywords, int maxTotal) {
 		Instant cutoff = clock.instant().minus(LOOKBACK_WINDOW);
 		List<String> normalizedKeywords = normalizeKeywords(holdingKeywords);
+
+		// Fetch all RSS feeds in parallel so a single slow feed does not add linearly to total latency.
+		List<FeedFuture> futures = targetFeeds.stream()
+				.map(feed -> new FeedFuture(feed, CompletableFuture.supplyAsync(() -> fetchSingleFeed(feed, cutoff), fetchExecutor)))
+				.toList();
+
 		List<ScoredHeadline> collected = new ArrayList<>();
 		Set<String> seenTitles = new LinkedHashSet<>();
 
-		for (FeedSource feed : feeds) {
+		for (FeedFuture pair : futures) {
+			List<NewsHeadline> parsed;
 			try {
-				byte[] xmlBytes = restClient.get()
-						.uri(URI.create(feed.url()))
-						.header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (compatible; MyHomepagePortfolioBot/1.0)")
-						.retrieve()
-						.body(byte[].class);
-				List<NewsHeadline> parsed = parseRssXml(feed.name(), xmlBytes, cutoff);
-				for (NewsHeadline item : parsed) {
-					String dedupKey = item.title().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
-					if (seenTitles.add(dedupKey)) {
-						boolean matched = matchesKeywords(item, normalizedKeywords);
-						collected.add(new ScoredHeadline(item, matched));
-					}
-				}
-			} catch (RuntimeException exception) {
-				log.debug("RSS feed '{}' unavailable: {}", feed.name(), exception.getMessage());
+				parsed = pair.future().get(TIMEOUT.toMillis() + 1000L, TimeUnit.MILLISECONDS);
+			} catch (Exception exception) {
+				pair.future().cancel(true);
+				log.debug("RSS feed '{}' timed out or failed: {}", pair.feed().name(), exception.getMessage());
+				continue;
 			}
+			List<ScoredHeadline> feedCandidates = new ArrayList<>();
+			for (NewsHeadline item : parsed) {
+				String dedupKey = item.title().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+				if (seenTitles.add(dedupKey)) {
+					boolean matched = matchesKeywords(item, normalizedKeywords);
+					feedCandidates.add(new ScoredHeadline(item, matched));
+				}
+			}
+			feedCandidates.stream()
+					.sorted(scoredOrder())
+					.limit(pair.feed().maxItems() > 0 ? pair.feed().maxItems() : maxTotal)
+					.forEach(collected::add);
 		}
 
 		return collected.stream()
-				.sorted(Comparator
-						.comparing(ScoredHeadline::holdingMatched).reversed()
-						.thenComparing(s -> s.headline().publishedAt() == null ? Instant.EPOCH : s.headline().publishedAt(),
-								Comparator.reverseOrder()))
-				.limit(MAX_HEADLINES)
+				.sorted(scoredOrder())
+				.limit(maxTotal)
 				.map(ScoredHeadline::headline)
 				.toList();
+	}
+
+	private List<NewsHeadline> fetchSingleFeed(FeedSource feed, Instant cutoff) {
+		try {
+			byte[] xmlBytes = restClient.get()
+					.uri(URI.create(feed.url()))
+					.header(HttpHeaders.USER_AGENT, "Mozilla/5.0 (compatible; MyHomepagePortfolioBot/1.0)")
+					.retrieve()
+					.body(byte[].class);
+			return parseRssXml(feed.name(), xmlBytes, cutoff);
+		} catch (RuntimeException exception) {
+			log.debug("RSS feed '{}' unavailable: {}", feed.name(), exception.getMessage());
+			return List.of();
+		}
+	}
+
+	private static Comparator<ScoredHeadline> scoredOrder() {
+		return Comparator
+				.comparing(ScoredHeadline::holdingMatched).reversed()
+				.thenComparing(s -> s.headline().publishedAt() == null ? Instant.EPOCH : s.headline().publishedAt(),
+						Comparator.reverseOrder());
 	}
 
 	static List<NewsHeadline> parseRssXml(String sourceName, byte[] xmlBytes, Instant cutoff) {
@@ -192,8 +262,28 @@ public class MarketNewsRssClient {
 			if (!StringUtils.hasText(item)) {
 				continue;
 			}
-			for (String part : item.trim().split("[\\s/()]+")) {
-				String lower = part.trim().toLowerCase(Locale.ROOT);
+			String fullLower = item.trim().toLowerCase(Locale.ROOT);
+			// Cross-language hints so Korean holdings also prioritize relevant WSJ English headlines.
+			if (fullLower.contains("현대차")) {
+				tokens.add("hyundai");
+				tokens.add("auto");
+			}
+			if (fullLower.contains("s&p")) {
+				tokens.add("s&p");
+				tokens.add("fed");
+			}
+			if (fullLower.contains("로봇") || fullLower.contains("피지컬")) {
+				tokens.add("robot");
+				tokens.add("humanoid");
+				tokens.add("nvidia");
+			}
+			if (fullLower.contains("국고채") || fullLower.contains("채권")) {
+				tokens.add("treasury");
+				tokens.add("bond");
+				tokens.add("금리");
+			}
+			for (String part : fullLower.split("[\\s/()]+")) {
+				String lower = part.trim();
 				if (lower.length() >= 2 && !Set.of("etf", "tiger", "kodex", "rise", "ace", "koact", "액티브").contains(lower)) {
 					tokens.add(lower);
 				}
@@ -217,10 +307,16 @@ public class MarketNewsRssClient {
 		return factory;
 	}
 
-	public record FeedSource(String name, String url) {
+	public record FeedSource(String name, String url, int maxItems) {
+		public FeedSource(String name, String url) {
+			this(name, url, 10);
+		}
 	}
 
 	public record NewsHeadline(String source, String title, String summary, Instant publishedAt) {
+	}
+
+	private record FeedFuture(FeedSource feed, CompletableFuture<List<NewsHeadline>> future) {
 	}
 
 	private record ScoredHeadline(NewsHeadline headline, boolean holdingMatched) {

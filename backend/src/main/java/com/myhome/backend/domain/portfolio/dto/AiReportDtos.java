@@ -22,6 +22,8 @@ public final class AiReportDtos {
 			String headline,
 			String overallSummary,
 			String marketContext,
+			String ongoingContextSummary,
+			String finalEasySummary,
 			List<RiskAlert> riskAlerts,
 			List<HoldingAnalysis> holdingAnalyses,
 			List<String> actionChecklist

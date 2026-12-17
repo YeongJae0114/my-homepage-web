@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { portfolioApi, type AiReportDetail, type ReportType } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
@@ -7,12 +7,28 @@ import { ActionButton, EmptyState, FormMessage, Panel } from "./fields";
 const loadReports = () => portfolioApi.getAiReports();
 const loadIntegrations = () => portfolioApi.getIntegrations();
 
+type BriefingMarketFilter = "ALL" | "US" | "KR" | "WEEKLY";
+
+const marketFilterTabs: { id: BriefingMarketFilter; label: string }[] = [
+  { id: "ALL", label: "전체" },
+  { id: "US", label: "🇺🇸 미장" },
+  { id: "KR", label: "🇰🇷 국장" },
+  { id: "WEEKLY", label: "☕ 주간" },
+];
+
 const reportTypeLabels: Record<ReportType, string> = {
-  MORNING_BRIEF: "🌅 출근길 모닝 브리핑",
-  DAILY_BRIEF: "💬 퇴근길 코치 브리핑",
+  MORNING_BRIEF: "🇺🇸 미장 브리핑",
+  DAILY_BRIEF: "🇰🇷 국장 브리핑",
   WEEKLY: "☕ 주말 전략 편지",
-  ON_DEMAND: "🧑‍💼 수동 코칭 브리핑",
+  ON_DEMAND: "🧑‍💼 종합 코칭",
 };
+
+function matchesMarketFilter(type: ReportType, filter: BriefingMarketFilter): boolean {
+  if (filter === "ALL") return true;
+  if (filter === "US") return type === "MORNING_BRIEF";
+  if (filter === "KR") return type === "DAILY_BRIEF";
+  return type === "WEEKLY" || type === "ON_DEMAND";
+}
 
 function severityStyle(severity: string) {
   switch (severity.toUpperCase()) {
@@ -40,6 +56,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
   const { data: integrations } = usePortfolioResource(loadIntegrations);
   const handleError = usePortfolioErrorHandler();
 
+  const [marketFilter, setMarketFilter] = useState<BriefingMarketFilter>("ALL");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<AiReportDetail | null>(null);
   const [notifyDiscord, setNotifyDiscord] = useState(true);
@@ -50,7 +67,17 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
   const discordConfigured = !!integrations?.discord?.configured;
   const tossConfigured = !!integrations?.toss?.configured;
 
-  const activeId = selectedId ?? reports?.[0]?.id ?? null;
+  const filteredReports = useMemo(
+    () => (reports ?? []).filter((r) => matchesMarketFilter(r.reportType, marketFilter)),
+    [reports, marketFilter],
+  );
+
+  const activeId =
+    selectedId != null &&
+    (filteredReports.some((r) => r.id === selectedId) ||
+      (detail?.id === selectedId && matchesMarketFilter(detail.reportType, marketFilter)))
+      ? selectedId
+      : (filteredReports[0]?.id ?? null);
 
   useEffect(() => {
     if (activeId == null) {
@@ -92,14 +119,17 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
     setMessage({});
     try {
       const created = await portfolioApi.generateAiReport(type, discordConfigured && notifyDiscord);
+      if (marketFilter !== "ALL" && !matchesMarketFilter(type, marketFilter)) {
+        setMarketFilter(type === "MORNING_BRIEF" ? "US" : type === "DAILY_BRIEF" ? "KR" : "WEEKLY");
+      }
       setSelectedId(created.id);
       setDetail(created);
       await reloadList();
       setMessage({
         success:
           type === "MORNING_BRIEF"
-            ? "출근길 모닝 마켓 브리핑 생성을 시작했습니다 (완료 시 자동 표시)."
-            : "코치 브리핑 생성을 시작했습니다 (완료 시 자동 표시).",
+            ? "🇺🇸 미장 브리핑(WSJ · 한경 글로벌 · 미국 ETF 4종) 생성을 시작했습니다."
+            : "🇰🇷 국장 브리핑(한경 증권·경제 · 내 계좌 마감 진단) 생성을 시작했습니다.",
       });
     } catch (err) {
       setMessage({ error: handleError(err) });
@@ -127,8 +157,8 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
   return (
     <div className="grid gap-6">
       <Panel
-        title="코치 브리핑 보관함"
-        description="평일 07:45 출근길 미국·한국 모닝 브리핑, 평일 16:05 퇴근길 코치 브리핑, 토요일 10:00 주말 전략 편지가 자동 저장되고 Discord로 전송됩니다."
+        title="국장 · 미장 브리핑 보관함"
+        description="평일 07:45 🇺🇸 미장 브리핑(WSJ·한경 글로벌·미국 ETF), 평일 16:05 🇰🇷 국장 브리핑(한경 증권·경제·계좌 마감), 토요일 10:00 ☕ 주말 편지가 자동 저장·Discord 발송됩니다."
         actions={
           <div className="grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {discordConfigured ? (
@@ -146,28 +176,54 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
               <ActionButton
                 disabled={!geminiConfigured || generating}
                 onClick={() => void handleGenerate("MORNING_BRIEF")}
-                title="간밤 미국 4대 ETF + 밤새 한경/매경 뉴스 + 내 보유 종목 개장 전 포인트 생성"
+                title="간밤 미국 4대 ETF + WSJ Markets/Business + 한경 글로벌 + 내 보유 종목 개장 전 포인트"
               >
-                🌅 모닝 브리핑
+                🇺🇸 미장 브리핑
               </ActionButton>
               <ActionButton
                 variant="primary"
                 disabled={!geminiConfigured || generating}
                 onClick={() => void handleGenerate("DAILY_BRIEF")}
+                title="오늘 한경 증권·경제 핵심 이슈 + 내 ISA/DC 계좌 마감 진단"
               >
-                {generating ? "생성 중…" : "💬 퇴근길 코칭"}
+                {generating ? "생성 중…" : "🇰🇷 국장 브리핑"}
               </ActionButton>
             </div>
           </div>
         }
       >
         <div className="grid gap-4">
+          {/* US / KR / Weekly Market Filter Segmented Tabs */}
+          <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-white/[0.02] p-1 sm:inline-flex sm:w-fit">
+            {marketFilterTabs.map((tab) => {
+              const count = (reports ?? []).filter((r) => matchesMarketFilter(r.reportType, tab.id)).length;
+              const active = marketFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMarketFilter(tab.id)}
+                  className={cn(
+                    "min-h-9 rounded-lg px-2.5 py-1.5 text-xs font-medium transition sm:px-3.5",
+                    active ? "bg-white/10 text-emerald-100 shadow-sm" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100",
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {count > 0 ? <span className="ml-1 font-mono text-[10px] opacity-70">{count}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+
           <div className="flex flex-wrap gap-2 text-xs">
             <span className={cn("rounded border px-2.5 py-1", geminiConfigured ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-200" : "border-white/10 text-zinc-500")}>
               Gemini AI: {geminiConfigured ? "연결됨" : "키 미설정"}
             </span>
+            <span className="rounded border border-cyan-300/25 bg-cyan-300/10 px-2.5 py-1 text-cyan-200">
+              뉴스 소스: 월스트리트저널 · 한경 (100% 한국어)
+            </span>
             <span className={cn("rounded border px-2.5 py-1", tossConfigured ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-200" : "border-white/10 text-zinc-500")}>
-              토스 60일 캔들: {tossConfigured ? "포함됨" : "미연결 (KIS + RSS 기준)"}
+              토스 60일 캔들: {tossConfigured ? "포함됨" : "미연결 (KIS 기준)"}
             </span>
             <span className={cn("rounded border px-2.5 py-1", discordConfigured ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-200" : "border-white/10 text-zinc-500")}>
               Discord 푸시: {discordConfigured ? "연결됨" : "미연결"}
@@ -176,11 +232,13 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
 
           <FormMessage error={message.error ?? listError} success={message.success} />
 
-          {!detail && (!reports || reports.length === 0) ? (
+          {!detail && filteredReports.length === 0 ? (
             <EmptyState>
               {geminiConfigured
-                ? "아직 저장된 브리핑이 없습니다. 우측 상단에서 '🌅 모닝 브리핑' 또는 '💬 퇴근길 코칭 생성'을 눌러보세요."
-                : "GitHub Secrets에 GEMINI_API_KEY를 등록하면 출근길·퇴근길·주말 자동 코칭 브리핑이 켜집니다."}
+                ? marketFilter === "ALL"
+                  ? "아직 저장된 브리핑이 없습니다. 상단에서 '🇺🇸 미장 브리핑' 또는 '🇰🇷 국장 브리핑'을 눌러보세요."
+                  : `선택한 분류(${marketFilterTabs.find((t) => t.id === marketFilter)?.label})에 저장된 브리핑이 아직 없습니다.`
+                : "GitHub Secrets에 GEMINI_API_KEY를 등록하면 미장·국장·주말 자동 코칭 브리핑이 켜집니다."}
             </EmptyState>
           ) : null}
 
@@ -206,7 +264,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                     <ActionButton
                       onClick={() =>
                         onOpenCoach(
-                          `방금 받은 브리핑("${detail.headline ?? ""}") 내용을 바탕으로 내가 이번 주에 가장 먼저 취해야 할 행동을 Option A/B로 자세히 조언해 줘.`,
+                          `방금 받은 브리핑("${detail.headline ?? ""}") 내용을 쉬운 한국어로 더 풀어주고, 내가 이번 주에 가장 먼저 취해야 할 행동을 선택지 1안/2안으로 자세히 조언해 줘.`,
                         )
                       }
                     >
@@ -222,8 +280,8 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
               {detail.status === "GENERATING" ? (
                 <p className="py-6 text-center text-sm text-zinc-400">
                   {detail.reportType === "MORNING_BRIEF"
-                    ? "간밤 미국 4대 ETF 시세와 한경·매경 밤새 증시 헤드라인을 정리하고 있습니다…"
-                    : "내 포트폴리오 비중과 종목별 추세를 분석해 코칭 메시지를 작성 중입니다…"}
+                    ? "간밤 미국 4대 ETF 시세와 WSJ · 한경 글로벌 헤드라인을 정리하고 있습니다…"
+                    : "오늘 한경 증권·경제 이슈와 내 계좌 마감 흐름을 분석해 코칭을 작성 중입니다…"}
                 </p>
               ) : null}
 
@@ -248,7 +306,11 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                   {detail.content.riskAlerts.length > 0 ? (
                     <div className="grid gap-2">
                       <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                        {detail.reportType === "MORNING_BRIEF" ? "📰 밤새 미국·한국 주요 이슈" : "⚠️ 코치가 짚은 체크 포인트"}
+                        {detail.reportType === "MORNING_BRIEF"
+                          ? "🆕 간밤 새로 나온 미국 핵심 소식"
+                          : detail.reportType === "DAILY_BRIEF"
+                            ? "🆕 오늘 새로 나온 한국 핵심 소식"
+                            : "🆕 새로 체크할 핵심 변화"}
                       </h4>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {detail.content.riskAlerts.map((risk, idx) => (
@@ -258,6 +320,13 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                           </div>
                         ))}
                       </div>
+                    </div>
+                  ) : null}
+
+                  {detail.content.ongoingContextSummary ? (
+                    <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+                      <h4 className="text-xs font-semibold text-zinc-200">📌 이미 알고 있는 기존 흐름 정리</h4>
+                      <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">{detail.content.ongoingContextSummary}</p>
                     </div>
                   ) : null}
 
@@ -297,6 +366,15 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                       </ul>
                     </div>
                   ) : null}
+
+                  {detail.content.finalEasySummary ? (
+                    <div className="rounded-lg border border-cyan-300/25 bg-cyan-300/[0.06] p-3.5">
+                      <h4 className="text-xs font-semibold text-cyan-200">📝 마지막 핵심 정리 (쉬운 3줄 요약)</h4>
+                      <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-zinc-100">
+                        {detail.content.finalEasySummary}
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -304,10 +382,13 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
         </div>
       </Panel>
 
-      {reports && reports.length > 1 ? (
-        <Panel title="이전 브리핑 목록" description="최근 20건의 출근길·퇴근길·주말 브리핑입니다.">
+      {filteredReports.length > 1 ? (
+        <Panel
+          title={`이전 브리핑 목록 (${marketFilterTabs.find((t) => t.id === marketFilter)?.label})`}
+          description="최근 저장된 국장·미장·주간 브리핑입니다."
+        >
           <ul className="grid gap-2 text-sm">
-            {reports.map((item) => (
+            {filteredReports.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"

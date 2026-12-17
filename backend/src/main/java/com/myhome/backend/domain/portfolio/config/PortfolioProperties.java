@@ -18,7 +18,7 @@ public record PortfolioProperties(
 
 	public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(5);
 	public static final Duration DEFAULT_SYNC_DEADLINE = Duration.ofSeconds(15);
-	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(25);
+	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(45);
 	public static final String DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 
 	public static PortfolioProperties of(Duration requestTimeout, Duration syncDeadline, Kis kis, Kexim kexim) {
@@ -38,7 +38,9 @@ public record PortfolioProperties(
 	}
 
 	public Gemini effectiveGemini() {
-		return gemini == null ? new Gemini("https://generativelanguage.googleapis.com", "", DEFAULT_GEMINI_MODEL, DEFAULT_GEMINI_TIMEOUT) : gemini;
+		return gemini == null
+				? new Gemini("https://generativelanguage.googleapis.com", "", DEFAULT_GEMINI_MODEL, "", DEFAULT_GEMINI_TIMEOUT)
+				: gemini;
 	}
 
 	public Discord effectiveDiscord() {
@@ -70,23 +72,37 @@ public record PortfolioProperties(
 		}
 	}
 
-	public record Gemini(String baseUrl, String apiKey, String model, Duration requestTimeout) {
+	public record Gemini(String baseUrl, String apiKey, String model, String proModel, Duration requestTimeout) {
+
+		public static Gemini of(String baseUrl, String apiKey, String model, Duration requestTimeout) {
+			return new Gemini(baseUrl, apiKey, model, "", requestTimeout);
+		}
 
 		public String effectiveBaseUrl() {
 			return StringUtils.hasText(baseUrl) ? baseUrl.trim().replaceAll("/+$", "") : "https://generativelanguage.googleapis.com";
 		}
 
 		public String effectiveModel() {
-			if (!StringUtils.hasText(model)) {
-				return DEFAULT_GEMINI_MODEL;
+			String cleaned = cleanModelName(model);
+			return cleaned == null ? DEFAULT_GEMINI_MODEL : cleaned;
+		}
+
+		/** Optional higher-tier model for deep weekly letters & 1:1 advisor coaching; falls back to effectiveModel(). */
+		public String effectiveProModel() {
+			return cleanModelName(proModel);
+		}
+
+		private static String cleanModelName(String raw) {
+			if (!StringUtils.hasText(raw)) {
+				return null;
 			}
-			String cleaned = model.trim().replace("\"", "").replace("'", "").trim();
+			String cleaned = raw.trim().replace("\"", "").replace("'", "").trim();
 			if (cleaned.startsWith("models/")) {
 				cleaned = cleaned.substring("models/".length());
 			}
-			// Guard against accidental display names with spaces in GEMINI_MODEL secret
+			// Guard against accidental display names with spaces in secret values
 			if (cleaned.isEmpty() || cleaned.contains(" ")) {
-				return DEFAULT_GEMINI_MODEL;
+				return null;
 			}
 			return cleaned;
 		}

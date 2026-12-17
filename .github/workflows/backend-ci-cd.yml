@@ -97,6 +97,7 @@ jobs:
           TOSS_CLIENT_SECRET: ${{ secrets.TOSS_CLIENT_SECRET }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
+          GEMINI_PRO_MODEL: ${{ secrets.GEMINI_PRO_MODEL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PORTFOLIO_PUBLIC_URL: ${{ secrets.PORTFOLIO_PUBLIC_URL }}
         run: |
@@ -114,8 +115,8 @@ jobs:
             "$KIS_APP_KEY" "$KIS_APP_SECRET" "$KEXIM_API_KEY" >> deploy.env
           printf "TOSS_CLIENT_ID='%s'\nTOSS_CLIENT_SECRET='%s'\n" \
             "$TOSS_CLIENT_ID" "$TOSS_CLIENT_SECRET" >> deploy.env
-          printf "GEMINI_API_KEY='%s'\nGEMINI_MODEL='%s'\n" \
-            "$GEMINI_API_KEY" "$GEMINI_MODEL" >> deploy.env
+          printf "GEMINI_API_KEY='%s'\nGEMINI_MODEL='%s'\nGEMINI_PRO_MODEL='%s'\n" \
+            "$GEMINI_API_KEY" "$GEMINI_MODEL" "$GEMINI_PRO_MODEL" >> deploy.env
           printf "DISCORD_WEBHOOK_URL='%s'\nPORTFOLIO_PUBLIC_URL='%s'\n" \
             "$DISCORD_WEBHOOK_URL" "$PORTFOLIO_PUBLIC_URL" >> deploy.env
 
