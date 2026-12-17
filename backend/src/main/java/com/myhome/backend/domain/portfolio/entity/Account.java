@@ -44,6 +44,11 @@ public class Account {
 
 	public enum RepaymentType { EQUAL_PAYMENT, EQUAL_PRINCIPAL, BULLET }
 
+	public enum IsaBenefitType {
+		GENERAL,    // 일반형: 비과세 한도 200만 원
+		LOW_INCOME  // 서민형: 비과세 한도 400만 원
+	}
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
@@ -70,6 +75,10 @@ public class Account {
 	@Enumerated(EnumType.STRING)
 	@Column(length = 30)
 	private RepaymentType repaymentType;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "isa_benefit_type", length = 20)
+	private IsaBenefitType isaBenefitType;
 
 	private LocalDate openedAt;
 
@@ -100,6 +109,7 @@ public class Account {
 			BigDecimal interestRate,
 			BigDecimal monthlyPayment,
 			RepaymentType repaymentType,
+			IsaBenefitType isaBenefitType,
 			LocalDate openedAt,
 			LocalDate maturityDate,
 			LocalDate closedAt,
@@ -113,6 +123,7 @@ public class Account {
 		this.interestRate = interestRate;
 		this.monthlyPayment = monthlyPayment;
 		this.repaymentType = repaymentType;
+		this.isaBenefitType = isaBenefitType;
 		this.openedAt = openedAt;
 		this.maturityDate = maturityDate;
 		this.closedAt = closedAt;
@@ -128,6 +139,7 @@ public class Account {
 		this.interestRate = source.interestRate;
 		this.monthlyPayment = source.monthlyPayment;
 		this.repaymentType = source.repaymentType;
+		this.isaBenefitType = source.isaBenefitType;
 		this.openedAt = source.openedAt;
 		this.maturityDate = source.maturityDate;
 		this.closedAt = source.closedAt;

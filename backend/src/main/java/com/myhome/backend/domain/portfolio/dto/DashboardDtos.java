@@ -31,13 +31,17 @@ public final class DashboardDtos {
 	) {
 	}
 
-	/** Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping to trackingStartDate. */
+	/** Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping and historical period navigation. */
 	public record PeriodAttribution(
 			String period,
+			String periodLabel,
 			LocalDate baseDate,
 			LocalDate asOfDate,
 			LocalDate trackingStartDate,
 			boolean clampedToTrackingStart,
+			boolean currentPeriod,
+			LocalDate prevAsOf,
+			LocalDate nextAsOf,
 			BigDecimal baseNetWorth,
 			BigDecimal endNetWorth,
 			BigDecimal netWorthChange,

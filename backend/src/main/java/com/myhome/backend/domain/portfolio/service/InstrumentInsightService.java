@@ -4,5 +4,9 @@ import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResp
 
 public interface InstrumentInsightService {
 
-	InstrumentInsightResponse getInsight(Long instrumentId);
+	default InstrumentInsightResponse getInsight(Long instrumentId) {
+		return getInsight(instrumentId, "3M");
+	}
+
+	InstrumentInsightResponse getInsight(Long instrumentId, String range);
 }

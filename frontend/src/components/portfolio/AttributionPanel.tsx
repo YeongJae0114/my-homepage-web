@@ -1,6 +1,7 @@
-import type { AttributionPeriod, PeriodAttribution } from "../../services/portfolioApi";
+import { useEffect, useState } from "react";
+import { portfolioApi, type AttributionPeriod, type PeriodAttribution } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
-import { EmptyState, Panel } from "./fields";
+import { EmptyState, FormMessage, Panel } from "./fields";
 import {
   ATTRIBUTION_PERIODS,
   decimalHintNumber,
@@ -30,6 +31,31 @@ export function AttributionPanel({
   showDecimals,
   onSelectInstrument,
 }: AttributionPanelProps) {
+  const [historicalAttribution, setHistoricalAttribution] = useState<PeriodAttribution | null>(null);
+  const [navLoading, setNavLoading] = useState(false);
+  const [navError, setNavError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHistoricalAttribution(null);
+    setNavError(null);
+  }, [period]);
+
+  const active = historicalAttribution ?? attribution;
+
+  async function navigateTo(asOf: string | null) {
+    if (!asOf) return;
+    setNavLoading(true);
+    setNavError(null);
+    try {
+      const loaded = await portfolioApi.getAttribution(period, asOf);
+      setHistoricalAttribution(loaded.currentPeriod ? null : loaded);
+    } catch {
+      setNavError("이전 기간 결산 데이터를 불러오지 못했습니다.");
+    } finally {
+      setNavLoading(false);
+    }
+  }
+
   const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
   const signedMoney = (value: number | null | undefined) => {
     if (hidden) return MASK;
@@ -38,8 +64,8 @@ export function AttributionPanel({
   };
 
   const periodMeta = ATTRIBUTION_PERIODS.find((p) => p.id === period) ?? ATTRIBUTION_PERIODS[0];
-  const holdings = attribution?.holdings ?? [];
-  const accounts = attribution?.accounts ?? [];
+  const holdings = active?.holdings ?? [];
+  const accounts = active?.accounts ?? [];
   const maxAbsContribution = holdings.reduce(
     (max, item) => Math.max(max, Math.abs(item.contributionKrw)),
     0,
@@ -48,11 +74,11 @@ export function AttributionPanel({
   const topWinnerId = holdings.find((h) => h.contributionKrw > 0)?.instrumentId ?? null;
   const topLoserId = [...holdings].reverse().find((h) => h.contributionKrw < 0)?.instrumentId ?? null;
 
-  const baseDateShort = attribution?.baseDate ? attribution.baseDate.slice(5).replace("-", "/") : "";
-  const baselineCaption = attribution
-    ? attribution.clampedToTrackingStart
+  const baseDateShort = active?.baseDate ? active.baseDate.slice(5).replace("-", "/") : "";
+  const baselineCaption = active
+    ? active.clampedToTrackingStart
       ? `기록 시작일(${baseDateShort}) 마감 시가 기준 · 이전 누적 평단 손익 미포함`
-      : `${attribution.baseDate} 마감 대비 (${periodMeta.label})`
+      : `${active.baseDate} 마감 ~ ${active.asOfDate} 마감 (${periodMeta.label})`
     : "기간별 종목·계좌 자산 증감 기여도";
 
   return (
@@ -78,16 +104,63 @@ export function AttributionPanel({
         </div>
       }
     >
-      {!attribution || !attribution.trackingStartDate ? (
+      {!active || !active.trackingStartDate ? (
         <EmptyState>거래 및 시세 기록이 쌓이면 기간별 자산 증감 원인이 자동으로 분석됩니다.</EmptyState>
       ) : (
-        <div className="grid gap-4">
+        <div className={cn("grid gap-4 transition-opacity", navLoading && "opacity-60")}>
+          {/* Historical Period Navigator (< Prev | Label | Next >) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2 text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={navLoading || !active.prevAsOf}
+                onClick={() => void navigateTo(active.prevAsOf)}
+                aria-label="이전 기간 결산"
+                title={active.prevAsOf ? `${active.prevAsOf} 마감 결산 보기` : "기록 시작일 이전 데이터가 없습니다"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-zinc-200 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                ‹
+              </button>
+              <span className="min-w-[8.5rem] text-center font-medium text-zinc-100">
+                {active.periodLabel || periodMeta.label}
+              </span>
+              <button
+                type="button"
+                disabled={navLoading || !active.nextAsOf}
+                onClick={() => void navigateTo(active.nextAsOf)}
+                aria-label="다음 기간 결산"
+                title={active.nextAsOf ? `${active.nextAsOf} 마감 결산 보기` : "가장 최근 기간입니다"}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-zinc-200 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                ›
+              </button>
+            </div>
+            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+              <span className="font-mono">{active.baseDate} → {active.asOfDate}</span>
+              {!active.currentPeriod ? (
+                <button
+                  type="button"
+                  disabled={navLoading}
+                  onClick={() => {
+                    setHistoricalAttribution(null);
+                    setNavError(null);
+                  }}
+                  className="rounded-md border border-emerald-300/30 bg-emerald-300/10 px-2 py-0.5 font-medium text-emerald-200 transition hover:bg-emerald-300/20"
+                >
+                  오늘로
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {navError ? <FormMessage error={navError} /> : null}
+
           {/* Clamped Start Notice Badge (when requested 1W/1M/1Y precedes trackingStartDate) */}
-          {attribution.clampedToTrackingStart ? (
+          {active.clampedToTrackingStart ? (
             <div className="flex items-start gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/[0.05] px-3.5 py-2.5 text-xs leading-relaxed text-cyan-100/90">
               <span className="shrink-0">ℹ️</span>
               <span>
-                초기 보유 내역을 <span className="font-mono font-medium">{attribution.trackingStartDate}</span>에 입력하셨기 때문에,
+                초기 보유 내역을 <span className="font-mono font-medium">{active.trackingStartDate}</span>에 입력하셨기 때문에,
                 과거 누적 손익이 섞이지 않도록 <span className="font-semibold">{baseDateShort} 마감 시가</span>부터의 순수 변동만 계산했습니다.
               </span>
             </div>
@@ -96,17 +169,19 @@ export function AttributionPanel({
           {/* 3-Component Decomposition Summary */}
           <div className="grid gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 sm:p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-400">{periodMeta.shortLabel} 순자산 변동</span>
+              <span className="text-xs font-medium text-zinc-400">
+                {active.currentPeriod ? `${periodMeta.shortLabel} 순자산 변동` : `${active.periodLabel} 순자산 변동`}
+              </span>
               <div className="flex items-baseline gap-2 font-mono tabular-nums">
-                <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(attribution.netWorthChange))}>
-                  {signedMoney(attribution.netWorthChange)}
+                <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(active.netWorthChange))}>
+                  {signedMoney(active.netWorthChange)}
                 </span>
-                {attribution.returnRate != null ? (
+                {active.returnRate != null ? (
                   <span
-                    title={decimalHintPercent(attribution.returnRate, showDecimals)}
-                    className={cn("text-xs font-medium", profitClassName(attribution.returnRate))}
+                    title={decimalHintPercent(active.returnRate, showDecimals)}
+                    className={cn("text-xs font-medium", profitClassName(active.returnRate))}
                   >
-                    ({formatPercent(attribution.returnRate, showDecimals)})
+                    ({formatPercent(active.returnRate, showDecimals)})
                   </span>
                 ) : null}
               </div>
@@ -116,19 +191,19 @@ export function AttributionPanel({
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
                 <span className="block text-[11px] text-zinc-400">💵 신규 순입금</span>
                 <span className="mt-1 block truncate font-mono font-semibold tabular-nums text-zinc-100">
-                  {signedMoney(attribution.netContribution)}
+                  {signedMoney(active.netContribution)}
                 </span>
               </div>
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
                 <span className="block text-[11px] text-zinc-400">📈 주가·환율</span>
-                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(attribution.marketGain))}>
-                  {signedMoney(attribution.marketGain)}
+                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(active.marketGain))}>
+                  {signedMoney(active.marketGain)}
                 </span>
               </div>
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
                 <span className="block text-[11px] text-zinc-400">🎁 배당·이자</span>
-                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(attribution.incomeGain))}>
-                  {signedMoney(attribution.incomeGain)}
+                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(active.incomeGain))}>
+                  {signedMoney(active.incomeGain)}
                 </span>
               </div>
             </div>

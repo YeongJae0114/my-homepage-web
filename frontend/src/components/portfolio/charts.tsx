@@ -82,6 +82,7 @@ export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidd
   if (points.length < 2) {
     return <EmptyState>스냅샷이 쌓이면 추이가 표시됩니다 (평일 18:00 자동 저장).</EmptyState>;
   }
+  const spansMultipleYears = points[0].date.slice(0, 4) !== points[points.length - 1].date.slice(0, 4);
 
   return (
     <div className="h-52 w-full sm:h-64" role="img" aria-label="순자산과 총자산 추이">
@@ -90,7 +91,7 @@ export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidd
           <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
           <XAxis
             dataKey="date"
-            tickFormatter={(date: string) => date.slice(5)}
+            tickFormatter={(date: string) => (spansMultipleYears ? `${date.slice(2, 4)}.${date.slice(5, 7)}` : date.slice(5))}
             tick={{ fill: "#71717a", fontSize: 11 }}
             axisLine={false}
             tickLine={false}

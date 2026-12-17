@@ -137,6 +137,59 @@ class PortfolioAttributionCalculatorTest {
 		assertThat(attr.holdings().get(0).contributionKrw()).isEqualByComparingTo("165000");
 	}
 
+	@Test
+	void supportsHistoricalMonthNavigationAndStopsAtTrackingStart() {
+		Account isa = account(1L, "IBK ISA", AccountType.ISA);
+		Instrument sp500 = instrument(10L, "360750", "TIGER 미국S&P500", AssetClass.EQUITY, Region.US);
+
+		LocalDate trackStart = LocalDate.of(2026, 10, 15);
+		LocalDate octEnd = LocalDate.of(2026, 10, 31);
+		LocalDate novEnd = LocalDate.of(2026, 11, 30);
+		LocalDate today = LocalDate.of(2026, 12, 17);
+
+		Inputs inputs = new Inputs(
+				List.of(isa),
+				Map.of(10L, sp500),
+				List.of(tx(1L, 1L, TransactionType.OPENING, trackStart, 10L, "100", "20000", "2000000")),
+				Map.of(10L, priceSeries(10L, Map.of(
+						trackStart, "20000",
+						octEnd, "21000",
+						novEnd, "22000",
+						today, "23000"))),
+				Map.of(),
+				Map.of());
+
+		PortfolioValuator.Result todayResult = PortfolioValuator.valueAt(inputs, today);
+
+		// Current month (Dec 2026): base = 11/30, end = 12/17 -> +100,000, prevAsOf = 11/30, nextAsOf = null
+		var dec = PortfolioAttributionCalculator.compute(inputs, todayResult, today, AttributionPeriod.M1, null).attribution();
+		assertThat(dec.currentPeriod()).isTrue();
+		assertThat(dec.baseDate()).isEqualTo(novEnd);
+		assertThat(dec.asOfDate()).isEqualTo(today);
+		assertThat(dec.netWorthChange()).isEqualByComparingTo("100000");
+		assertThat(dec.prevAsOf()).isEqualTo(novEnd);
+		assertThat(dec.nextAsOf()).isNull();
+
+		// Previous month (Nov 2026): asOf = 11/30 -> base = 10/31, end = 11/30 -> +100,000, prev = 10/31, next = 12/17
+		var nov = PortfolioAttributionCalculator.compute(inputs, todayResult, today, AttributionPeriod.M1, novEnd).attribution();
+		assertThat(nov.currentPeriod()).isFalse();
+		assertThat(nov.periodLabel()).isEqualTo("2026년 11월");
+		assertThat(nov.baseDate()).isEqualTo(octEnd);
+		assertThat(nov.asOfDate()).isEqualTo(novEnd);
+		assertThat(nov.netWorthChange()).isEqualByComparingTo("100000");
+		assertThat(nov.prevAsOf()).isEqualTo(octEnd);
+		assertThat(nov.nextAsOf()).isEqualTo(today);
+
+		// Oct 2026: base clamped to trackingStartDate (10/15), prevAsOf becomes null
+		var oct = PortfolioAttributionCalculator.compute(inputs, todayResult, today, AttributionPeriod.M1, octEnd).attribution();
+		assertThat(oct.clampedToTrackingStart()).isTrue();
+		assertThat(oct.baseDate()).isEqualTo(trackStart);
+		assertThat(oct.asOfDate()).isEqualTo(octEnd);
+		assertThat(oct.netWorthChange()).isEqualByComparingTo("100000");
+		assertThat(oct.prevAsOf()).isNull();
+		assertThat(oct.nextAsOf()).isEqualTo(novEnd);
+	}
+
 	private static Account account(Long id, String name, AccountType type) {
 		Account acc = Account.builder().name(name).institution("테스트증권").accountType(type).displayOrder(0).build();
 		ReflectionTestUtils.setField(acc, "id", id);

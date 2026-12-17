@@ -4,6 +4,7 @@ import { OwnerProvider } from "./components/auth/OwnerProvider";
 import { RequireOwner } from "./components/auth/RequireOwner";
 import { Footer } from "./components/layout/Footer";
 import { Header } from "./components/layout/Header";
+import { PortfolioPageSkeleton } from "./components/portfolio/PortfolioSkeleton";
 import { useOwnerShortcut } from "./hooks/useOwnerShortcut";
 import { AboutPage } from "./pages/AboutPage";
 import { BlogPage } from "./pages/BlogPage";
@@ -40,7 +41,7 @@ function AppShell() {
             path="/portfolio"
             element={
               <RequireOwner>
-                <Suspense fallback={null}>
+                <Suspense fallback={<PortfolioPageSkeleton />}>
                   <PortfolioPage />
                 </Suspense>
               </RequireOwner>

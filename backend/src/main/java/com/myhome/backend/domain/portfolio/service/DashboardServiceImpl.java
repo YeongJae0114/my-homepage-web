@@ -16,6 +16,7 @@ import com.myhome.backend.domain.portfolio.dto.DashboardDtos.HistoryPoint;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Maturity;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Performance;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodAttribution;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodChange;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Summary;
 import com.myhome.backend.domain.portfolio.entity.Account;
@@ -94,6 +95,15 @@ public class DashboardServiceImpl implements DashboardService {
 				maturities(inputs, now, today),
 				freshness(inputs, holdings, today),
 				calculatedAt.toOffsetDateTime());
+	}
+
+	@Override
+	public PeriodAttribution getAttribution(String period, LocalDate asOf) {
+		LocalDate today = ZonedDateTime.now(ZONE).toLocalDate();
+		Inputs inputs = dataLoader.load();
+		Result now = PortfolioValuator.valueAt(inputs, today);
+		return PortfolioAttributionCalculator.compute(
+				inputs, now, today, AttributionPeriod.fromParam(period), asOf).attribution();
 	}
 
 	private static Summary summary(Result now, List<PortfolioSnapshot> snapshots, LocalDate today, BigDecimal netContribution) {

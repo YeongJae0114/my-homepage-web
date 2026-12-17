@@ -1,14 +1,25 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Container } from "../components/common/Container";
-import { AdvisorPopupModal } from "../components/portfolio/AdvisorPopupModal";
-import { AiReportPanel } from "../components/portfolio/AiReportPanel";
-import { SettingsHubPanel, type SettingsSection } from "../components/portfolio/SettingsHubPanel";
+import { TabPanelSkeleton } from "../components/portfolio/PortfolioSkeleton";
+import type { SettingsSection } from "../components/portfolio/SettingsHubPanel";
 import { SummaryPanel } from "../components/portfolio/SummaryPanel";
-import { TransactionsPanel } from "../components/portfolio/TransactionsPanel";
 import { useOwner } from "../hooks/useOwner";
 import { logoutOwner } from "../services/authApi";
 import { cn } from "../utils/cn";
+
+const TransactionsPanel = lazy(() =>
+  import("../components/portfolio/TransactionsPanel").then((m) => ({ default: m.TransactionsPanel })),
+);
+const AiReportPanel = lazy(() =>
+  import("../components/portfolio/AiReportPanel").then((m) => ({ default: m.AiReportPanel })),
+);
+const SettingsHubPanel = lazy(() =>
+  import("../components/portfolio/SettingsHubPanel").then((m) => ({ default: m.SettingsHubPanel })),
+);
+const AdvisorPopupModal = lazy(() =>
+  import("../components/portfolio/AdvisorPopupModal").then((m) => ({ default: m.AdvisorPopupModal })),
+);
 
 type TabId = "summary" | "transactions" | "briefings" | "settings";
 
@@ -72,6 +83,7 @@ export function PortfolioPage() {
   const [openTxComposerNonce, setOpenTxComposerNonce] = useState(0);
   const [alertInstrumentId, setAlertInstrumentId] = useState<number | null>(null);
   const [coachOpen, setCoachOpen] = useState(false);
+  const [coachLoaded, setCoachLoaded] = useState(false);
   const [coachPrompt, setCoachPrompt] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -110,6 +122,7 @@ export function PortfolioPage() {
     if (prompt) {
       setCoachPrompt(prompt);
     }
+    setCoachLoaded(true);
     setCoachOpen(true);
   }
 
@@ -189,15 +202,23 @@ export function PortfolioPage() {
         />
       ) : null}
       {tab === "transactions" ? (
-        <TransactionsPanel initialAccountId={transactionAccountId} openComposerNonce={openTxComposerNonce} />
+        <Suspense fallback={<TabPanelSkeleton />}>
+          <TransactionsPanel initialAccountId={transactionAccountId} openComposerNonce={openTxComposerNonce} />
+        </Suspense>
       ) : null}
-      {tab === "briefings" ? <AiReportPanel onOpenCoach={openCoach} /> : null}
+      {tab === "briefings" ? (
+        <Suspense fallback={<TabPanelSkeleton />}>
+          <AiReportPanel onOpenCoach={openCoach} />
+        </Suspense>
+      ) : null}
       {tab === "settings" ? (
-        <SettingsHubPanel
-          initialSection={settingsSection}
-          initialAlertInstrumentId={alertInstrumentId}
-          onAddTransaction={(id) => openTransactions(id, true)}
-        />
+        <Suspense fallback={<TabPanelSkeleton />}>
+          <SettingsHubPanel
+            initialSection={settingsSection}
+            initialAlertInstrumentId={alertInstrumentId}
+            onAddTransaction={(id) => openTransactions(id, true)}
+          />
+        </Suspense>
       ) : null}
 
       {/* Desktop Floating AI Coach Launcher (>= md) */}
@@ -275,12 +296,16 @@ export function PortfolioPage() {
         </div>
       </nav>
 
-      <AdvisorPopupModal
-        open={coachOpen}
-        initialPrompt={coachPrompt}
-        onConsumeInitialPrompt={() => setCoachPrompt(null)}
-        onClose={() => setCoachOpen(false)}
-      />
+      {coachLoaded ? (
+        <Suspense fallback={null}>
+          <AdvisorPopupModal
+            open={coachOpen}
+            initialPrompt={coachPrompt}
+            onConsumeInitialPrompt={() => setCoachPrompt(null)}
+            onClose={() => setCoachOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </Container>
   );
 }

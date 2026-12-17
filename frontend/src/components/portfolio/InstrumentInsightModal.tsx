@@ -1,7 +1,8 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { usePortfolioResource } from "../../hooks/usePortfolioResource";
-import { portfolioApi, type CandlePoint } from "../../services/portfolioApi";
+import { portfolioApi, type CandlePoint, type InsightRange } from "../../services/portfolioApi";
+import { cn } from "../../utils/cn";
 import { MetricCard } from "../common/MetricCard";
 import { ActionButton, EmptyState, FormMessage } from "./fields";
 import { decimalHintNumber, decimalHintPercent, formatNumber, formatPercent, profitClassName } from "./labels";
@@ -15,9 +16,16 @@ type InstrumentInsightModalProps = {
 };
 
 const tooltipStyle = "rounded-md border border-white/10 bg-surface-900/95 px-3 py-2 text-xs text-zinc-200 shadow-glow";
+const INSIGHT_RANGES: { id: InsightRange; label: string }[] = [
+  { id: "3M", label: "3개월" },
+  { id: "6M", label: "6개월" },
+  { id: "1Y", label: "1년" },
+  { id: "ALL", label: "전체" },
+];
 
 export function InstrumentInsightModal({ instrumentId, showDecimals = false, onClose, onCreateAlert, onAskCoach }: InstrumentInsightModalProps) {
-  const loadInsight = useCallback(() => portfolioApi.getInstrumentInsight(instrumentId), [instrumentId]);
+  const [range, setRange] = useState<InsightRange>("3M");
+  const loadInsight = useCallback(() => portfolioApi.getInstrumentInsight(instrumentId, range), [instrumentId, range]);
   const { data, error, loading } = usePortfolioResource(loadInsight);
 
   useEffect(() => {
@@ -40,6 +48,9 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
 
   const unit = data?.tradingCurrency === "KRW" ? "원" : ` ${data?.tradingCurrency ?? ""}`;
   const metrics = data?.metrics;
+  const spansMultipleYears =
+    (data?.candles.length ?? 0) >= 2 &&
+    data!.candles[0].date.slice(0, 4) !== data!.candles[data!.candles.length - 1].date.slice(0, 4);
 
   // Ensure Y-axis domain covers both candle closes and the owner's average buy price line.
   const allPrices = [
@@ -139,15 +150,52 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
             <>
               <div className="rounded-lg border border-white/10 p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
-                  <span>가격 추이 ({data.candles.length}거래일)</span>
-                  {data.avgBuyPriceLocal != null ? (
-                    <span className="flex items-center gap-1.5 text-amber-200">
-                      <span className="inline-block h-0.5 w-4 border-t border-dashed border-amber-300" />
-                      내 평균단가 {formatNumber(data.avgBuyPriceLocal, showDecimals)}
-                      {unit}
-                    </span>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>가격 추이 ({data.candles.length}거래일)</span>
+                    {data.periodReturnPct != null ? (
+                      <span
+                        title={decimalHintPercent(data.periodReturnPct, showDecimals)}
+                        className={cn("font-mono font-medium", profitClassName(data.periodReturnPct))}
+                      >
+                        {formatPercent(data.periodReturnPct, showDecimals)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-[11px]">
+                      {INSIGHT_RANGES.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={range === opt.id}
+                          onClick={() => setRange(opt.id)}
+                          className={cn(
+                            "rounded-md px-2 py-0.5 font-medium transition",
+                            range === opt.id ? "bg-white/10 text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
+                {(data.avgBuyPriceLocal != null || (data.periodHigh != null && data.periodLow != null)) ? (
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    {data.periodHigh != null && data.periodLow != null ? (
+                      <span className="font-mono">
+                        기간 고가 {formatNumber(data.periodHigh, showDecimals)}{unit} · 저가 {formatNumber(data.periodLow, showDecimals)}{unit}
+                      </span>
+                    ) : <span />}
+                    {data.avgBuyPriceLocal != null ? (
+                      <span className="flex items-center gap-1.5 text-amber-200">
+                        <span className="inline-block h-0.5 w-4 border-t border-dashed border-amber-300" />
+                        내 평균단가 {formatNumber(data.avgBuyPriceLocal, showDecimals)}
+                        {unit}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 {data.candles.length < 2 ? (
                   <EmptyState>표시할 일별 시세가 아직 충분하지 않습니다 (2일 이상 누적 시 차트 표시).</EmptyState>
                 ) : (
@@ -157,7 +205,7 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
                         <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
                         <XAxis
                           dataKey="date"
-                          tickFormatter={(d: string) => d.slice(5)}
+                          tickFormatter={(d: string) => (spansMultipleYears ? `${d.slice(2, 4)}.${d.slice(5, 7)}` : d.slice(5))}
                           tick={{ fill: "#71717a", fontSize: 11 }}
                           axisLine={false}
                           tickLine={false}

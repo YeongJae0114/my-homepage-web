@@ -12,6 +12,7 @@ export type AccountType =
   | "INSURANCE"
   | "LOAN";
 export type RepaymentType = "EQUAL_PAYMENT" | "EQUAL_PRINCIPAL" | "BULLET";
+export type IsaBenefitType = "GENERAL" | "LOW_INCOME";
 export type TransactionType =
   | "OPENING"
   | "DEPOSIT"
@@ -42,6 +43,7 @@ export type AccountInput = {
   interestRate: number | null;
   monthlyPayment: number | null;
   repaymentType: RepaymentType | null;
+  isaBenefitType?: IsaBenefitType | null;
   openedAt: string | null;
   maturityDate: string | null;
   closedAt: string | null;
@@ -158,10 +160,14 @@ export type AccountContribution = {
 };
 export type PeriodAttribution = {
   period: AttributionPeriod;
+  periodLabel: string;
   baseDate: string;
   asOfDate: string;
   trackingStartDate: string | null;
   clampedToTrackingStart: boolean;
+  currentPeriod: boolean;
+  prevAsOf: string | null;
+  nextAsOf: string | null;
   baseNetWorth: number;
   endNetWorth: number;
   netWorthChange: number;
@@ -180,6 +186,70 @@ export type PeriodChange = {
   netContribution: number;
   investmentGain: number;
 };
+export type CashflowSummary = {
+  yearTotalNetKrw: number;
+  yearDividendKrw: number;
+  yearInterestKrw: number;
+  yearTotalTaxKrw: number;
+  yearMonthlyAverageKrw: number;
+  prevYearTotalNetKrw: number;
+  yearOverYearPct: number | null;
+  allTimeTotalNetKrw: number;
+  yearEventCount: number;
+};
+export type MonthlyCashflow = {
+  month: number;
+  dividendKrw: number;
+  interestKrw: number;
+  taxKrw: number;
+  totalNetKrw: number;
+};
+export type InstrumentCashflow = {
+  instrumentId: number;
+  symbol: string;
+  name: string;
+  totalNetKrw: number;
+  totalTaxKrw: number;
+  paymentCount: number;
+  weightPct: number | null;
+};
+export type AccountCashflow = {
+  accountId: number;
+  accountName: string;
+  accountType: AccountType;
+  dividendKrw: number;
+  interestKrw: number;
+  totalNetKrw: number;
+};
+export type IsaTaxSummary = {
+  accountId: number;
+  accountName: string;
+  benefitType: IsaBenefitType;
+  taxFreeLimitKrw: number;
+  taxableDividendInterestKrw: number;
+  taxableEtfRealizedKrw: number;
+  netTaxableProfitKrw: number;
+  remainingTaxFreeKrw: number;
+  taxFreeUsedPct: number;
+  estimatedTaxSavedKrw: number;
+  annualContributionKrw: number;
+  annualContributionLimitKrw: number;
+  totalContributionKrw: number;
+  totalContributionLimitKrw: number;
+  openedAt: string | null;
+  mandatoryMaturityDate: string | null;
+  daysUntilMandatoryMaturity: number | null;
+};
+export type CashflowResponse = {
+  year: number;
+  availableYears: number[];
+  summary: CashflowSummary;
+  monthly: MonthlyCashflow[];
+  byInstrument: InstrumentCashflow[];
+  byAccount: AccountCashflow[];
+  isa: IsaTaxSummary | null;
+};
+
 export type Dashboard = {
   summary: {
     totalAssets: number;
@@ -291,6 +361,7 @@ export type CandlePoint = {
   close: number;
   volume: number | null;
 };
+export type InsightRange = "3M" | "6M" | "1Y" | "ALL";
 export type InstrumentInsight = {
   instrumentId: number;
   symbol: string;
@@ -298,9 +369,13 @@ export type InstrumentInsight = {
   market: Market;
   tradingCurrency: string;
   source: "TOSS" | "STORED_PRICES" | string;
+  range?: InsightRange;
   holdingQuantity: number | null;
   avgBuyPriceLocal: number | null;
   returnFromAvgPct: number | null;
+  periodReturnPct?: number | null;
+  periodHigh?: number | null;
+  periodLow?: number | null;
   metrics: CandleMetrics | null;
   warnings: string[];
   investorFlow: InvestorFlow | null;
@@ -461,6 +536,15 @@ export const portfolioApi = {
 
   getDashboard: (range = "1Y", period: AttributionPeriod = "1D") =>
     fetchJson<Dashboard>(`/portfolio/dashboard?range=${range}&period=${period}`),
+  getAttribution: (period: AttributionPeriod, asOf?: string) => {
+    const query = new URLSearchParams({ period });
+    if (asOf) query.set("asOf", asOf);
+    return fetchJson<PeriodAttribution>(`/portfolio/dashboard/attribution?${query}`);
+  },
+  getCashflow: (year?: number) => {
+    const suffix = year != null ? `?year=${year}` : "";
+    return fetchJson<CashflowResponse>(`/portfolio/cashflow${suffix}`);
+  },
   savePrices: (date: string, items: { instrumentId: number; closePrice: number }[]) =>
     sendRequest("/portfolio/prices", json("PUT", { date, items })),
   saveFxRates: (date: string, items: { currency: string; rateToKrw: number }[]) =>
@@ -474,7 +558,8 @@ export const portfolioApi = {
   captureSnapshot: () => fetchJson<{ snapshotDate: string; netWorth: number }>("/portfolio/snapshots", { method: "POST" }),
   getIntegrations: () => fetchJson<Integrations>("/portfolio/integrations"),
 
-  getInstrumentInsight: (instrumentId: number) => fetchJson<InstrumentInsight>(`/portfolio/instruments/${instrumentId}/insight`),
+  getInstrumentInsight: (instrumentId: number, range: InsightRange = "3M") =>
+    fetchJson<InstrumentInsight>(`/portfolio/instruments/${instrumentId}/insight?range=${range}`),
 
   getAlerts: () => fetchJson<AlertRule[]>("/portfolio/alerts"),
   createAlert: (input: AlertRuleInput) => fetchJson<AlertRule>("/portfolio/alerts", json("POST", input)),

@@ -19,12 +19,16 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,12 +82,13 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 	}
 
 	@Override
-	public InstrumentInsightResponse getInsight(Long instrumentId) {
+	public InstrumentInsightResponse getInsight(Long instrumentId, String rangeParam) {
 		Instrument instrument = instrumentRepository.findById(instrumentId)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "종목을 찾을 수 없습니다"));
 
+		String range = normalizeRange(rangeParam);
 		HoldingAggregate holding = holdingFor(instrumentId);
-		CachedMarketBundle market = loadMarketBundle(instrument);
+		CachedMarketBundle market = loadMarketBundle(instrument, range);
 		CandleMetrics metrics = CandleMetricsCalculator.compute(market.candles());
 
 		BigDecimal returnFromAvgPct = null;
@@ -98,6 +103,29 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				.map(CandlePoint::from)
 				.toList();
 
+		BigDecimal periodReturnPct = null;
+		BigDecimal periodHigh = null;
+		BigDecimal periodLow = null;
+		if (!sortedPoints.isEmpty()) {
+			BigDecimal firstClose = sortedPoints.get(0).close();
+			BigDecimal lastClose = sortedPoints.get(sortedPoints.size() - 1).close();
+			if (sortedPoints.size() >= 2 && firstClose != null && firstClose.signum() > 0 && lastClose != null) {
+				periodReturnPct = lastClose.subtract(firstClose)
+						.multiply(BigDecimal.valueOf(100))
+						.divide(firstClose, 2, RoundingMode.HALF_UP);
+			}
+			for (CandlePoint pt : sortedPoints) {
+				BigDecimal hi = pt.high() != null ? pt.high() : pt.close();
+				BigDecimal lo = pt.low() != null ? pt.low() : pt.close();
+				if (hi != null && (periodHigh == null || hi.compareTo(periodHigh) > 0)) {
+					periodHigh = hi;
+				}
+				if (lo != null && (periodLow == null || lo.compareTo(periodLow) < 0)) {
+					periodLow = lo;
+				}
+			}
+		}
+
 		return new InstrumentInsightResponse(
 				instrument.getId(),
 				instrument.getSymbol(),
@@ -105,9 +133,13 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				instrument.getMarket(),
 				instrument.getTradingCurrency(),
 				market.source(),
+				range,
 				holding.quantity() == null ? null : PortfolioNumbers.plain(holding.quantity()),
 				holding.avgLocalPrice() == null ? null : PortfolioNumbers.plain(holding.avgLocalPrice().setScale(4, RoundingMode.HALF_UP)),
 				returnFromAvgPct,
+				periodReturnPct,
+				periodHigh,
+				periodLow,
 				metrics,
 				market.warnings(),
 				market.investorFlow(),
@@ -115,39 +147,89 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				OffsetDateTime.ofInstant(market.fetchedAt(), SEOUL));
 	}
 
-	private CachedMarketBundle loadMarketBundle(Instrument instrument) {
+	private CachedMarketBundle loadMarketBundle(Instrument instrument, String range) {
 		Instant now = clock.instant();
-		if (tossClient.isConfigured()) {
-			CachedMarketBundle cached = cache.get(instrument.getId());
-			if (cached != null && now.isBefore(cached.expiresAt())) {
-				return cached;
-			}
-			try {
-				List<DailyCandle> candles = tossClient.fetchDailyCandles(instrument.getSymbol(), 60);
-				if (!candles.isEmpty()) {
-					List<String> warnings = tossClient.fetchWarnings(instrument.getSymbol());
-					InvestorFlow flow = instrument.getMarket() == Market.KRX
-							? tossClient.fetchInvestorTrading(instrument.getSymbol())
-							: null;
-					Duration ttl = PortfolioMarketHours.collectionDue(instrument.getMarket(), ZonedDateTime.ofInstant(now, SEOUL))
-							? INTRADAY_TTL
-							: AFTER_HOURS_TTL;
-					CachedMarketBundle fresh = new CachedMarketBundle("TOSS", candles, warnings, flow, now, now.plus(ttl));
-					cache.put(instrument.getId(), fresh);
-					return fresh;
+		CachedMarketBundle tossBundle = fetchTossBundleIfConfigured(instrument, now);
+
+		if ("3M".equals(range) && tossBundle != null) {
+			return tossBundle;
+		}
+
+		LocalDate today = LocalDate.ofInstant(now, SEOUL);
+		List<Price> stored = switch (range) {
+			case "6M" -> priceRepository.findByInstrumentIdAndPriceDateGreaterThanEqualOrderByPriceDateAsc(
+					instrument.getId(), today.minusMonths(6));
+			case "1Y" -> priceRepository.findByInstrumentIdAndPriceDateGreaterThanEqualOrderByPriceDateAsc(
+					instrument.getId(), today.minusYears(1));
+			case "ALL" -> priceRepository.findByInstrumentIdOrderByPriceDateAsc(instrument.getId());
+			default -> priceRepository.findTop60ByInstrumentIdOrderByPriceDateDesc(instrument.getId());
+		};
+
+		NavigableMap<LocalDate, DailyCandle> merged = new TreeMap<>();
+		for (Price p : stored) {
+			merged.put(p.getPriceDate(),
+					new DailyCandle(p.getPriceDate(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), null));
+		}
+		if (tossBundle != null) {
+			LocalDate rangeStart = switch (range) {
+				case "6M" -> today.minusMonths(6);
+				case "1Y" -> today.minusYears(1);
+				default -> null;
+			};
+			for (DailyCandle candle : tossBundle.candles()) {
+				if (rangeStart == null || !candle.date().isBefore(rangeStart)) {
+					merged.put(candle.date(), candle);
 				}
-			} catch (RuntimeException exception) {
-				log.warn("Toss insight fetch failed for {} (falling back to stored prices): {}",
-						instrument.getSymbol(), exception.getMessage());
 			}
 		}
 
-		List<Price> stored = priceRepository.findTop60ByInstrumentIdOrderByPriceDateDesc(instrument.getId());
-		List<DailyCandle> fallbackCandles = stored.stream()
-				.map(p -> new DailyCandle(p.getPriceDate(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), null))
-				.sorted(Comparator.comparing(DailyCandle::date))
-				.toList();
-		return new CachedMarketBundle("STORED_PRICES", fallbackCandles, List.of(), null, now, now);
+		List<DailyCandle> candles = List.copyOf(merged.values());
+		if (tossBundle != null) {
+			return new CachedMarketBundle("TOSS", candles, tossBundle.warnings(), tossBundle.investorFlow(),
+					tossBundle.fetchedAt(), tossBundle.expiresAt());
+		}
+		return new CachedMarketBundle("STORED_PRICES", candles, List.of(), null, now, now);
+	}
+
+	private CachedMarketBundle fetchTossBundleIfConfigured(Instrument instrument, Instant now) {
+		if (!tossClient.isConfigured()) {
+			return null;
+		}
+		CachedMarketBundle cached = cache.get(instrument.getId());
+		if (cached != null && now.isBefore(cached.expiresAt())) {
+			return cached;
+		}
+		try {
+			List<DailyCandle> candles = tossClient.fetchDailyCandles(instrument.getSymbol(), 60);
+			if (!candles.isEmpty()) {
+				List<String> warnings = tossClient.fetchWarnings(instrument.getSymbol());
+				InvestorFlow flow = instrument.getMarket() == Market.KRX
+						? tossClient.fetchInvestorTrading(instrument.getSymbol())
+						: null;
+				Duration ttl = PortfolioMarketHours.collectionDue(instrument.getMarket(), ZonedDateTime.ofInstant(now, SEOUL))
+						? INTRADAY_TTL
+						: AFTER_HOURS_TTL;
+				CachedMarketBundle fresh = new CachedMarketBundle("TOSS", candles, warnings, flow, now, now.plus(ttl));
+				cache.put(instrument.getId(), fresh);
+				return fresh;
+			}
+		} catch (RuntimeException exception) {
+			log.warn("Toss insight fetch failed for {} (falling back to stored prices): {}",
+					instrument.getSymbol(), exception.getMessage());
+		}
+		return null;
+	}
+
+	private static String normalizeRange(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return "3M";
+		}
+		return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+			case "6M" -> "6M";
+			case "1Y" -> "1Y";
+			case "ALL" -> "ALL";
+			default -> "3M";
+		};
 	}
 
 	private HoldingAggregate holdingFor(Long instrumentId) {

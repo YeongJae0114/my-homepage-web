@@ -18,6 +18,8 @@ import com.myhome.backend.domain.portfolio.service.PortfolioValuator.Result;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -87,6 +89,11 @@ public final class PortfolioAttributionCalculator {
 
 	public static AttributionComputation compute(
 			Inputs inputs, Result todayResult, LocalDate today, AttributionPeriod period) {
+		return compute(inputs, todayResult, today, period, null);
+	}
+
+	public static AttributionComputation compute(
+			Inputs inputs, Result todayResult, LocalDate today, AttributionPeriod period, LocalDate requestedAsOf) {
 		LocalDate trackingStartDate = inputs.transactions().stream()
 				.map(LedgerTransaction::getTradeDate)
 				.min(Comparator.naturalOrder())
@@ -94,24 +101,31 @@ public final class PortfolioAttributionCalculator {
 
 		if (trackingStartDate == null) {
 			PeriodAttribution empty = new PeriodAttribution(
-					period.code(), today, today, null, false,
+					period.code(), formatPeriodLabel(period, today, today, true),
+					today, today, null, false, true, null, null,
 					krw(todayResult.netWorth()), krw(todayResult.netWorth()),
 					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
 					null, List.of(), List.of());
 			return new AttributionComputation(empty, Map.of());
 		}
 
-		LocalDate requestedBase = requestedBaseDate(inputs, todayResult, today, period);
+		LocalDate endDate = resolveEndDate(requestedAsOf, today, trackingStartDate, period);
+		boolean currentPeriod = isCurrentPeriod(period, endDate, today);
+		Result endResult = endDate.equals(today)
+				? todayResult
+				: PortfolioValuator.valueAt(inputs, endDate);
+
+		LocalDate requestedBase = requestedBaseDate(inputs, endResult, endDate, period);
 		boolean clamped = requestedBase.isBefore(trackingStartDate);
 		LocalDate effectiveBase = clamped ? trackingStartDate : requestedBase;
 
-		Result baseResult = effectiveBase.equals(today)
-				? todayResult
+		Result baseResult = effectiveBase.equals(endDate)
+				? endResult
 				: PortfolioValuator.valueAt(inputs, effectiveBase);
 
-		// Transactions strictly inside (effectiveBase, today] — excludes effectiveBase OPENING entries!
+		// Transactions strictly inside (effectiveBase, endDate] — excludes effectiveBase OPENING entries!
 		List<LedgerTransaction> windowTxs = inputs.transactions().stream()
-				.filter(tx -> tx.getTradeDate().isAfter(effectiveBase) && !tx.getTradeDate().isAfter(today))
+				.filter(tx -> tx.getTradeDate().isAfter(effectiveBase) && !tx.getTradeDate().isAfter(endDate))
 				.toList();
 
 		Map<UUID, List<LedgerTransaction>> transferLegs = inputs.transactions().stream()
@@ -197,7 +211,7 @@ public final class PortfolioAttributionCalculator {
 		}
 
 		BigDecimal baseNetWorth = baseResult.netWorth();
-		BigDecimal endNetWorth = todayResult.netWorth();
+		BigDecimal endNetWorth = endResult.netWorth();
 		BigDecimal netWorthChange = endNetWorth.subtract(baseNetWorth);
 		BigDecimal marketGain = netWorthChange.subtract(netContribution).subtract(incomeGain);
 		BigDecimal investmentGain = marketGain.add(incomeGain);
@@ -216,7 +230,7 @@ public final class PortfolioAttributionCalculator {
 		Map<Long, BigDecimal> endByInst = new LinkedHashMap<>();
 		Map<Long, BigDecimal> endQtyByInst = new LinkedHashMap<>();
 		Map<Long, Set<String>> accountsByInst = new LinkedHashMap<>();
-		for (HoldingValue hv : todayResult.holdings()) {
+		for (HoldingValue hv : endResult.holdings()) {
 			Long instId = hv.instrument().getId();
 			endByInst.merge(instId, hv.valuation().marketValueKrw(), BigDecimal::add);
 			endQtyByInst.merge(instId, hv.position().quantity(), BigDecimal::add);
@@ -271,7 +285,7 @@ public final class PortfolioAttributionCalculator {
 				continue;
 			}
 			BigDecimal startVal = baseResult.accountValues().getOrDefault(acc.getId(), BigDecimal.ZERO);
-			BigDecimal endVal = todayResult.accountValues().getOrDefault(acc.getId(), BigDecimal.ZERO);
+			BigDecimal endVal = endResult.accountValues().getOrDefault(acc.getId(), BigDecimal.ZERO);
 			if (startVal.signum() == 0 && endVal.signum() == 0) {
 				continue;
 			}
@@ -304,7 +318,7 @@ public final class PortfolioAttributionCalculator {
 					hv.valuation().marketValueKrw());
 		}
 		Map<AccountInstrumentKey, HoldingPeriodDelta> holdingDeltas = new HashMap<>();
-		for (HoldingValue hv : todayResult.holdings()) {
+		for (HoldingValue hv : endResult.holdings()) {
 			AccountInstrumentKey key = new AccountInstrumentKey(hv.account().getId(), hv.instrument().getId());
 			BigDecimal startVal = startByPos.getOrDefault(key, BigDecimal.ZERO);
 			BigDecimal endVal = hv.valuation().marketValueKrw();
@@ -319,12 +333,20 @@ public final class PortfolioAttributionCalculator {
 			holdingDeltas.put(key, new HoldingPeriodDelta(krw(delta), retPct));
 		}
 
+		LocalDate prevAsOf = effectiveBase.isAfter(trackingStartDate) ? effectiveBase : null;
+		LocalDate nextAsOf = currentPeriod ? null : resolveNextAsOf(inputs, endResult, period, endDate, today);
+		String periodLabel = formatPeriodLabel(period, effectiveBase, endDate, currentPeriod);
+
 		PeriodAttribution attribution = new PeriodAttribution(
 				period.code(),
+				periodLabel,
 				effectiveBase,
-				today,
+				endDate,
 				trackingStartDate,
 				clamped,
+				currentPeriod,
+				prevAsOf,
+				nextAsOf,
 				krw(baseNetWorth),
 				krw(endNetWorth),
 				krw(netWorthChange),
@@ -337,6 +359,74 @@ public final class PortfolioAttributionCalculator {
 				accountContributions);
 
 		return new AttributionComputation(attribution, holdingDeltas);
+	}
+
+	private static LocalDate resolveEndDate(
+			LocalDate requestedAsOf, LocalDate today, LocalDate trackingStartDate, AttributionPeriod period) {
+		if (requestedAsOf == null || !requestedAsOf.isBefore(today)) {
+			return today;
+		}
+		LocalDate candidate = requestedAsOf.isBefore(trackingStartDate) ? trackingStartDate : requestedAsOf;
+		return switch (period) {
+			case M1 -> {
+				YearMonth ym = YearMonth.from(candidate);
+				yield ym.isBefore(YearMonth.from(today)) ? ym.atEndOfMonth() : today;
+			}
+			case Y1 -> candidate.getYear() < today.getYear() ? LocalDate.of(candidate.getYear(), 12, 31) : today;
+			default -> candidate;
+		};
+	}
+
+	private static boolean isCurrentPeriod(AttributionPeriod period, LocalDate endDate, LocalDate today) {
+		return switch (period) {
+			case M1 -> !YearMonth.from(endDate).isBefore(YearMonth.from(today));
+			case Y1 -> endDate.getYear() >= today.getYear();
+			default -> !endDate.isBefore(today);
+		};
+	}
+
+	private static LocalDate resolveNextAsOf(
+			Inputs inputs, Result endResult, AttributionPeriod period, LocalDate endDate, LocalDate today) {
+		LocalDate next = switch (period) {
+			case D1 -> nextTradingPriceDate(inputs, endResult, endDate, today);
+			case W1 -> endDate.plusDays(7);
+			case M1 -> YearMonth.from(endDate).plusMonths(1).atEndOfMonth();
+			case Y1 -> LocalDate.of(endDate.getYear() + 1, 12, 31);
+		};
+		return next.isAfter(today) ? today : next;
+	}
+
+	private static LocalDate nextTradingPriceDate(Inputs inputs, Result endResult, LocalDate endDate, LocalDate today) {
+		LocalDate nextDate = null;
+		for (HoldingValue hv : endResult.holdings()) {
+			NavigableMap<LocalDate, Price> series = inputs.pricesByInstrument().get(hv.instrument().getId());
+			if (series == null) {
+				continue;
+			}
+			LocalDate higher = series.higherKey(endDate);
+			if (higher != null && !higher.isAfter(today) && (nextDate == null || higher.isBefore(nextDate))) {
+				nextDate = higher;
+			}
+		}
+		return nextDate != null ? nextDate : today;
+	}
+
+	private static String formatPeriodLabel(
+			AttributionPeriod period, LocalDate baseDate, LocalDate endDate, boolean currentPeriod) {
+		return switch (period) {
+			case D1 -> {
+				String dow = endDate.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.KOREAN);
+				yield currentPeriod
+						? "%d/%d (%s)".formatted(endDate.getMonthValue(), endDate.getDayOfMonth(), dow)
+						: "%d.%02d.%02d (%s)".formatted(endDate.getYear(), endDate.getMonthValue(), endDate.getDayOfMonth(), dow);
+			}
+			case W1 -> "%d/%d ~ %d/%d".formatted(
+					baseDate.getMonthValue(), baseDate.getDayOfMonth(),
+					endDate.getMonthValue(), endDate.getDayOfMonth());
+			case M1 -> "%d년 %d월%s".formatted(
+					endDate.getYear(), endDate.getMonthValue(), currentPeriod ? " (진행 중)" : "");
+			case Y1 -> "%d년%s".formatted(endDate.getYear(), currentPeriod ? " (진행 중)" : " 결산");
+		};
 	}
 
 	private static LocalDate requestedBaseDate(

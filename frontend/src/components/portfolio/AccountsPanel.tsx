@@ -1,7 +1,7 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { ApiError } from "../../services/apiClient";
-import { portfolioApi, type Account, type AccountInput, type AccountType, type RepaymentType } from "../../services/portfolioApi";
+import { portfolioApi, type Account, type AccountInput, type AccountType, type IsaBenefitType, type RepaymentType } from "../../services/portfolioApi";
 import {
   accountTypeLabels,
   formatKrw,
@@ -16,7 +16,12 @@ const loadAccounts = () => portfolioApi.getAccounts();
 
 const RATE_TYPES: AccountType[] = ["TIME_DEPOSIT", "INSTALLMENT_SAVINGS", "CMA", "LOAN"];
 const MONTHLY_TYPES: AccountType[] = ["INSTALLMENT_SAVINGS", "LOAN"];
-const DATED_TYPES: AccountType[] = ["TIME_DEPOSIT", "INSTALLMENT_SAVINGS", "LOAN", "INSURANCE"];
+const DATED_TYPES: AccountType[] = ["TIME_DEPOSIT", "INSTALLMENT_SAVINGS", "LOAN", "INSURANCE", "ISA"];
+
+const isaBenefitLabels: Record<IsaBenefitType, string> = {
+  GENERAL: "일반형 (비과세 200만 원)",
+  LOW_INCOME: "서민형 (비과세 400만 원)",
+};
 
 type AccountForm = {
   name: string;
@@ -26,6 +31,7 @@ type AccountForm = {
   interestRate: string;
   monthlyPayment: string;
   repaymentType: RepaymentType | "";
+  isaBenefitType: IsaBenefitType;
   openedAt: string;
   maturityDate: string;
   closedAt: string;
@@ -40,6 +46,7 @@ const emptyForm: AccountForm = {
   interestRate: "",
   monthlyPayment: "",
   repaymentType: "",
+  isaBenefitType: "GENERAL",
   openedAt: "",
   maturityDate: "",
   closedAt: "",
@@ -55,6 +62,7 @@ function toForm(account: Account): AccountForm {
     interestRate: account.interestRate?.toString() ?? "",
     monthlyPayment: account.monthlyPayment?.toString() ?? "",
     repaymentType: account.repaymentType ?? "",
+    isaBenefitType: account.isaBenefitType ?? "GENERAL",
     openedAt: account.openedAt ?? "",
     maturityDate: account.maturityDate ?? "",
     closedAt: account.closedAt ?? "",
@@ -72,6 +80,7 @@ function toInput(form: AccountForm, displayOrder: number | null): AccountInput {
     interestRate: RATE_TYPES.includes(type) ? parseNumber(form.interestRate) : null,
     monthlyPayment: MONTHLY_TYPES.includes(type) ? parseNumber(form.monthlyPayment) : null,
     repaymentType: type === "LOAN" && form.repaymentType ? form.repaymentType : null,
+    isaBenefitType: type === "ISA" ? form.isaBenefitType : null,
     openedAt: DATED_TYPES.includes(type) ? form.openedAt || null : null,
     maturityDate: DATED_TYPES.includes(type) ? form.maturityDate || null : null,
     closedAt: form.closedAt || null,
@@ -211,9 +220,26 @@ export function AccountsPanel({ onAddTransaction }: AccountsPanelProps) {
                     </SelectInput>
                   </Field>
                 ) : null}
+                {type === "ISA" ? (
+                  <Field label="ISA 세제 유형" hint="비과세 한도 계산에 사용">
+                    <SelectInput
+                      value={form.isaBenefitType}
+                      onChange={(event) => update("isaBenefitType", event.target.value as IsaBenefitType)}
+                    >
+                      {Object.entries(isaBenefitLabels).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </SelectInput>
+                  </Field>
+                ) : null}
                 {DATED_TYPES.includes(type) ? (
                   <>
-                    <Field label={type === "LOAN" ? "대출일" : "가입일"} hint="예상 이자 계산에 사용">
+                    <Field
+                      label={type === "LOAN" ? "대출일" : type === "ISA" ? "계좌 개설일" : "가입일"}
+                      hint={type === "ISA" ? "3년 의무가입 만기 계산에 사용" : "예상 이자 계산에 사용"}
+                    >
                       <TextInput type="date" value={form.openedAt} onChange={(event) => update("openedAt", event.target.value)} />
                     </Field>
                     <Field label="만기일">
@@ -261,6 +287,7 @@ export function AccountsPanel({ onAddTransaction }: AccountsPanelProps) {
                   <p className="mt-1 text-xs text-zinc-500">
                     {account.institution}
                     {account.accountNumberLast4 ? ` · ****${account.accountNumberLast4}` : ""}
+                    {account.accountType === "ISA" ? ` · ${isaBenefitLabels[account.isaBenefitType ?? "GENERAL"]}` : ""}
                     {account.interestRate != null ? ` · 연 ${formatNumber(account.interestRate, true)}%` : ""}
                     {account.monthlyPayment != null ? ` · 월 ${formatKrw(account.monthlyPayment)}` : ""}
                     {account.maturityDate ? ` · 만기 ${account.maturityDate}` : ""}

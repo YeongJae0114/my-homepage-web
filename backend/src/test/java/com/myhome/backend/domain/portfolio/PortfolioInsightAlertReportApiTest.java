@@ -49,7 +49,8 @@ class PortfolioInsightAlertReportApiTest {
 	@Test
 	void insightFallsBackToStoredPricesAndAlertsAndReportsValidateCleanly() throws Exception {
 		long isa = create("/api/portfolio/accounts", """
-				{"name":"IBK ISA","institution":"IBK투자증권","accountType":"ISA","accountNumberLast4":"7766"}""");
+				{"name":"IBK ISA","institution":"IBK투자증권","accountType":"ISA","accountNumberLast4":"7766",
+				 "isaBenefitType":"LOW_INCOME","openedAt":"%s"}""".formatted(TODAY.minusYears(1)));
 		long hyundai = create("/api/portfolio/instruments", """
 				{"symbol":"005380","name":"현대차","market":"KRX","instrumentType":"STOCK",
 				 "underlyingAssetClass":"EQUITY","exposureRegion":"KR","fxHedged":false,"taxType":"DOMESTIC_STOCK"}""");
@@ -148,6 +149,31 @@ class PortfolioInsightAlertReportApiTest {
 				.andExpect(jsonPath("$.categoryCounts.ALL").value(2))
 				.andExpect(jsonPath("$.categoryCounts.US").value(1))
 				.andExpect(jsonPath("$.categoryCounts.KR").value(1));
+
+		mockMvc.perform(get("/api/portfolio/instruments/%d/insight?range=1Y".formatted(hyundai)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.range").value("1Y"))
+				.andExpect(jsonPath("$.periodHigh").value(270000))
+				.andExpect(jsonPath("$.periodLow").value(264500));
+
+		// Historical attribution endpoint + dividend cashflow & ISA endpoint
+		send(post("/api/portfolio/transactions"), """
+				{"accountId":%d,"type":"DIVIDEND","tradeDate":"%s","instrumentId":%d,"amount":100000,"tax":0}"""
+				.formatted(isa, TODAY.minusDays(1), hyundai))
+				.andExpect(status().isCreated());
+
+		mockMvc.perform(get("/api/portfolio/dashboard/attribution?period=1M&asOf=%s".formatted(TODAY)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.period").value("1M"))
+				.andExpect(jsonPath("$.currentPeriod").value(true))
+				.andExpect(jsonPath("$.periodLabel").isNotEmpty());
+
+		mockMvc.perform(get("/api/portfolio/cashflow?year=%d".formatted(TODAY.getYear())))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.summary.yearTotalNetKrw").value(100000))
+				.andExpect(jsonPath("$.isa.benefitType").value("LOW_INCOME"))
+				.andExpect(jsonPath("$.isa.taxFreeLimitKrw").value(4000000))
+				.andExpect(jsonPath("$.isa.estimatedTaxSavedKrw").value(15400));
 
 		mockMvc.perform(get("/api/portfolio/reports/page?fromDate=%s&toDate=%s"
 						.formatted(TODAY, TODAY.minusDays(2))))

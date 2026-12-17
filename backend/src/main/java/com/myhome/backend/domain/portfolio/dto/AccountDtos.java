@@ -2,6 +2,7 @@ package com.myhome.backend.domain.portfolio.dto;
 
 import com.myhome.backend.domain.portfolio.entity.Account;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
+import com.myhome.backend.domain.portfolio.entity.Account.IsaBenefitType;
 import com.myhome.backend.domain.portfolio.entity.Account.RepaymentType;
 import com.myhome.backend.domain.portfolio.entity.ManualValuation;
 import jakarta.validation.constraints.DecimalMax;
@@ -27,6 +28,7 @@ public final class AccountDtos {
 			@DecimalMin("0") @DecimalMax("100") BigDecimal interestRate,
 			@PositiveOrZero BigDecimal monthlyPayment,
 			RepaymentType repaymentType,
+			IsaBenefitType isaBenefitType,
 			LocalDate openedAt,
 			LocalDate maturityDate,
 			LocalDate closedAt,
@@ -42,6 +44,9 @@ public final class AccountDtos {
 					.interestRate(interestRate)
 					.monthlyPayment(monthlyPayment)
 					.repaymentType(repaymentType)
+					.isaBenefitType(accountType == AccountType.ISA
+							? (isaBenefitType == null ? IsaBenefitType.GENERAL : isaBenefitType)
+							: null)
 					.openedAt(openedAt)
 					.maturityDate(maturityDate)
 					.closedAt(closedAt)
@@ -61,6 +66,7 @@ public final class AccountDtos {
 			BigDecimal interestRate,
 			BigDecimal monthlyPayment,
 			RepaymentType repaymentType,
+			IsaBenefitType isaBenefitType,
 			LocalDate openedAt,
 			LocalDate maturityDate,
 			LocalDate closedAt,
@@ -78,6 +84,7 @@ public final class AccountDtos {
 					account.getInterestRate(),
 					PortfolioNumbers.krw(account.getMonthlyPayment()),
 					account.getRepaymentType(),
+					account.getIsaBenefitType(),
 					account.getOpenedAt(),
 					account.getMaturityDate(),
 					account.getClosedAt(),

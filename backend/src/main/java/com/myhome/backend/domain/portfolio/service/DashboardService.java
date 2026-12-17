@@ -1,6 +1,8 @@
 package com.myhome.backend.domain.portfolio.service;
 
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodAttribution;
+import java.time.LocalDate;
 
 public interface DashboardService {
 
@@ -11,4 +13,7 @@ public interface DashboardService {
 
 	/** period: 1D, 1W, 1M, 1Y (attribution & holding period change window). */
 	DashboardResponse getDashboard(String range, String period);
+
+	/** Lightweight period attribution for historical navigation (asOf defaults to today). */
+	PeriodAttribution getAttribution(String period, LocalDate asOf);
 }

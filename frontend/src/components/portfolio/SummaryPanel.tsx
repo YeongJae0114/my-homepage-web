@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
 import {
   portfolioApi,
@@ -26,7 +26,12 @@ import {
   regionLabels,
 } from "./labels";
 import { EmptyState, FormMessage, Panel } from "./fields";
-import { InstrumentInsightModal } from "./InstrumentInsightModal";
+import { TabPanelSkeleton } from "./PortfolioSkeleton";
+
+const CashflowIsaPanel = lazy(() => import("./CashflowIsaPanel").then((m) => ({ default: m.CashflowIsaPanel })));
+const InstrumentInsightModal = lazy(() =>
+  import("./InstrumentInsightModal").then((m) => ({ default: m.InstrumentInsightModal })),
+);
 
 function collectedTime(value: string | null) {
   if (!value) return "없음";
@@ -759,6 +764,17 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
         </Panel>
       </div>
 
+      {!empty ? (
+        <Suspense fallback={<TabPanelSkeleton />}>
+          <CashflowIsaPanel
+            hidden={hidden}
+            showDecimals={showDecimals}
+            onRecordDividend={onRecord}
+            onSelectInstrument={setInsightInstrumentId}
+          />
+        </Suspense>
+      ) : null}
+
       <details className="rounded-xl border border-white/10 p-4 text-sm">
         <summary className="cursor-pointer font-medium text-zinc-300">수익률과 누적 손익 자세히 보기</summary>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -792,13 +808,15 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
         </Panel>
       ) : null}
       {insightInstrumentId != null ? (
-        <InstrumentInsightModal
-          instrumentId={insightInstrumentId}
-          showDecimals={showDecimals}
-          onClose={() => setInsightInstrumentId(null)}
-          onCreateAlert={(id) => onCreateAlert?.(id)}
-          onAskCoach={onAskCoach}
-        />
+        <Suspense fallback={null}>
+          <InstrumentInsightModal
+            instrumentId={insightInstrumentId}
+            showDecimals={showDecimals}
+            onClose={() => setInsightInstrumentId(null)}
+            onCreateAlert={(id) => onCreateAlert?.(id)}
+            onAskCoach={onAskCoach}
+          />
+        </Suspense>
       ) : null}
     </div>
   );
