@@ -1,0 +1,249 @@
+import type { AttributionPeriod, PeriodAttribution } from "../../services/portfolioApi";
+import { cn } from "../../utils/cn";
+import { EmptyState, Panel } from "./fields";
+import {
+  ATTRIBUTION_PERIODS,
+  decimalHintNumber,
+  decimalHintPercent,
+  formatKrw,
+  formatNumber,
+  formatPercent,
+  profitClassName,
+} from "./labels";
+
+const MASK = "₩•••••";
+
+type AttributionPanelProps = {
+  attribution: PeriodAttribution | null | undefined;
+  period: AttributionPeriod;
+  onChangePeriod: (period: AttributionPeriod) => void;
+  hidden: boolean;
+  showDecimals: boolean;
+  onSelectInstrument: (instrumentId: number) => void;
+};
+
+export function AttributionPanel({
+  attribution,
+  period,
+  onChangePeriod,
+  hidden,
+  showDecimals,
+  onSelectInstrument,
+}: AttributionPanelProps) {
+  const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
+  const signedMoney = (value: number | null | undefined) => {
+    if (hidden) return MASK;
+    if (value == null) return "—";
+    return value > 0 ? `+${formatKrw(value)}` : formatKrw(value);
+  };
+
+  const periodMeta = ATTRIBUTION_PERIODS.find((p) => p.id === period) ?? ATTRIBUTION_PERIODS[0];
+  const holdings = attribution?.holdings ?? [];
+  const accounts = attribution?.accounts ?? [];
+  const maxAbsContribution = holdings.reduce(
+    (max, item) => Math.max(max, Math.abs(item.contributionKrw)),
+    0,
+  );
+
+  const topWinnerId = holdings.find((h) => h.contributionKrw > 0)?.instrumentId ?? null;
+  const topLoserId = [...holdings].reverse().find((h) => h.contributionKrw < 0)?.instrumentId ?? null;
+
+  const baseDateShort = attribution?.baseDate ? attribution.baseDate.slice(5).replace("-", "/") : "";
+  const baselineCaption = attribution
+    ? attribution.clampedToTrackingStart
+      ? `기록 시작일(${baseDateShort}) 마감 시가 기준 · 이전 누적 평단 손익 미포함`
+      : `${attribution.baseDate} 마감 대비 (${periodMeta.label})`
+    : "기간별 종목·계좌 자산 증감 기여도";
+
+  return (
+    <Panel
+      title="무엇 때문에 변했나?"
+      description={baselineCaption}
+      actions={
+        <div className="grid w-full grid-cols-4 gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs sm:flex sm:w-auto">
+          {ATTRIBUTION_PERIODS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={period === opt.id}
+              onClick={() => onChangePeriod(opt.id)}
+              className={cn(
+                "min-h-8 rounded-md px-2.5 py-1 font-medium transition sm:min-h-0",
+                period === opt.id ? "bg-white/10 text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {!attribution || !attribution.trackingStartDate ? (
+        <EmptyState>거래 및 시세 기록이 쌓이면 기간별 자산 증감 원인이 자동으로 분석됩니다.</EmptyState>
+      ) : (
+        <div className="grid gap-4">
+          {/* Clamped Start Notice Badge (when requested 1W/1M/1Y precedes trackingStartDate) */}
+          {attribution.clampedToTrackingStart ? (
+            <div className="flex items-start gap-2 rounded-xl border border-cyan-300/20 bg-cyan-300/[0.05] px-3.5 py-2.5 text-xs leading-relaxed text-cyan-100/90">
+              <span className="shrink-0">ℹ️</span>
+              <span>
+                초기 보유 내역을 <span className="font-mono font-medium">{attribution.trackingStartDate}</span>에 입력하셨기 때문에,
+                과거 누적 손익이 섞이지 않도록 <span className="font-semibold">{baseDateShort} 마감 시가</span>부터의 순수 변동만 계산했습니다.
+              </span>
+            </div>
+          ) : null}
+
+          {/* 3-Component Decomposition Summary */}
+          <div className="grid gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-xs font-medium text-zinc-400">{periodMeta.shortLabel} 순자산 변동</span>
+              <div className="flex items-baseline gap-2 font-mono tabular-nums">
+                <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(attribution.netWorthChange))}>
+                  {signedMoney(attribution.netWorthChange)}
+                </span>
+                {attribution.returnRate != null ? (
+                  <span
+                    title={decimalHintPercent(attribution.returnRate, showDecimals)}
+                    className={cn("text-xs font-medium", profitClassName(attribution.returnRate))}
+                  >
+                    ({formatPercent(attribution.returnRate, showDecimals)})
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-xs">
+              <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                <span className="block text-[11px] text-zinc-400">💵 신규 순입금</span>
+                <span className="mt-1 block truncate font-mono font-semibold tabular-nums text-zinc-100">
+                  {signedMoney(attribution.netContribution)}
+                </span>
+              </div>
+              <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                <span className="block text-[11px] text-zinc-400">📈 주가·환율</span>
+                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(attribution.marketGain))}>
+                  {signedMoney(attribution.marketGain)}
+                </span>
+              </div>
+              <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
+                <span className="block text-[11px] text-zinc-400">🎁 배당·이자</span>
+                <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(attribution.incomeGain))}>
+                  {signedMoney(attribution.incomeGain)}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Per-Holding Contribution Ranking (Consolidated Across Accounts) */}
+          {holdings.length > 0 ? (
+            <div className="grid gap-2">
+              <div className="flex items-center justify-between text-xs text-zinc-400">
+                <span className="font-medium text-zinc-300">종목별 기여도 (계좌 합산)</span>
+                <span className="text-[11px] text-zinc-500">
+                  {maxAbsContribution === 0 ? "시세 변동 대기 중" : "상승 빨강 · 하락 파랑"}
+                </span>
+              </div>
+              <div className="grid gap-1.5">
+                {holdings.map((item) => {
+                  const ratio = maxAbsContribution > 0 ? Math.min(100, Math.round((Math.abs(item.contributionKrw) / maxAbsContribution) * 100)) : 0;
+                  const isPos = item.contributionKrw > 0;
+                  const isNeg = item.contributionKrw < 0;
+                  const isTopWinner = item.instrumentId === topWinnerId;
+                  const isTopLoser = item.instrumentId === topLoserId;
+
+                  return (
+                    <button
+                      key={item.instrumentId}
+                      type="button"
+                      onClick={() => onSelectInstrument(item.instrumentId)}
+                      className="grid gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5 text-left transition hover:border-white/15 hover:bg-white/[0.04] active:scale-[0.99]"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isTopWinner ? <span className="text-xs" title="가장 많이 끌어올린 종목">🏆</span> : null}
+                            {isTopLoser ? <span className="text-xs" title="가장 많이 깎아먹은 종목">📉</span> : null}
+                            <span className="truncate text-[13px] font-semibold text-zinc-100">{item.name}</span>
+                            {item.accountCount > 1 ? (
+                              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                {item.accountCount}계좌 합산
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-zinc-500">
+                            <span title={decimalHintNumber(item.quantity, showDecimals, "주")}>{formatNumber(item.quantity, showDecimals)}주</span> · 평가 {money(item.endValueKrw)}
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right font-mono tabular-nums">
+                          <p className={cn("text-[13px] font-semibold", profitClassName(item.contributionKrw))}>
+                            {signedMoney(item.contributionKrw)}
+                          </p>
+                          <p
+                            title={decimalHintPercent(item.returnRate, showDecimals)}
+                            className={cn("text-[11px]", profitClassName(item.returnRate))}
+                          >
+                            {item.returnRate != null ? formatPercent(item.returnRate, showDecimals) : "—"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Centered Bidirectional Contribution Bar */}
+                      <div className="grid grid-cols-2 items-center gap-0.5 pt-0.5" aria-hidden="true">
+                        <div className="flex h-1.5 justify-end overflow-hidden rounded-l-full bg-white/[0.04]">
+                          {isNeg && ratio > 0 ? (
+                            <div className="h-full rounded-l-full bg-sky-400/80" style={{ width: `${Math.max(ratio, 4)}%` }} />
+                          ) : null}
+                        </div>
+                        <div className="flex h-1.5 justify-start overflow-hidden rounded-r-full bg-white/[0.04]">
+                          {isPos && ratio > 0 ? (
+                            <div className="h-full rounded-r-full bg-rose-400/80" style={{ width: `${Math.max(ratio, 4)}%` }} />
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {/* Per-Account Contribution Comparison */}
+          {accounts.length > 0 ? (
+            <div className="grid gap-2 border-t border-white/[0.07] pt-3">
+              <span className="text-xs font-medium text-zinc-400">계좌별 {periodMeta.shortLabel} 투자 손익</span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {accounts.map((acc) => (
+                  <div
+                    key={acc.accountId}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-zinc-200">{acc.accountName}</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                        평가 {money(acc.endValueKrw)}
+                        {acc.netFlowKrw !== 0 ? ` · 순입금 ${signedMoney(acc.netFlowKrw)}` : ""}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right font-mono tabular-nums">
+                      <p className={cn("font-semibold", profitClassName(acc.investmentGainKrw))}>
+                        {signedMoney(acc.investmentGainKrw)}
+                      </p>
+                      {acc.returnRate != null ? (
+                        <p
+                          title={decimalHintPercent(acc.returnRate, showDecimals)}
+                          className={cn("text-[11px]", profitClassName(acc.returnRate))}
+                        >
+                          {formatPercent(acc.returnRate, showDecimals)}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Panel>
+  );
+}

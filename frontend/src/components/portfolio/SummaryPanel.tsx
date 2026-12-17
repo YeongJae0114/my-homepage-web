@@ -1,13 +1,24 @@
 import { useCallback, useMemo, useState } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
-import { portfolioApi, type AssetClass, type Dashboard, type HistoryRange, type Region } from "../../services/portfolioApi";
+import {
+  portfolioApi,
+  type AssetClass,
+  type AttributionPeriod,
+  type Dashboard,
+  type HistoryRange,
+  type Region,
+} from "../../services/portfolioApi";
 import { MetricCard } from "../common/MetricCard";
 import { cn } from "../../utils/cn";
+import { AttributionPanel } from "./AttributionPanel";
 import { AllocationDonut, NetWorthChart, type DonutSlice } from "./charts";
 import {
+  ATTRIBUTION_PERIODS,
   accountTypeLabels,
   assetClassLabels,
   assetGroupLabels,
+  decimalHintNumber,
+  decimalHintPercent,
   formatKrw,
   formatNumber,
   formatPercent,
@@ -107,15 +118,20 @@ const loadLatestReports = () => portfolioApi.getAiReports();
 
 export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onOpenBriefings }: SummaryPanelProps) {
   const [range, setRange] = useState<HistoryRange>("1Y");
+  const [period, setPeriod] = useState<AttributionPeriod>("1D");
+  const [holdingMetricView, setHoldingMetricView] = useState<"cumulative" | "period">("cumulative");
   const [donutView, setDonutView] = useState<DonutView>("group");
   const [holdingAccountFilter, setHoldingAccountFilter] = useState<number | "ALL">("ALL");
   const [showFreshnessDetail, setShowFreshnessDetail] = useState(false);
   const [insightInstrumentId, setInsightInstrumentId] = useState<number | null>(null);
   const { data: recentReports } = usePortfolioResource(loadLatestReports);
   const loadDashboard = useCallback(async () => {
-    const [dashboard, integrations] = await Promise.all([portfolioApi.getDashboard(range), portfolioApi.getIntegrations()]);
+    const [dashboard, integrations] = await Promise.all([
+      portfolioApi.getDashboard(range, period),
+      portfolioApi.getIntegrations(),
+    ]);
     return { ...dashboard, integrations };
-  }, [range]);
+  }, [range, period]);
   const { data, error, loading, reload } = usePortfolioResource(loadDashboard, 60_000);
   const handleError = usePortfolioErrorHandler();
   const [syncing, setSyncing] = useState(false);
@@ -127,6 +143,24 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
       return false;
     }
   });
+  const [showDecimals, setShowDecimals] = useState(() => {
+    try {
+      return localStorage.getItem("portfolio.showDecimals") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  function toggleDecimals() {
+    setShowDecimals((value) => {
+      try {
+        localStorage.setItem("portfolio.showDecimals", value ? "0" : "1");
+      } catch {
+        // storage unavailable: toggle still works for this visit
+      }
+      return !value;
+    });
+  }
 
   const holdingAccounts = useMemo(() => {
     if (!data) return [];
@@ -193,7 +227,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
   }
 
   const empty = data.accounts.length === 0;
-  const { summary, performance } = data;
+  const { summary, performance, attribution } = data;
+  const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
   const canSyncMarket = data.integrations.kis.configured || data.integrations.kexim.configured;
   const latestBrief = recentReports?.find((r) => r.status === "READY" && r.headline);
 
@@ -219,6 +254,20 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition active:scale-95 hover:bg-white/[0.06] hover:text-zinc-100"
             >
               <EyeIcon hidden={hidden} className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleDecimals}
+              aria-pressed={showDecimals}
+              title={showDecimals ? "소수점 숨기기 (정수 표시)" : "소수점까지 자세히 보기"}
+              className={cn(
+                "rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium transition active:scale-95",
+                showDecimals
+                  ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-200"
+                  : "border-white/10 text-zinc-400 hover:text-zinc-200",
+              )}
+            >
+              .00
             </button>
           </div>
           <div className="flex items-center gap-1.5">
@@ -247,15 +296,23 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
         <div className="relative mt-3 flex flex-wrap gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-            <span className="text-zinc-400">오늘</span>
-            <span className={cn("font-mono font-medium tabular-nums", profitClassName(summary.dayChange?.netWorthChange ?? null))}>
-              {summary.dayChange ? changeMoney(summary.dayChange.netWorthChange) : "대기"}
+            <span className="text-zinc-400">{periodLabel}</span>
+            <span className={cn("font-mono font-medium tabular-nums", profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null))}>
+              {attribution ? changeMoney(attribution.netWorthChange) : summary.dayChange ? changeMoney(summary.dayChange.netWorthChange) : "대기"}
             </span>
+            {attribution?.returnRate != null ? (
+              <span
+                title={decimalHintPercent(attribution.returnRate, showDecimals)}
+                className={cn("font-mono text-[11px]", profitClassName(attribution.returnRate))}
+              >
+                ({formatPercent(attribution.returnRate, showDecimals)})
+              </span>
+            ) : null}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-            <span className="text-zinc-400">이번 달</span>
-            <span className={cn("font-mono font-medium tabular-nums", profitClassName(summary.monthChange?.netWorthChange ?? null))}>
-              {summary.monthChange ? changeMoney(summary.monthChange.netWorthChange) : "대기"}
+            <span className="text-zinc-400">누적</span>
+            <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
+              {changeMoney(performance.unrealizedProfit)}
             </span>
           </span>
         </div>
@@ -336,6 +393,19 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
             <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06]" onClick={toggleHidden}>
               {hidden ? "금액 보기" : "금액 숨기기"}
             </button>
+            <button
+              type="button"
+              aria-pressed={showDecimals}
+              className={cn(
+                "rounded-md border px-2.5 py-1 transition",
+                showDecimals
+                  ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-100"
+                  : "border-white/10 text-zinc-300 hover:bg-white/[0.06]",
+              )}
+              onClick={toggleDecimals}
+            >
+              {showDecimals ? "소수점 숨기기" : "소수점 보기"}
+            </button>
             <button type="button" className="rounded-md bg-emerald-300/10 px-2.5 py-1 text-emerald-200 hover:bg-emerald-300/20" onClick={onRecord}>
               매매·입출금 기록
             </button>
@@ -359,16 +429,22 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
           <MetricCard label="현재 추정 순자산" value={money(summary.netWorth)} detail="총자산에서 부채를 뺀 금액" />
           <MetricCard label="총자산" value={money(summary.totalAssets)} detail={`부채 ${money(summary.totalLiabilities)}`} />
           <MetricCard
-            label="오늘 순자산 변화"
-            value={changeMoney(summary.dayChange?.netWorthChange)}
-            detail={summary.dayChange ? `${summary.dayChange.baseDate} 기록 대비 · 입출금 포함` : "이전 날짜의 기록이 쌓이면 표시"}
-            valueClassName={profitClassName(summary.dayChange?.netWorthChange ?? null)}
+            label={`${periodLabel} 순자산 변동`}
+            value={attribution ? changeMoney(attribution.netWorthChange) : changeMoney(summary.dayChange?.netWorthChange)}
+            detail={
+              attribution
+                ? attribution.clampedToTrackingStart
+                  ? `기록 시작 ${attribution.baseDate.slice(5)}~ · 투자손익 ${changeMoney(attribution.investmentGain)}`
+                  : `${attribution.baseDate} 대비 · 투자손익 ${changeMoney(attribution.investmentGain)}`
+                : "이전 날짜 기록이 쌓이면 표시"
+            }
+            valueClassName={profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null)}
           />
           <MetricCard
-            label="이번 달 순자산 변화"
-            value={changeMoney(summary.monthChange?.netWorthChange)}
-            detail={summary.monthChange ? `${summary.monthChange.baseDate} 기록 대비 · 입출금 포함` : "전월 기록이 쌓이면 표시"}
-            valueClassName={profitClassName(summary.monthChange?.netWorthChange ?? null)}
+            label="매입 평단 대비 누적 평가손익"
+            value={changeMoney(performance.unrealizedProfit)}
+            detail={`누적 원금 ${money(performance.netContribution)}`}
+            valueClassName={profitClassName(performance.unrealizedProfit)}
           />
         </div>
       </div>
@@ -441,42 +517,79 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
         </Panel>
       ) : null}
 
-      {/* Holdings Panel — Mobile 2-Column Touch Cards + Desktop 7-Column Table */}
+      {!empty ? (
+        <AttributionPanel
+          attribution={attribution}
+          period={period}
+          onChangePeriod={setPeriod}
+          hidden={hidden}
+          showDecimals={showDecimals}
+          onSelectInstrument={setInsightInstrumentId}
+        />
+      ) : null}
+
+      {/* Holdings Panel — Mobile 2-Column Touch Cards + Desktop Table */}
       <Panel
         title="보유 종목"
         description="종목을 탭하면 60일 가격 추이·내 평단선·정량 지표·코치 조언을 바로 확인할 수 있습니다."
         actions={
-          holdingAccounts.length > 1 ? (
-            <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+            <div className="flex rounded-lg border border-white/10 p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setHoldingAccountFilter("ALL")}
+                aria-pressed={holdingMetricView === "cumulative"}
+                onClick={() => setHoldingMetricView("cumulative")}
                 className={cn(
-                  "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
-                  holdingAccountFilter === "ALL"
-                    ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
-                    : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                  "rounded-md px-2.5 py-1 transition",
+                  holdingMetricView === "cumulative" ? "bg-white/10 font-medium text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
                 )}
               >
-                전체 ({data.holdings.length})
+                누적 손익
               </button>
-              {holdingAccounts.map((acc) => (
+              <button
+                type="button"
+                aria-pressed={holdingMetricView === "period"}
+                onClick={() => setHoldingMetricView("period")}
+                className={cn(
+                  "rounded-md px-2.5 py-1 transition",
+                  holdingMetricView === "period" ? "bg-white/10 font-medium text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
+                )}
+              >
+                {periodLabel} 변동
+              </button>
+            </div>
+            {holdingAccounts.length > 1 ? (
+              <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto">
                 <button
-                  key={acc.id}
                   type="button"
-                  onClick={() => setHoldingAccountFilter(acc.id)}
+                  onClick={() => setHoldingAccountFilter("ALL")}
                   className={cn(
                     "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
-                    holdingAccountFilter === acc.id
+                    holdingAccountFilter === "ALL"
                       ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
                       : "border-white/10 text-zinc-400 hover:text-zinc-100",
                   )}
                 >
-                  {acc.name}
+                  전체 ({data.holdings.length})
                 </button>
-              ))}
-            </div>
-          ) : undefined
+                {holdingAccounts.map((acc) => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => setHoldingAccountFilter(acc.id)}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
+                      holdingAccountFilter === acc.id
+                        ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
+                        : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    {acc.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
         }
       >
         {filteredHoldings.length === 0 ? (
@@ -485,48 +598,63 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
           <>
             {/* Mobile Holding Cards (< md) — Toss / Brokerage App Style */}
             <div className="grid gap-2.5 md:hidden">
-              {filteredHoldings.map((holding) => (
-                <button
-                  key={`${holding.accountId}-${holding.instrumentId}`}
-                  type="button"
-                  onClick={() => setInsightInstrumentId(holding.instrumentId)}
-                  className="grid w-full gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5 text-left transition active:scale-[0.99] active:bg-white/[0.05]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-semibold text-zinc-50">{holding.name}</span>
-                        {holding.priceStale ? (
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="시세 확인 필요" />
-                        ) : null}
+              {filteredHoldings.map((holding) => {
+                const showPeriod = holdingMetricView === "period";
+                const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
+                const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
+                return (
+                  <button
+                    key={`${holding.accountId}-${holding.instrumentId}`}
+                    type="button"
+                    onClick={() => setInsightInstrumentId(holding.instrumentId)}
+                    className="grid w-full gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5 text-left transition active:scale-[0.99] active:bg-white/[0.05]"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-zinc-50">{holding.name}</span>
+                          {holding.priceStale ? (
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="시세 확인 필요" />
+                          ) : null}
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">
+                          {holding.accountName} · <span title={decimalHintNumber(holding.quantity, showDecimals, "주")}>{formatNumber(holding.quantity, showDecimals)}주</span> · 비중{" "}
+                          <span title={decimalHintPercent(holding.weightPercent, showDecimals, true)}>
+                            {formatPercent(holding.weightPercent, showDecimals).replace("+", "")}
+                          </span>
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate text-[11px] text-zinc-400">
-                        {holding.accountName} · {formatNumber(holding.quantity)}주 · 비중{" "}
-                        {formatPercent(holding.weightPercent).replace("+", "")}
-                      </p>
+                      <div className="shrink-0 text-right font-mono tabular-nums">
+                        <p className="text-sm font-semibold text-zinc-50">{money(holding.marketValueKrw)}</p>
+                        <p
+                          title={decimalHintPercent(primaryRate, showDecimals)}
+                          className={cn("mt-0.5 text-xs font-medium", profitClassName(primaryProfit))}
+                        >
+                          {showPeriod ? changeMoney(primaryProfit) : money(primaryProfit)} ({formatPercent(primaryRate, showDecimals)})
+                        </p>
+                      </div>
                     </div>
-                    <div className="shrink-0 text-right font-mono tabular-nums">
-                      <p className="text-sm font-semibold text-zinc-50">{money(holding.marketValueKrw)}</p>
-                      <p className={cn("mt-0.5 text-xs font-medium", profitClassName(holding.unrealizedProfit))}>
-                        {money(holding.unrealizedProfit)} ({formatPercent(holding.returnRate)})
-                      </p>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
-                    <span className="font-mono tabular-nums">
-                      평단 {formatNumber(holding.avgPriceLocal)} →{" "}
-                      <span className="text-zinc-200">{formatNumber(holding.closePrice)}</span>
-                    </span>
-                    <span className="text-zinc-500">차트 · 코치 ›</span>
-                  </div>
-                </button>
-              ))}
+                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
+                      <span className="font-mono tabular-nums">
+                        {!showPeriod && holding.periodChangeKrw != null ? (
+                          <span className={cn("mr-2", profitClassName(holding.periodChangeKrw))}>
+                            {periodLabel} {changeMoney(holding.periodChangeKrw)}
+                          </span>
+                        ) : null}
+                        평단 <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> →{" "}
+                        <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-200">{formatNumber(holding.closePrice, showDecimals)}</span>
+                      </span>
+                      <span className="shrink-0 text-zinc-500">차트 · 코치 ›</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Desktop 7-Column Table (>= md) */}
+            {/* Desktop Table (>= md) */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px] text-left text-sm">
+              <table className="w-full min-w-[780px] text-left text-sm">
                 <thead className="text-xs text-zinc-500">
                   <tr className="border-b border-white/10">
                     <th className="py-2 pr-3 font-medium">종목</th>
@@ -534,52 +662,78 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                     <th className="py-2 pr-3 text-right font-medium">수량</th>
                     <th className="py-2 pr-3 text-right font-medium">기준 평단 / 최근 가격</th>
                     <th className="py-2 pr-3 text-right font-medium">평가금액</th>
-                    <th className="py-2 pr-3 text-right font-medium">평가손익</th>
+                    <th className="py-2 pr-3 text-right font-medium">
+                      {holdingMetricView === "period" ? `${periodLabel} 변동` : "누적 평가손익"}
+                    </th>
                     <th className="py-2 text-right font-medium">비중</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredHoldings.map((holding) => (
-                    <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
-                      <td className="py-2 pr-3 text-zinc-100">
-                        <button
-                          type="button"
-                          onClick={() => setInsightInstrumentId(holding.instrumentId)}
-                          className="text-left font-medium text-zinc-100 underline decoration-white/20 underline-offset-4 transition hover:text-cyan-200 hover:decoration-cyan-300"
-                        >
-                          {holding.name}
-                        </button>
-                        <span className="block font-mono text-xs text-zinc-500">
-                          {holding.symbol}
-                          {holding.priceStale ? (
-                            <span className="ml-1 text-amber-300">{holding.priceDate ? "수집 지연·오래된 시세" : "시세 없음 · 기준가 평가"}</span>
+                  {filteredHoldings.map((holding) => {
+                    const showPeriod = holdingMetricView === "period";
+                    const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
+                    const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
+                    return (
+                      <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
+                        <td className="py-2 pr-3 text-zinc-100">
+                          <button
+                            type="button"
+                            onClick={() => setInsightInstrumentId(holding.instrumentId)}
+                            className="text-left font-medium text-zinc-100 underline decoration-white/20 underline-offset-4 transition hover:text-cyan-200 hover:decoration-cyan-300"
+                          >
+                            {holding.name}
+                          </button>
+                          <span className="block font-mono text-xs text-zinc-500">
+                            {holding.symbol}
+                            {holding.priceStale ? (
+                              <span className="ml-1 text-amber-300">{holding.priceDate ? "수집 지연·오래된 시세" : "시세 없음 · 기준가 평가"}</span>
+                            ) : null}
+                          </span>
+                          {holding.priceDate ? (
+                            <span className="block text-xs text-zinc-500">
+                              {holding.priceSource === "MANUAL" ? "수동" : "자동"} · 시세 기록일 {holding.priceDate} · 저장 {collectedTime(holding.priceCollectedAt)}
+                            </span>
                           ) : null}
-                        </span>
-                        {holding.priceDate ? (
-                          <span className="block text-xs text-zinc-500">
-                            {holding.priceSource === "MANUAL" ? "수동" : "자동"} · 시세 기록일 {holding.priceDate} · 저장 {collectedTime(holding.priceCollectedAt)}
+                        </td>
+                        <td className="py-2 pr-3 text-zinc-400">{holding.accountName}</td>
+                        <td
+                          title={decimalHintNumber(holding.quantity, showDecimals, "주")}
+                          className="py-2 pr-3 text-right font-mono tabular-nums"
+                        >
+                          {formatNumber(holding.quantity, showDecimals)}
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-400">
+                          <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> /{" "}
+                          <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-100">{formatNumber(holding.closePrice, showDecimals)}</span>
+                        </td>
+                        <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{money(holding.marketValueKrw)}</td>
+                        <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(primaryProfit))}>
+                          {showPeriod ? changeMoney(primaryProfit) : money(primaryProfit)}{" "}
+                          <span title={decimalHintPercent(primaryRate, showDecimals)} className="text-xs">
+                            ({formatPercent(primaryRate, showDecimals)})
                           </span>
-                        ) : null}
-                      </td>
-                      <td className="py-2 pr-3 text-zinc-400">{holding.accountName}</td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums">{formatNumber(holding.quantity)}</td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-400">
-                        {formatNumber(holding.avgPriceLocal)} / <span className="text-zinc-100">{formatNumber(holding.closePrice)}</span>
-                      </td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{money(holding.marketValueKrw)}</td>
-                      <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(holding.unrealizedProfit))}>
-                        {money(holding.unrealizedProfit)} <span className="text-xs">({formatPercent(holding.returnRate)})</span>
-                        {holding.fxEffect != null && !hidden ? (
-                          <span className="block text-xs text-zinc-500">
-                            주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td className="py-2 text-right font-mono tabular-nums text-zinc-400">
-                        {formatPercent(holding.weightPercent).replace("+", "")}
-                      </td>
-                    </tr>
-                  ))}
+                          {!showPeriod && holding.periodChangeKrw != null && !hidden ? (
+                            <span
+                              title={decimalHintPercent(holding.periodReturnRate ?? null, showDecimals)}
+                              className={cn("block text-xs", profitClassName(holding.periodChangeKrw))}
+                            >
+                              {periodLabel} {changeMoney(holding.periodChangeKrw)} ({formatPercent(holding.periodReturnRate ?? null, showDecimals)})
+                            </span>
+                          ) : holding.fxEffect != null && !hidden ? (
+                            <span className="block text-xs text-zinc-500">
+                              주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td
+                          title={decimalHintPercent(holding.weightPercent, showDecimals, true)}
+                          className="py-2 text-right font-mono tabular-nums text-zinc-400"
+                        >
+                          {formatPercent(holding.weightPercent, showDecimals).replace("+", "")}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -594,7 +748,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
           description={donutView === "group" ? "부채 차감 전 총자산 기준" : "보유 종목 기준 실제 노출 (국내 상장 해외 ETF 포함)"}
           actions={<SegmentedControl options={DONUT_VIEWS} value={donutView} onChange={setDonutView} />}
         >
-          <AllocationDonut slices={slicesFor(data, donutView)} hidden={hidden} />
+          <AllocationDonut slices={slicesFor(data, donutView)} hidden={hidden} showDecimals={showDecimals} />
         </Panel>
         <Panel
           title="순자산 추이"
@@ -605,36 +759,15 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
         </Panel>
       </div>
 
-      {/* Investment Gain (excluding cashflows) */}
-      <Panel title="투자로 얼마나 달라졌나요?" description="증권·ISA·연금저축·IRP 계좌의 변화를 입출금과 구분합니다. 이 계좌들 사이의 이체는 입출금에서 제외합니다.">
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(
-            [
-              { label: "오늘", change: summary.dayChange },
-              { label: "이번 달", change: summary.monthChange },
-            ] as const
-          ).map(({ label, change }) => (
-            <MetricCard
-              key={label}
-              label={`${label} 입출금 제외 투자 증감`}
-              value={changeMoney(change?.investmentGain)}
-              valueClassName={profitClassName(change?.investmentGain ?? null)}
-              detail={change ? `순입금 ${changeMoney(change.netContribution)} · ${change.baseDate} 기록 대비` : "비교할 기록이 아직 없습니다"}
-            />
-          ))}
-        </div>
-        <p className="mt-3 text-xs text-zinc-500">시세·환율 변화와 배당·수수료를 포함한 추정치입니다. 과거 거래를 뒤늦게 등록하면 비교값에 차이가 날 수 있습니다.</p>
-      </Panel>
-
       <details className="rounded-xl border border-white/10 p-4 text-sm">
         <summary className="cursor-pointer font-medium text-zinc-300">수익률과 누적 손익 자세히 보기</summary>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <MetricCard
             label={performance.xirrAnnualized === false ? "XIRR 기간 수익률" : "XIRR 연 수익률"}
-            value={formatPercent(performance.xirr)}
+            value={formatPercent(performance.xirr, showDecimals)}
             detail={`투자금 유입 시점 반영 · ${performance.since ?? "기록 없음"}부터`}
           />
-          <MetricCard label="TWR" value={formatPercent(performance.twr)} detail="기록 시점 사이의 수익률 연결" />
+          <MetricCard label="TWR (추적 시작 후 수익률)" value={formatPercent(performance.twr, showDecimals)} detail="기록 시점 사이의 순수 운용 수익률" />
           <MetricCard label="실현손익" value={money(performance.realizedProfit)} detail={`평가손익 ${money(performance.unrealizedProfit)}`} />
           <MetricCard label="분배금·배당" value={money(performance.dividendIncome)} detail={`누적 투자금 ${money(performance.netContribution)}`} />
         </div>
@@ -661,6 +794,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
       {insightInstrumentId != null ? (
         <InstrumentInsightModal
           instrumentId={insightInstrumentId}
+          showDecimals={showDecimals}
           onClose={() => setInsightInstrumentId(null)}
           onCreateAlert={(id) => onCreateAlert?.(id)}
           onAskCoach={onAskCoach}

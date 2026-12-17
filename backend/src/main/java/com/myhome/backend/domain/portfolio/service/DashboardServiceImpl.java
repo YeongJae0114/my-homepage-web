@@ -25,6 +25,10 @@ import com.myhome.backend.domain.portfolio.entity.PortfolioSnapshot;
 import com.myhome.backend.domain.portfolio.entity.Price;
 import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import com.myhome.backend.domain.portfolio.repository.PortfolioSnapshotRepository;
+import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AccountInstrumentKey;
+import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AttributionComputation;
+import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AttributionPeriod;
+import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.HoldingPeriodDelta;
 import com.myhome.backend.domain.portfolio.service.PortfolioValuator.AssetGroup;
 import com.myhome.backend.domain.portfolio.service.PortfolioValuator.HoldingValue;
 import com.myhome.backend.domain.portfolio.service.PortfolioValuator.Inputs;
@@ -65,7 +69,7 @@ public class DashboardServiceImpl implements DashboardService {
 	private final PortfolioSnapshotRepository snapshotRepository;
 
 	@Override
-	public DashboardResponse getDashboard(String range) {
+	public DashboardResponse getDashboard(String range, String period) {
 		ZonedDateTime calculatedAt = ZonedDateTime.now(ZONE);
 		LocalDate today = calculatedAt.toLocalDate();
 		LocalDate historyStart = historyStart(range, today);
@@ -74,11 +78,14 @@ public class DashboardServiceImpl implements DashboardService {
 		List<PortfolioSnapshot> snapshots = snapshotRepository.findAllByOrderBySnapshotDateAsc();
 		List<CashFlow> flows = PortfolioValuator.scopeFlows(inputs, null, today);
 		BigDecimal netContribution = flows.stream().map(CashFlow::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
-		List<Holding> holdings = holdings(inputs, now.holdings(), calculatedAt);
+		AttributionComputation attributionComp = PortfolioAttributionCalculator.compute(
+				inputs, now, today, AttributionPeriod.fromParam(period));
+		List<Holding> holdings = holdings(inputs, now.holdings(), attributionComp.holdingDeltas(), calculatedAt);
 
 		return new DashboardResponse(
 				summary(now, snapshots, today, netContribution),
 				performance(now, snapshots, today, flows, netContribution),
+				attributionComp.attribution(),
 				allocation(now),
 				exposure(now.holdings()),
 				history(snapshots, now, historyStart, today),
@@ -209,36 +216,46 @@ public class DashboardServiceImpl implements DashboardService {
 		return points;
 	}
 
-	private static List<Holding> holdings(Inputs inputs, List<HoldingValue> holdings, ZonedDateTime now) {
+	private static List<Holding> holdings(
+			Inputs inputs,
+			List<HoldingValue> holdings,
+			Map<AccountInstrumentKey, HoldingPeriodDelta> deltas,
+			ZonedDateTime now) {
 		BigDecimal total = holdings.stream()
 				.map(holding -> holding.valuation().marketValueKrw())
 				.reduce(BigDecimal.ZERO, BigDecimal::add);
 		return holdings.stream()
 				.sorted(Comparator.comparing((HoldingValue holding) -> holding.valuation().marketValueKrw()).reversed())
-				.map(holding -> new Holding(
-						holding.instrument().getId(),
-						holding.instrument().getSymbol(),
-						holding.instrument().getName(),
-						holding.instrument().getMarket(),
-						holding.instrument().getTradingCurrency(),
-						holding.instrument().getExposureRegion(),
-						holding.instrument().isFxHedged(),
-						holding.account().getId(),
-						holding.account().getName(),
-						plain(holding.position().quantity()),
-						price(holding.position().avgPriceLocal()),
-						price(holding.closePrice()),
-						holding.priceDate(),
-						priceStale(inputs, holding, now),
-						quote(inputs, holding) == null ? null : quote(inputs, holding).getSource(),
-						collectedAt(inputs, holding),
-						krw(holding.valuation().marketValueKrw()),
-						krw(holding.position().costKrw()),
-						krw(holding.valuation().unrealizedKrw()),
-						percent(holding.valuation().returnRatePercent()),
-						krw(holding.valuation().priceEffectKrw()),
-						krw(holding.valuation().fxEffectKrw()),
-						weight(holding.valuation().marketValueKrw(), total)))
+				.map(holding -> {
+					HoldingPeriodDelta delta = deltas.get(
+							new AccountInstrumentKey(holding.account().getId(), holding.instrument().getId()));
+					return new Holding(
+							holding.instrument().getId(),
+							holding.instrument().getSymbol(),
+							holding.instrument().getName(),
+							holding.instrument().getMarket(),
+							holding.instrument().getTradingCurrency(),
+							holding.instrument().getExposureRegion(),
+							holding.instrument().isFxHedged(),
+							holding.account().getId(),
+							holding.account().getName(),
+							plain(holding.position().quantity()),
+							price(holding.position().avgPriceLocal()),
+							price(holding.closePrice()),
+							holding.priceDate(),
+							priceStale(inputs, holding, now),
+							quote(inputs, holding) == null ? null : quote(inputs, holding).getSource(),
+							collectedAt(inputs, holding),
+							krw(holding.valuation().marketValueKrw()),
+							krw(holding.position().costKrw()),
+							krw(holding.valuation().unrealizedKrw()),
+							percent(holding.valuation().returnRatePercent()),
+							krw(holding.valuation().priceEffectKrw()),
+							krw(holding.valuation().fxEffectKrw()),
+							weight(holding.valuation().marketValueKrw(), total),
+							delta == null ? null : delta.changeKrw(),
+							delta == null ? null : delta.returnRatePct());
+				})
 				.toList();
 	}
 

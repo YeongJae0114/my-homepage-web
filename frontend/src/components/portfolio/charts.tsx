@@ -1,5 +1,5 @@
 import { Area, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatKrw, formatPercent } from "./labels";
+import { decimalHintPercent, formatKrw, formatPercent } from "./labels";
 import { EmptyState } from "./fields";
 
 export type DonutSlice = { key: string; label: string; amount: number; weightPercent: number | null };
@@ -18,7 +18,7 @@ function compactKrw(value: number): string {
 
 const tooltipStyle = "rounded-md border border-white/10 bg-surface-900/95 px-3 py-2 text-xs text-zinc-200 shadow-glow";
 
-export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidden: boolean }) {
+export function AllocationDonut({ slices, hidden, showDecimals = false }: { slices: DonutSlice[]; hidden: boolean; showDecimals?: boolean }) {
   const data = slices.filter((slice) => slice.amount > 0);
   if (data.length === 0) {
     return <EmptyState>표시할 자산이 없습니다.</EmptyState>;
@@ -41,7 +41,7 @@ export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidd
                 if (!active || !slice) return null;
                 return (
                   <div className={tooltipStyle}>
-                    {slice.label}: {hidden ? MASK : formatKrw(slice.amount)} ({formatPercent(slice.weightPercent).replace("+", "")})
+                    {slice.label}: {hidden ? MASK : formatKrw(slice.amount)} ({formatPercent(slice.weightPercent, true).replace("+", "")})
                   </div>
                 );
               }}
@@ -62,7 +62,12 @@ export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidd
             </span>
             <span className="shrink-0 font-mono tabular-nums text-zinc-100">
               {hidden ? MASK : formatKrw(slice.amount)}
-              <span className="ml-2 text-xs text-zinc-500">{formatPercent(slice.weightPercent).replace("+", "")}</span>
+              <span
+                title={decimalHintPercent(slice.weightPercent, showDecimals, true)}
+                className="ml-2 text-xs text-zinc-500"
+              >
+                {formatPercent(slice.weightPercent, showDecimals).replace("+", "")}
+              </span>
             </span>
           </li>
         ))}

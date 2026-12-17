@@ -485,7 +485,8 @@ public class AiReportServiceImpl implements AiReportService {
 
 	/** Anonymizes portfolio data: excludes account names, institution names, and account numbers. */
 	SnapshotPayload buildAnonymizedPortfolioSnapshot(ReportType reportType) {
-		DashboardResponse dashboard = dashboardService.getDashboard("3M");
+		String attrPeriod = reportType == ReportType.WEEKLY ? "1W" : "1D";
+		DashboardResponse dashboard = dashboardService.getDashboard("3M", attrPeriod);
 		Instant now = clock.instant();
 		LocalDate today = LocalDate.ofInstant(now, SEOUL);
 		BriefingMemory memory = loadRecentBriefingMemory(reportType, now);
@@ -584,6 +585,25 @@ public class AiReportServiceImpl implements AiReportService {
 			root.put("krBenchmarks", krBenchmarks);
 		}
 		root.put("summary", dashboard.summary());
+		if (dashboard.attribution() != null) {
+			Map<String, Object> attr = new LinkedHashMap<>();
+			attr.put("period", dashboard.attribution().period());
+			attr.put("baseDate", dashboard.attribution().baseDate().toString());
+			attr.put("clampedToTrackingStart", dashboard.attribution().clampedToTrackingStart());
+			attr.put("netWorthChangeKrw", dashboard.attribution().netWorthChange());
+			attr.put("netContributionKrw", dashboard.attribution().netContribution());
+			attr.put("marketGainKrw", dashboard.attribution().marketGain());
+			attr.put("incomeGainKrw", dashboard.attribution().incomeGain());
+			attr.put("returnRatePct", dashboard.attribution().returnRate());
+			attr.put("topHoldingContributors", dashboard.attribution().holdings().stream()
+					.map(hc -> Map.of(
+							"symbol", hc.symbol(),
+							"name", hc.name(),
+							"contributionKrw", hc.contributionKrw(),
+							"returnRatePct", hc.returnRate() == null ? BigDecimal.ZERO : hc.returnRate()))
+					.toList());
+			root.put("periodAttribution", attr);
+		}
 		root.put("performance", dashboard.performance());
 		root.put("allocation", dashboard.allocation());
 		root.put("exposure", dashboard.exposure());

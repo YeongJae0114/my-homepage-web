@@ -261,7 +261,7 @@ export function AccountsPanel({ onAddTransaction }: AccountsPanelProps) {
                   <p className="mt-1 text-xs text-zinc-500">
                     {account.institution}
                     {account.accountNumberLast4 ? ` · ****${account.accountNumberLast4}` : ""}
-                    {account.interestRate != null ? ` · 연 ${formatNumber(account.interestRate)}%` : ""}
+                    {account.interestRate != null ? ` · 연 ${formatNumber(account.interestRate, true)}%` : ""}
                     {account.monthlyPayment != null ? ` · 월 ${formatKrw(account.monthlyPayment)}` : ""}
                     {account.maturityDate ? ` · 만기 ${account.maturityDate}` : ""}
                   </p>

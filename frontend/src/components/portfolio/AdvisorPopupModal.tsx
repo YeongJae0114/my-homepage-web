@@ -577,9 +577,9 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
                     ? "border-amber-300/35 bg-amber-400/10 text-amber-200"
                     : "border-transparent bg-white/[0.05] text-zinc-300",
                 )}
-                title="퇴직연금(DC/IRP)은 법적으로 위험자산 70% 이하 · 안전자산 30% 이상 유지가 필요합니다."
+                title={`퇴직연금(DC/IRP) 위험자산 ${ctx.dcRiskAssetPct}% (법정 한도 70% 이하 · 안전자산 30% 이상 필요)`}
               >
-                DC 위험 {ctx.dcRiskAssetPct}%/70%
+                DC 위험 {Math.round(ctx.dcRiskAssetPct)}%/70%
               </span>
             ) : null}
             <button

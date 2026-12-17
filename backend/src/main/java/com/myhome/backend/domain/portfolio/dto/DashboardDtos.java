@@ -19,6 +19,7 @@ public final class DashboardDtos {
 	public record DashboardResponse(
 			Summary summary,
 			Performance performance,
+			PeriodAttribution attribution,
 			List<Allocation> allocation,
 			Exposure exposure,
 			List<HistoryPoint> history,
@@ -27,6 +28,52 @@ public final class DashboardDtos {
 			List<Maturity> upcomingMaturities,
 			Freshness freshness,
 			OffsetDateTime calculatedAt
+	) {
+	}
+
+	/** Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping to trackingStartDate. */
+	public record PeriodAttribution(
+			String period,
+			LocalDate baseDate,
+			LocalDate asOfDate,
+			LocalDate trackingStartDate,
+			boolean clampedToTrackingStart,
+			BigDecimal baseNetWorth,
+			BigDecimal endNetWorth,
+			BigDecimal netWorthChange,
+			BigDecimal netContribution,
+			BigDecimal marketGain,
+			BigDecimal incomeGain,
+			BigDecimal investmentGain,
+			BigDecimal returnRate,
+			List<HoldingContribution> holdings,
+			List<AccountContribution> accounts
+	) {
+	}
+
+	public record HoldingContribution(
+			Long instrumentId,
+			String symbol,
+			String name,
+			BigDecimal quantity,
+			int accountCount,
+			BigDecimal startValueKrw,
+			BigDecimal endValueKrw,
+			BigDecimal contributionKrw,
+			BigDecimal returnRate
+	) {
+	}
+
+	public record AccountContribution(
+			Long accountId,
+			String accountName,
+			AccountType accountType,
+			BigDecimal startValueKrw,
+			BigDecimal endValueKrw,
+			BigDecimal netFlowKrw,
+			BigDecimal investmentGainKrw,
+			BigDecimal incomeGainKrw,
+			BigDecimal returnRate
 	) {
 	}
 
@@ -97,7 +144,9 @@ public final class DashboardDtos {
 			BigDecimal returnRate,
 			BigDecimal priceEffect,
 			BigDecimal fxEffect,
-			BigDecimal weightPercent
+			BigDecimal weightPercent,
+			BigDecimal periodChangeKrw,
+			BigDecimal periodReturnRate
 	) {
 	}
 

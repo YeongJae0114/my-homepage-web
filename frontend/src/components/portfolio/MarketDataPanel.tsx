@@ -141,7 +141,7 @@ export function MarketDataPanel() {
                         {holding.name} <span className="font-mono text-xs text-zinc-500">{holding.symbol}</span>
                       </td>
                       <td className="py-2 pr-3 text-right font-mono tabular-nums">
-                        {formatNumber(holding.closePrice)} {holding.tradingCurrency === "KRW" ? "원" : holding.tradingCurrency}
+                        {formatNumber(holding.closePrice, holding.tradingCurrency !== "KRW")} {holding.tradingCurrency === "KRW" ? "원" : holding.tradingCurrency}
                       </td>
                       <td className="py-2 pr-3 text-xs">
                         {holding.priceDate ?? <span className="text-amber-300">보유 평가 시세 없음</span>}
@@ -170,7 +170,7 @@ export function MarketDataPanel() {
                   <Field
                     key={currency}
                     label={`${currency} 환율 (1${currency}당 원)`}
-                    hint={current ? `현재 ${formatNumber(current.rateToKrw)} (${current.rateDate})` : "최근 환율을 직접 입력할 수 있습니다"}
+                    hint={current ? `현재 ${formatNumber(current.rateToKrw, true)} (${current.rateDate})` : "최근 환율을 직접 입력할 수 있습니다"}
                   >
                     <NumberInput value={rates[currency] ?? ""} onChange={(event) => setRates({ ...rates, [currency]: event.target.value })} />
                   </Field>

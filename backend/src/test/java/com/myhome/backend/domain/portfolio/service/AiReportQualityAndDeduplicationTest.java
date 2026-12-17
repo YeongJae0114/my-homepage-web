@@ -152,16 +152,17 @@ class AiReportQualityAndDeduplicationTest {
 				100L, "미래에셋 DC", new BigDecimal("70"), new BigDecimal("10000"), new BigDecimal("10100"),
 				LocalDate.of(2026, 12, 17), false, MarketDataSource.KIS, OffsetDateTime.now(ZoneOffset.UTC),
 				new BigDecimal("708000"), new BigDecimal("700000"), new BigDecimal("8000"), new BigDecimal("1.14"),
-				null, null, new BigDecimal("70.80"));
+				null, null, new BigDecimal("70.80"), new BigDecimal("7000"), new BigDecimal("1.00"));
 		Holding h2 = new Holding(2L, "114460", "ACE 국고채3년", Market.KRX, "KRW", Region.KR, false,
 				100L, "미래에셋 DC", new BigDecimal("3"), new BigDecimal("100000"), new BigDecimal("97333"),
 				LocalDate.of(2026, 12, 17), false, MarketDataSource.KIS, OffsetDateTime.now(ZoneOffset.UTC),
 				new BigDecimal("292000"), new BigDecimal("300000"), new BigDecimal("-8000"), new BigDecimal("-2.67"),
-				null, null, new BigDecimal("29.20"));
+				null, null, new BigDecimal("29.20"), new BigDecimal("-1000"), new BigDecimal("-0.34"));
 
 		DashboardResponse dashboard = new DashboardResponse(
 				new Summary(new BigDecimal("1000000"), BigDecimal.ZERO, new BigDecimal("1000000"), null, null, null, null),
 				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1000000")),
+				null,
 				List.of(),
 				new Exposure(List.of(), List.of(), List.of()),
 				List.of(),
@@ -170,7 +171,7 @@ class AiReportQualityAndDeduplicationTest {
 				List.of(),
 				new Freshness(null, null, 0, null, List.of()),
 				OffsetDateTime.now(ZoneOffset.UTC));
-		when(dashboardService.getDashboard(anyString())).thenReturn(dashboard);
+		when(dashboardService.getDashboard(anyString(), anyString())).thenReturn(dashboard);
 		when(kisClient.isConfigured()).thenReturn(true);
 		when(kisClient.fetchDomesticQuote("069500")).thenReturn(new KisQuote(new BigDecimal("35000"), new BigDecimal("0.85")));
 		when(kisClient.fetchDomesticQuote("229200")).thenReturn(new KisQuote(new BigDecimal("12500"), new BigDecimal("-0.42")));

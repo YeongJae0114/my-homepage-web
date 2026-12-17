@@ -254,7 +254,7 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
                         {rule.oneShot ? <span className="ml-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-xs text-zinc-400">1회성</span> : null}
                       </td>
                       <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-zinc-100">
-                        {formatNumber(rule.thresholdValue)}
+                        {formatNumber(rule.thresholdValue, true)}
                         {isPrice ? "" : "%"}
                       </td>
                       <td className="py-2.5 pr-3 text-xs text-zinc-400">

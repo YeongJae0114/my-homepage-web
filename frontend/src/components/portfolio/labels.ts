@@ -2,6 +2,7 @@ import type {
   AccountType,
   AssetClass,
   AssetGroup,
+  AttributionPeriod,
   InstrumentType,
   Market,
   Region,
@@ -9,6 +10,13 @@ import type {
   TaxType,
   TransactionType,
 } from "../../services/portfolioApi";
+
+export const ATTRIBUTION_PERIODS: { id: AttributionPeriod; label: string; shortLabel: string }[] = [
+  { id: "1D", label: "일간", shortLabel: "오늘" },
+  { id: "1W", label: "주간", shortLabel: "1주" },
+  { id: "1M", label: "월간", shortLabel: "이번 달" },
+  { id: "1Y", label: "년간", shortLabel: "올해" },
+];
 
 export const accountTypeLabels: Record<AccountType, string> = {
   BROKERAGE: "증권 위탁",
@@ -89,18 +97,38 @@ export const assetGroupLabels: Record<AssetGroup, string> = {
 };
 
 const krwFormat = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
-const numberFormat = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 8 });
+const intNumberFormat = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
+const decimalNumberFormat = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 4 });
 
 export function formatKrw(value: number | null | undefined): string {
   return value == null ? "—" : `${value < 0 ? "-" : ""}₩${krwFormat.format(Math.abs(value))}`;
 }
 
-export function formatNumber(value: number | null | undefined): string {
-  return value == null ? "—" : numberFormat.format(value);
+/** By default omits decimals so ',' and '.' never clash on narrow screens; pass showDecimals=true for exact precision. */
+export function formatNumber(value: number | null | undefined, showDecimals = false): string {
+  if (value == null) return "—";
+  return showDecimals ? decimalNumberFormat.format(value) : intNumberFormat.format(value);
 }
 
-export function formatPercent(value: number | null | undefined): string {
-  return value == null ? "—" : `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+export function formatPercent(value: number | null | undefined, showDecimals = false): string {
+  if (value == null) return "—";
+  if (showDecimals) {
+    return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+  }
+  const rounded = Math.round(value);
+  return `${rounded > 0 ? "+" : ""}${rounded}%`;
+}
+
+/** Exact decimal tooltip text shown on hover when decimals are hidden. */
+export function decimalHintNumber(value: number | null | undefined, showDecimals: boolean, suffix = ""): string | undefined {
+  if (showDecimals || value == null || Number.isInteger(value)) return undefined;
+  return `${decimalNumberFormat.format(value)}${suffix}`;
+}
+
+export function decimalHintPercent(value: number | null | undefined, showDecimals: boolean, stripPlus = false): string | undefined {
+  if (showDecimals || value == null) return undefined;
+  const full = formatPercent(value, true);
+  return stripPlus ? full.replace("+", "") : full;
 }
 
 /** Korean convention: gains red, losses blue. */

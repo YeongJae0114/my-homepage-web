@@ -17,7 +17,10 @@ public class DashboardController {
 	private final DashboardService dashboardService;
 
 	@GetMapping
-	public DashboardResponse getDashboard(@RequestParam(defaultValue = "1Y") String range) {
-		return dashboardService.getDashboard(range);
+	public DashboardResponse getDashboard(
+			@RequestParam(defaultValue = "1Y") String range,
+			@RequestParam(defaultValue = "1D") String period
+	) {
+		return dashboardService.getDashboard(range, period);
 	}
 }

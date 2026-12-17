@@ -128,9 +128,51 @@ export type Holding = {
   priceEffect: number | null;
   fxEffect: number | null;
   weightPercent: number | null;
+  periodChangeKrw?: number | null;
+  periodReturnRate?: number | null;
 };
 export type ExposureItem = { key: string; amount: number; weightPercent: number | null };
 export type HistoryRange = "1M" | "3M" | "6M" | "1Y" | "ALL";
+export type AttributionPeriod = "1D" | "1W" | "1M" | "1Y";
+export type HoldingContribution = {
+  instrumentId: number;
+  symbol: string;
+  name: string;
+  quantity: number;
+  accountCount: number;
+  startValueKrw: number;
+  endValueKrw: number;
+  contributionKrw: number;
+  returnRate: number | null;
+};
+export type AccountContribution = {
+  accountId: number;
+  accountName: string;
+  accountType: AccountType;
+  startValueKrw: number;
+  endValueKrw: number;
+  netFlowKrw: number;
+  investmentGainKrw: number;
+  incomeGainKrw: number;
+  returnRate: number | null;
+};
+export type PeriodAttribution = {
+  period: AttributionPeriod;
+  baseDate: string;
+  asOfDate: string;
+  trackingStartDate: string | null;
+  clampedToTrackingStart: boolean;
+  baseNetWorth: number;
+  endNetWorth: number;
+  netWorthChange: number;
+  netContribution: number;
+  marketGain: number;
+  incomeGain: number;
+  investmentGain: number;
+  returnRate: number | null;
+  holdings: HoldingContribution[];
+  accounts: AccountContribution[];
+};
 export type PeriodChange = {
   baseDate: string;
   netWorthChange: number;
@@ -159,6 +201,7 @@ export type Dashboard = {
     dividendIncome: number;
     netContribution: number;
   };
+  attribution?: PeriodAttribution | null;
   allocation: { group: AssetGroup; amount: number; weightPercent: number | null }[];
   exposure: Record<"byRegion" | "byCurrency" | "byAssetClass", ExposureItem[]>;
   history: { date: string; totalAssets: number; totalLiabilities: number; netWorth: number }[];
@@ -395,7 +438,8 @@ export const portfolioApi = {
   deleteTransaction: (id: number) => sendRequest(`/portfolio/transactions/${id}`, { method: "DELETE" }),
   createTransfer: (input: TransferInput) => fetchJson<Transaction[]>("/portfolio/transfers", json("POST", input)),
 
-  getDashboard: (range = "1Y") => fetchJson<Dashboard>(`/portfolio/dashboard?range=${range}`),
+  getDashboard: (range = "1Y", period: AttributionPeriod = "1D") =>
+    fetchJson<Dashboard>(`/portfolio/dashboard?range=${range}&period=${period}`),
   savePrices: (date: string, items: { instrumentId: number; closePrice: number }[]) =>
     sendRequest("/portfolio/prices", json("PUT", { date, items })),
   saveFxRates: (date: string, items: { currency: string; rateToKrw: number }[]) =>
