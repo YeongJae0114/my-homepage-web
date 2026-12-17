@@ -85,7 +85,7 @@ portfolio:
     api-key: ${GEMINI_API_KEY:}
     model: ${GEMINI_MODEL:gemini-flash-latest}
     pro-model: ${GEMINI_PRO_MODEL:}
-    request-timeout: ${GEMINI_REQUEST_TIMEOUT:45s}
+    request-timeout: ${GEMINI_REQUEST_TIMEOUT:75s}
   discord:
     webhook-url: ${DISCORD_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}

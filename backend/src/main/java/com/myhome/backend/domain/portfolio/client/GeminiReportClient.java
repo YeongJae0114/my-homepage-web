@@ -3,6 +3,10 @@ package com.myhome.backend.domain.portfolio.client;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,15 +18,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.GZIPInputStream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.ClientHttpResponse;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -43,7 +51,7 @@ public class GeminiReportClient {
 	private static final Set<String> EXCLUDED_MODEL_KEYWORDS = Set.of(
 			"tts", "image", "imagen", "embedding", "aqa", "veo", "audio", "live", "robotics", "computer-use", "learnlm");
 	private static final int MAX_FALLBACK_MODELS = 3;
-	private static final Duration TOTAL_FAILOVER_DEADLINE = Duration.ofSeconds(90);
+	private static final Duration TOTAL_FAILOVER_DEADLINE = Duration.ofSeconds(180);
 
 	private static final String COACH_BRIEFING_INSTRUCTION = """
 			당신은 경제 용어가 익숙하지 않은 한국 개인투자자를 돕는 15년 경력의 '전담 투자 코치'입니다.
@@ -284,17 +292,14 @@ public class GeminiReportClient {
 			}
 
 			throw failHttp(primaryModel, primaryEx);
-		} catch (ResourceAccessException | TransientGeminiException primaryTransient) {
+		} catch (RestClientException | TransientGeminiException primaryTransient) {
+			String causeDetail = describeCause(primaryTransient);
 			log.info("Gemini model '{}' transient failure ({}); checking retry/failover within deadline.",
-					primaryModel, primaryTransient.getMessage());
+					primaryModel, causeDetail);
 			if (!usingOverridePro && Instant.now().isBefore(deadline)) {
 				pause(retryDelayMillis);
 				try {
 					return new RawGeneration(primaryModel, callGenerateText(primaryModel, body));
-				} catch (ResourceAccessException | TransientGeminiException retryEx) {
-					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
-							new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, retryEx.getMessage()), retryEx),
-							deadline);
 				} catch (RestClientResponseException retryHttpEx) {
 					int status = retryHttpEx.getStatusCode().value();
 					if (status == HttpStatus.NOT_FOUND.value() || isTransientOverload(status)) {
@@ -302,10 +307,14 @@ public class GeminiReportClient {
 								status == HttpStatus.NOT_FOUND.value(), failHttp(primaryModel, retryHttpEx), deadline);
 					}
 					throw failHttp(primaryModel, retryHttpEx);
+				} catch (RestClientException | TransientGeminiException retryEx) {
+					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
+							new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, describeCause(retryEx)), retryEx),
+							deadline);
 				}
 			}
 			return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
-					new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, primaryTransient.getMessage()), primaryTransient),
+					new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, causeDetail), primaryTransient),
 					deadline);
 		} catch (RuntimeException exception) {
 			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
@@ -344,9 +353,9 @@ public class GeminiReportClient {
 					integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + lastFailure.getMessage());
 					throw lastFailure;
 				}
-			} catch (ResourceAccessException | TransientGeminiException baseTransient) {
+			} catch (RestClientException | TransientGeminiException baseTransient) {
 				lastFailure = new IllegalStateException(
-						"Gemini 응답 오류 (model=%s): %s".formatted(baseFlashModel, baseTransient.getMessage()),
+						"Gemini 응답 오류 (model=%s): %s".formatted(baseFlashModel, describeCause(baseTransient)),
 						baseTransient);
 			}
 		}
@@ -380,9 +389,9 @@ public class GeminiReportClient {
 				if (candidateStatus != HttpStatus.NOT_FOUND.value() && !isTransientOverload(candidateStatus)) {
 					break;
 				}
-			} catch (ResourceAccessException | TransientGeminiException candidateTransient) {
+			} catch (RestClientException | TransientGeminiException candidateTransient) {
 				lastFailure = new IllegalStateException(
-						"Gemini 응답 오류 (model=%s): %s".formatted(candidate, candidateTransient.getMessage()),
+						"Gemini 응답 오류 (model=%s): %s".formatted(candidate, describeCause(candidateTransient)),
 						candidateTransient);
 			}
 		}
@@ -408,21 +417,65 @@ public class GeminiReportClient {
 	}
 
 	private String callGenerateText(String targetModel, Map<String, Object> body) {
-		// Read raw UTF-8 bytes instead of RestClient Map deserialization so missing/application-octet-stream
-		// Content-Type headers from upstream edges never trigger UnknownContentTypeException.
+		// Use exchange() to read raw response bytes directly, bypassing HttpMessageConverter content-type quirks
+		// and surfacing exact IOException/timeout root causes as retryable TransientGeminiException.
 		byte[] rawBytes = restClient.post()
 				.uri("/v1beta/models/" + targetModel + ":generateContent")
 				.header("x-goog-api-key", properties.apiKey().trim())
 				.accept(MediaType.APPLICATION_JSON)
 				.contentType(MediaType.APPLICATION_JSON)
 				.body(body)
-				.retrieve()
-				.body(byte[].class);
+				.exchange((request, response) -> readResponseBytes(response, targetModel));
 
 		Map<String, Object> response = parseJsonMap(rawBytes, targetModel);
 		String rawText = extractCandidateText(response);
 		integrationStatus.record(IntegrationStatus.GEMINI, true, "최근 생성 성공 (" + targetModel + ")");
 		return rawText;
+	}
+
+	private static byte[] readResponseBytes(ClientHttpResponse response, String targetLabel) {
+		HttpStatusCode status;
+		HttpHeaders headers;
+		byte[] bodyBytes;
+		try {
+			status = response.getStatusCode();
+			headers = response.getHeaders();
+			InputStream stream = response.getBody();
+			bodyBytes = stream == null ? new byte[0] : stream.readAllBytes();
+			String encoding = headers.getFirst(HttpHeaders.CONTENT_ENCODING);
+			if (encoding != null && encoding.toLowerCase(Locale.ROOT).contains("gzip") && bodyBytes.length > 0) {
+				try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(bodyBytes))) {
+					bodyBytes = gzip.readAllBytes();
+				}
+			}
+		} catch (IOException ioEx) {
+			throw new TransientGeminiException(
+					"응답 수신 중단 (%s: %s - %s)".formatted(targetLabel, ioEx.getClass().getSimpleName(), ioEx.getMessage()),
+					ioEx);
+		}
+		if (status.isError()) {
+			String statusText = status instanceof HttpStatus hs ? hs.getReasonPhrase() : status.toString();
+			throw new RestClientResponseException(
+					"Gemini HTTP " + status.value(),
+					status,
+					statusText,
+					headers,
+					bodyBytes,
+					StandardCharsets.UTF_8);
+		}
+		return bodyBytes;
+	}
+
+	private static String describeCause(Throwable throwable) {
+		Throwable root = throwable;
+		while (root.getCause() != null && root.getCause() != root) {
+			root = root.getCause();
+		}
+		String msg = throwable.getMessage();
+		if (root != throwable && root.getMessage() != null && (msg == null || !msg.contains(root.getMessage()))) {
+			return (msg == null ? "" : msg + " → ") + root.getClass().getSimpleName() + ": " + root.getMessage();
+		}
+		return msg != null ? msg : root.getClass().getSimpleName();
 	}
 
 	private static Map<String, Object> parseJsonMap(byte[] rawBytes, String targetModel) {
@@ -460,8 +513,7 @@ public class GeminiReportClient {
 					.uri("/v1beta/models")
 					.header("x-goog-api-key", properties.apiKey().trim())
 					.accept(MediaType.APPLICATION_JSON)
-					.retrieve()
-					.body(byte[].class);
+					.exchange((request, response) -> readResponseBytes(response, "ListModels"));
 			Map<String, Object> response = parseJsonMap(rawBytes, "ListModels");
 			if (response == null || !(response.get("models") instanceof List<?> rawList)) {
 				return List.of();
@@ -611,9 +663,12 @@ public class GeminiReportClient {
 		return trimmed.trim();
 	}
 
-	private static SimpleClientHttpRequestFactory timeouts(Duration timeout) {
-		SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-		factory.setConnectTimeout(timeout);
+	private static JdkClientHttpRequestFactory timeouts(Duration timeout) {
+		Duration connectTimeout = timeout.compareTo(Duration.ofSeconds(15)) < 0 ? timeout : Duration.ofSeconds(15);
+		HttpClient httpClient = HttpClient.newBuilder()
+				.connectTimeout(connectTimeout)
+				.build();
+		JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
 		factory.setReadTimeout(timeout);
 		return factory;
 	}

@@ -18,7 +18,7 @@ public record PortfolioProperties(
 
 	public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(5);
 	public static final Duration DEFAULT_SYNC_DEADLINE = Duration.ofSeconds(15);
-	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(45);
+	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(75);
 	public static final String DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 
 	public static PortfolioProperties of(Duration requestTimeout, Duration syncDeadline, Kis kis, Kexim kexim) {

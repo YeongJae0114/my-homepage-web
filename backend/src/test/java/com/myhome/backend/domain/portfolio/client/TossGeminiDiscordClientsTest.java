@@ -22,6 +22,9 @@ import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.repository.NotificationLogRepository;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.DailyCandle;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,9 +35,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -349,6 +354,66 @@ class TossGeminiDiscordClientsTest {
 		GeminiReportClient.GeneratedAdvice advice = client.generateAdvisorAdvice("{}", List.of(), "리밸런싱 조언해줘");
 		assertThat(advice.modelUsed()).isEqualTo("gemini-flash-latest");
 		assertThat(advice.markdown()).contains("Flash 폴백 성공");
+		server.verify();
+	}
+
+	@Test
+	void geminiRetriesAndFailsOverWhenResponseStreamTimesOutMidRead() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+		org.springframework.test.web.client.ResponseCreator streamTimeout = request -> new ClientHttpResponse() {
+			@Override
+			public org.springframework.http.HttpStatusCode getStatusCode() {
+				return HttpStatus.OK;
+			}
+
+			@Override
+			public String getStatusText() {
+				return "OK";
+			}
+
+			@Override
+			public void close() {
+			}
+
+			@Override
+			public InputStream getBody() {
+				return new InputStream() {
+					@Override
+					public int read() throws IOException {
+						throw new SocketTimeoutException("Read timed out");
+					}
+				};
+			}
+
+			@Override
+			public HttpHeaders getHeaders() {
+				return new HttpHeaders(); // missing Content-Type -> previously triggered octet-stream RestClientException!
+			}
+		};
+
+		// 1st + retry on primary model time out mid-stream -> must failover to flash-lite!
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(streamTimeout);
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andRespond(streamTimeout);
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models"))
+				.andRespond(withSuccess("""
+						{"models":[{"name":"models/gemini-flash-lite-latest","supportedGenerationMethods":["generateContent"]}]}""",
+						MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"스트림 타임아웃 우회 성공\\",\\"overallSummary\\":\\"정상\\"}"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		GeminiReportClient.GeneratedReport generated = client.generateReportWithMeta(ReportType.DAILY_BRIEF, "{}");
+		assertThat(generated.modelUsed()).isEqualTo("gemini-flash-lite-latest");
+		assertThat(generated.content().headline()).isEqualTo("스트림 타임아웃 우회 성공");
 		server.verify();
 	}
 
