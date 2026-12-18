@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -60,6 +61,14 @@ public class KisClient {
 			Market.NASDAQ, "NAS",
 			Market.NYSE, "NYS",
 			Market.AMEX, "AMS");
+	private static final List<String> NOISY_KR_NAME_TOKENS = List.of(
+			"스팩", "인버스", "레버리지", "2X", "ETN", "선물",
+			"KODEX", "TIGER", "KBSTAR", "RISE", "ACE", "SOL", "PLUS", "HANARO", "ARIRANG", "KOSEF", "KOACT", "TIMEFOLIO");
+	private static final Set<String> NOISY_US_SYMBOLS = Set.of(
+			"TQQQ", "SQQQ", "SOXL", "SOXS", "TSLL", "TSLQ", "NVDL", "NVDD", "CONL", "MSTU", "MSTX", "AMDL",
+			"UVXY", "SVIX", "LABU", "LABD", "SPY", "QQQ", "IVV", "VOO", "IWM", "DIA", "TLT", "SOXX", "SMH");
+	private static final List<String> NOISY_US_NAME_TOKENS = List.of(
+			"2X", "3X", "1.5X", "ULTRA", "INVERSE", "SHORT", "LEVERAGED", "DIREXION", "PROSHARES", "GRANITESHARES", "YIELDMAX", "ETF");
 
 	private final PortfolioProperties.Kis properties;
 	private final RestClient restClient;
@@ -108,6 +117,16 @@ public class KisClient {
 	}
 
 	public record KisDailyPrice(LocalDate date, BigDecimal closePrice) {
+	}
+
+	public record KisRankedStock(
+			String symbol,
+			String name,
+			Market market,
+			BigDecimal price,
+			BigDecimal dailyChangePct,
+			BigDecimal tradingValue
+	) {
 	}
 
 	/** Current (or, after the close, closing) price of a KRX stock or ETF. */
@@ -181,6 +200,106 @@ public class KisClient {
 				.headers(headers -> authorize(headers, "HHDFS76240000"))
 				.retrieve()
 				.body(DailyChartResponse.class));
+	}
+
+	/**
+	 * Top-traded KRX individual stocks ordered by trading value (거래대금순), filtering out penny stocks (< 5,000 KRW),
+	 * SPACs, leveraged/inverse products, and index ETFs.
+	 */
+	public List<KisRankedStock> fetchDomesticTopTraded(int limit) {
+		int safeLimit = Math.max(1, Math.min(20, limit));
+		List<Map<String, Object>> rows = executeRankingWithTokenRetry("KRX-TopTraded", () -> {
+			DomesticRankResponse body = restClient.get()
+					.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/volume-rank")
+							.queryParam("FID_COND_MRKT_DIV_CODE", "J")
+							.queryParam("FID_COND_SCR_DIV_CODE", "20171")
+							.queryParam("FID_INPUT_ISCD", "0000")
+							.queryParam("FID_DIV_CLS_CODE", "0")
+							.queryParam("FID_BLNG_CLS_CODE", "3")
+							.queryParam("FID_TRGT_CLS_CODE", "111111111")
+							.queryParam("FID_TRGT_EXLS_CLS_CODE", "0000000000")
+							.queryParam("FID_INPUT_PRICE_1", "5000")
+							.queryParam("FID_INPUT_PRICE_2", "0")
+							.queryParam("FID_VOL_CNT", "0")
+							.queryParam("FID_INPUT_DATE_1", "")
+							.build())
+					.headers(headers -> authorize(headers, "FHPST01710000"))
+					.retrieve()
+					.body(DomesticRankResponse.class);
+			return body == null ? null : new RankingEnvelope(body.rtCd(), body.msgCd(), body.msg1(), body.output());
+		});
+		return parseDomesticRankedStocks(rows, safeLimit);
+	}
+
+	/**
+	 * Top-traded US individual stocks on the given exchange (NASDAQ / NYSE) ordered by trading value,
+	 * filtering out < $10 penny stocks and leveraged/inverse/index ETFs.
+	 */
+	public List<KisRankedStock> fetchOverseasTopTraded(Market market, int limit) {
+		String exchange = OVERSEAS_EXCHANGE.get(market);
+		if (exchange == null) {
+			throw new IllegalArgumentException("Not an overseas market: " + market);
+		}
+		int safeLimit = Math.max(1, Math.min(20, limit));
+		List<Map<String, Object>> rows = executeRankingWithTokenRetry("US-TopTraded-" + exchange, () -> {
+			DailyChartResponse body = restClient.get()
+					.uri(uri -> uri.path("/uapi/overseas-stock/v1/ranking/trade-pbmn")
+							.queryParam("KEYB", "")
+							.queryParam("AUTH", "")
+							.queryParam("EXCD", exchange)
+							.queryParam("NDAY", "0")
+							.queryParam("PRC1", "10")
+							.queryParam("PRC2", "")
+							.queryParam("VOL_RANG", "0")
+							.build())
+					.headers(headers -> authorize(headers, "HHDFS76320010"))
+					.retrieve()
+					.body(DailyChartResponse.class);
+			return body == null ? null : new RankingEnvelope(body.rtCd(), body.msgCd(), body.msg1(), body.output2());
+		});
+		return parseOverseasRankedStocks(rows, market, safeLimit);
+	}
+
+	private List<Map<String, Object>> executeRankingWithTokenRetry(String label, Supplier<RankingEnvelope> call) {
+		boolean tokenRetried = false;
+		int rateLimitRetries = 0;
+		while (true) {
+			try {
+				RankingEnvelope response = call.get();
+				if (!tokenRetried && isTokenExpired(response == null ? null : response.rtCd(), response == null ? null : response.msgCd())) {
+					log.info("KIS token expired/invalid ({}); reissuing once.", response.msgCd());
+					invalidateToken();
+					tokenRetried = true;
+					continue;
+				}
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES
+						&& isRateLimited(response == null ? null : response.rtCd(), response == null ? null : response.msgCd())) {
+					rateLimitRetries++;
+					backoff(rateLimitRetries);
+					continue;
+				}
+				if (response == null) {
+					throw new IllegalStateException("KIS %s: empty ranking response".formatted(label));
+				}
+				if (!"0".equals(response.rtCd())) {
+					throw new IllegalStateException("KIS %s: %s".formatted(label, response.msg1()));
+				}
+				return response.rows() == null ? List.of() : response.rows();
+			} catch (RestClientResponseException exception) {
+				KisError error = parseError(exception);
+				if (!tokenRetried && isTokenExpiredError(exception, error)) {
+					invalidateToken();
+					tokenRetried = true;
+					continue;
+				}
+				if (rateLimitRetries < MAX_RATE_LIMIT_RETRIES && isRateLimitedError(exception, error)) {
+					rateLimitRetries++;
+					backoff(rateLimitRetries);
+					continue;
+				}
+				throw new IllegalStateException(formatHttpError(label, exception.getStatusCode().value(), error));
+			}
+		}
 	}
 
 	private List<KisDailyPrice> executeDailyWithTokenRetry(
@@ -518,6 +637,129 @@ public class KisClient {
 		}
 		result.sort(Comparator.comparing(KisDailyPrice::date));
 		return result;
+	}
+
+	static List<KisRankedStock> parseDomesticRankedStocks(List<Map<String, Object>> rows, int limit) {
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		List<KisRankedStock> result = new ArrayList<>();
+		for (Map<String, Object> row : rows) {
+			if (row == null) {
+				continue;
+			}
+			String symbol = strField(row, "mksc_shrn_iscd");
+			String name = strField(row, "hts_kor_isnm");
+			BigDecimal price = decField(row, "stck_prpr");
+			BigDecimal changePct = decField(row, "prdy_ctrt");
+			BigDecimal tradingValue = decField(row, "acml_tr_pbmn");
+			if (!StringUtils.hasText(symbol) || !StringUtils.hasText(name) || price == null || price.compareTo(BigDecimal.valueOf(5000)) < 0) {
+				continue;
+			}
+			if (isNoisyDomesticRankedName(name)) {
+				continue;
+			}
+			result.add(new KisRankedStock(
+					symbol,
+					name,
+					Market.KRX,
+					price,
+					changePct,
+					tradingValue == null ? BigDecimal.ZERO : tradingValue));
+			if (result.size() >= limit) {
+				break;
+			}
+		}
+		return result;
+	}
+
+	static List<KisRankedStock> parseOverseasRankedStocks(List<Map<String, Object>> rows, Market market, int limit) {
+		if (rows == null || rows.isEmpty()) {
+			return List.of();
+		}
+		List<KisRankedStock> result = new ArrayList<>();
+		for (Map<String, Object> row : rows) {
+			if (row == null) {
+				continue;
+			}
+			String symbol = strField(row, "symb").toUpperCase(Locale.ROOT);
+			String korName = strField(row, "name");
+			String engName = strField(row, "ename");
+			String displayName = StringUtils.hasText(korName) ? korName : (StringUtils.hasText(engName) ? engName : symbol);
+			BigDecimal price = decField(row, "last");
+			BigDecimal changePct = decField(row, "rate");
+			BigDecimal tradingValue = decField(row, "tamt");
+			if (!StringUtils.hasText(symbol) || price == null || price.compareTo(BigDecimal.TEN) < 0) {
+				continue;
+			}
+			if (isNoisyOverseasRankedStock(symbol, korName + " " + engName)) {
+				continue;
+			}
+			result.add(new KisRankedStock(
+					symbol,
+					displayName,
+					market,
+					price,
+					changePct,
+					tradingValue == null ? BigDecimal.ZERO : tradingValue));
+			if (result.size() >= limit) {
+				break;
+			}
+		}
+		return result;
+	}
+
+	static boolean isNoisyDomesticRankedName(String name) {
+		String upper = name.toUpperCase(Locale.ROOT).trim();
+		for (String token : NOISY_KR_NAME_TOKENS) {
+			if (upper.contains(token)) {
+				return true;
+			}
+		}
+		// Exclude preferred shares ending in "우" / "우B" / "우(전환)" to focus on primary common leaders
+		return upper.endsWith("우B") || upper.endsWith("우(전환)");
+	}
+
+	static boolean isNoisyOverseasRankedStock(String symbol, String combinedName) {
+		if (NOISY_US_SYMBOLS.contains(symbol)) {
+			return true;
+		}
+		String upper = combinedName.toUpperCase(Locale.ROOT);
+		for (String token : NOISY_US_NAME_TOKENS) {
+			if (upper.contains(token)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String strField(Map<String, Object> row, String key) {
+		Object v = row.get(key);
+		return v == null ? "" : v.toString().trim();
+	}
+
+	private static BigDecimal decField(Map<String, Object> row, String key) {
+		String s = strField(row, key).replace(",", "").replace("+", "");
+		if (s.isEmpty()) {
+			return null;
+		}
+		try {
+			return new BigDecimal(s);
+		} catch (NumberFormatException ignored) {
+			return null;
+		}
+	}
+
+	private record RankingEnvelope(String rtCd, String msgCd, String msg1, List<Map<String, Object>> rows) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record DomesticRankResponse(
+			@JsonProperty("rt_cd") String rtCd,
+			@JsonProperty("msg_cd") String msgCd,
+			@JsonProperty("msg1") String msg1,
+			List<Map<String, Object>> output
+	) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

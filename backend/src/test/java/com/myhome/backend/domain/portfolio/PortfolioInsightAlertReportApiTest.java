@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -178,6 +179,34 @@ class PortfolioInsightAlertReportApiTest {
 		mockMvc.perform(get("/api/portfolio/reports/page?fromDate=%s&toDate=%s"
 						.formatted(TODAY, TODAY.minusDays(2))))
 				.andExpect(status().isBadRequest());
+
+		// 5. Watchlist quick-add, patch toggle, and Market Radar endpoint
+		String addedWatch = send(post("/api/portfolio/watchlist/quick-add"), """
+				{"symbol":"NVDA","name":"엔비디아","market":"NASDAQ","instrumentType":"STOCK","watchMemo":"120달러 이하 분할매수"}""")
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.symbol").value("NVDA"))
+				.andExpect(jsonPath("$.watchMemo").value("120달러 이하 분할매수"))
+				.andReturn().getResponse().getContentAsString();
+		long nvdaId = ((Number) JsonPath.read(addedWatch, "$.instrumentId")).longValue();
+
+		mockMvc.perform(get("/api/portfolio/watchlist"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(1))
+				.andExpect(jsonPath("$[0].symbol").value("NVDA"));
+
+		mockMvc.perform(get("/api/portfolio/market-radar"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.kisConfigured").value(false))
+				.andExpect(jsonPath("$.watchlist.length()").value(1));
+
+		send(patch("/api/portfolio/instruments/%d/watch".formatted(nvdaId)), """
+				{"watched":false,"watchMemo":null}""")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.watched").value(false));
+
+		mockMvc.perform(get("/api/portfolio/watchlist"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(0));
 
 		mockMvc.perform(get("/api/portfolio/integrations"))
 				.andExpect(status().isOk())

@@ -6,6 +6,7 @@ import com.myhome.backend.domain.portfolio.dto.AccountDtos.ValuationRequest;
 import com.myhome.backend.domain.portfolio.dto.AccountDtos.ValuationResponse;
 import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.InstrumentRequest;
 import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.InstrumentResponse;
+import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.WatchUpdateRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvFile;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.ImportResult;
@@ -35,6 +36,8 @@ public interface LedgerService {
 	InstrumentResponse createInstrument(InstrumentRequest request);
 
 	InstrumentResponse updateInstrument(Long instrumentId, InstrumentRequest request);
+
+	InstrumentResponse updateInstrumentWatch(Long instrumentId, WatchUpdateRequest request);
 
 	TransactionPage getTransactions(Long accountId, TransactionType type, LocalDate from, LocalDate to, int page, int size);
 

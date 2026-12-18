@@ -27,10 +27,13 @@ public final class InstrumentDtos {
 			boolean fxHedged,
 			@NotNull TaxType taxType,
 			PriceSource priceSource,
-			Boolean active
+			Boolean active,
+			Boolean watched,
+			@Size(max = 200) String watchMemo
 	) {
 		/** Trading currency follows the market: KRX trades in KRW, US exchanges in USD. */
 		public Instrument toEntity() {
+			String trimmedMemo = watchMemo == null || watchMemo.isBlank() ? null : watchMemo.trim();
 			return Instrument.builder()
 					.symbol(symbol.trim().toUpperCase(Locale.ROOT))
 					.name(name.trim())
@@ -43,8 +46,16 @@ public final class InstrumentDtos {
 					.taxType(taxType)
 					.priceSource(priceSource == null ? PriceSource.KIS : priceSource)
 					.active(active == null || active)
+					.watched(Boolean.TRUE.equals(watched))
+					.watchMemo(trimmedMemo)
 					.build();
 		}
+	}
+
+	public record WatchUpdateRequest(
+			boolean watched,
+			@Size(max = 200) String watchMemo
+	) {
 	}
 
 	public record InstrumentResponse(
@@ -59,7 +70,9 @@ public final class InstrumentDtos {
 			boolean fxHedged,
 			TaxType taxType,
 			PriceSource priceSource,
-			boolean active
+			boolean active,
+			boolean watched,
+			String watchMemo
 	) {
 		public static InstrumentResponse from(Instrument instrument) {
 			return new InstrumentResponse(
@@ -74,7 +87,9 @@ public final class InstrumentDtos {
 					instrument.isFxHedged(),
 					instrument.getTaxType(),
 					instrument.getPriceSource(),
-					instrument.isActive());
+					instrument.isActive(),
+					instrument.isWatched(),
+					instrument.getWatchMemo());
 		}
 	}
 }

@@ -161,7 +161,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public List<Instrument> collectionTargets(boolean domestic) {
 		Set<Long> held = heldInstrumentIds();
 		return instrumentRepository.findAllByOrderByNameAsc().stream()
-				.filter(instrument -> held.contains(instrument.getId()))
+				.filter(instrument -> held.contains(instrument.getId()) || instrument.isWatched())
 				.filter(instrument -> instrument.isActive() && instrument.getPriceSource() == PriceSource.KIS)
 				.filter(instrument -> (instrument.getMarket() == Market.KRX) == domestic)
 				.toList();
@@ -171,7 +171,8 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public Set<String> heldForeignCurrencies() {
 		Set<Long> held = heldInstrumentIds();
 		Set<String> currencies = new TreeSet<>();
-		instrumentRepository.findAllById(held).stream()
+		instrumentRepository.findAll().stream()
+				.filter(instrument -> instrument.isActive() && (held.contains(instrument.getId()) || instrument.isWatched()))
 				.filter(Instrument::isForeignCurrency)
 				.forEach(instrument -> currencies.add(instrument.getTradingCurrency()));
 		return currencies;

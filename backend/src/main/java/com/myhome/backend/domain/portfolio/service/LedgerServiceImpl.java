@@ -15,6 +15,7 @@ import com.myhome.backend.domain.portfolio.dto.AccountDtos.ValuationRequest;
 import com.myhome.backend.domain.portfolio.dto.AccountDtos.ValuationResponse;
 import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.InstrumentRequest;
 import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.InstrumentResponse;
+import com.myhome.backend.domain.portfolio.dto.InstrumentDtos.WatchUpdateRequest;
 import com.myhome.backend.domain.portfolio.dto.PortfolioNumbers;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.OpeningBasis;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvFile;
@@ -169,7 +170,23 @@ public class LedgerServiceImpl implements LedgerService {
 		if (identityChanged && transactionRepository.existsByInstrumentId(instrumentId)) {
 			throw new LedgerValidationException("거래가 있는 종목은 시장·종목코드를 바꿀 수 없습니다");
 		}
+		boolean keepExistingWatch = request.watched() == null;
+		boolean prevWatched = instrument.isWatched();
+		String prevWatchMemo = instrument.getWatchMemo();
 		instrument.overwriteWith(candidate);
+		if (keepExistingWatch) {
+			instrument.updateWatch(prevWatched, prevWatchMemo);
+		}
+		return InstrumentResponse.from(instrument);
+	}
+
+	@Override
+	@Transactional
+	public InstrumentResponse updateInstrumentWatch(Long instrumentId, WatchUpdateRequest request) {
+		Instrument instrument = instrumentRepository.findById(instrumentId)
+				.orElseThrow(() -> notFound("종목을 찾을 수 없습니다"));
+		String memo = request.watchMemo() == null || request.watchMemo().isBlank() ? null : request.watchMemo().trim();
+		instrument.updateWatch(request.watched(), memo);
 		return InstrumentResponse.from(instrument);
 	}
 

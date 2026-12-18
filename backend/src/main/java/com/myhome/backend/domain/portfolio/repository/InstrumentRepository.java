@@ -10,5 +10,7 @@ public interface InstrumentRepository extends JpaRepository<Instrument, Long> {
 
 	List<Instrument> findAllByOrderByNameAsc();
 
+	List<Instrument> findByWatchedTrueAndActiveTrueOrderByMarketAscNameAsc();
+
 	Optional<Instrument> findByMarketAndSymbol(Market market, String symbol);
 }

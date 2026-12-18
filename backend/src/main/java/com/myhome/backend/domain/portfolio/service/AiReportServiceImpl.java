@@ -15,12 +15,17 @@ import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailRespon
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportPageResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportSummaryResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.HoldingAnalysis;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.MarketSpotlight;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.RiskAlert;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.WatchlistSignal;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.RadarQuoteItem;
+import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.WatchlistItem;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
 import com.myhome.backend.domain.portfolio.entity.AiReport;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
@@ -45,6 +50,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -108,6 +114,7 @@ public class AiReportServiceImpl implements AiReportService {
 	private final InstrumentRepository instrumentRepository;
 	private final DashboardService dashboardService;
 	private final InstrumentInsightService insightService;
+	private final MarketRadarService marketRadarService;
 	private final GeminiReportClient geminiClient;
 	private final KisClient kisClient;
 	private final TossInvestClient tossClient;
@@ -131,6 +138,7 @@ public class AiReportServiceImpl implements AiReportService {
 			InstrumentRepository instrumentRepository,
 			DashboardService dashboardService,
 			InstrumentInsightService insightService,
+			MarketRadarService marketRadarService,
 			GeminiReportClient geminiClient,
 			KisClient kisClient,
 			TossInvestClient tossClient,
@@ -139,8 +147,8 @@ public class AiReportServiceImpl implements AiReportService {
 			IntegrationStatus integrationStatus,
 			PlatformTransactionManager transactionManager
 	) {
-		this(reportRepository, profileRepository, instrumentRepository, dashboardService, insightService, geminiClient,
-				kisClient, tossClient, newsRssClient, discordSender,
+		this(reportRepository, profileRepository, instrumentRepository, dashboardService, insightService, marketRadarService,
+				geminiClient, kisClient, tossClient, newsRssClient, discordSender,
 				integrationStatus, new TransactionTemplate(transactionManager), Clock.systemUTC(), true);
 	}
 
@@ -160,11 +168,34 @@ public class AiReportServiceImpl implements AiReportService {
 			Clock clock,
 			boolean asyncExecution
 	) {
+		this(reportRepository, profileRepository, instrumentRepository, dashboardService, insightService, null,
+				geminiClient, kisClient, tossClient, newsRssClient, discordSender,
+				integrationStatus, txTemplate, clock, asyncExecution);
+	}
+
+	AiReportServiceImpl(
+			AiReportRepository reportRepository,
+			InvestorProfileRepository profileRepository,
+			InstrumentRepository instrumentRepository,
+			DashboardService dashboardService,
+			InstrumentInsightService insightService,
+			MarketRadarService marketRadarService,
+			GeminiReportClient geminiClient,
+			KisClient kisClient,
+			TossInvestClient tossClient,
+			MarketNewsRssClient newsRssClient,
+			DiscordNotificationSender discordSender,
+			IntegrationStatus integrationStatus,
+			TransactionTemplate txTemplate,
+			Clock clock,
+			boolean asyncExecution
+	) {
 		this.reportRepository = reportRepository;
 		this.profileRepository = profileRepository;
 		this.instrumentRepository = instrumentRepository;
 		this.dashboardService = dashboardService;
 		this.insightService = insightService;
+		this.marketRadarService = marketRadarService;
 		this.geminiClient = geminiClient;
 		this.kisClient = kisClient;
 		this.tossClient = tossClient;
@@ -485,8 +516,12 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 		}
 
-		List<String> holdingNames = dashboard.holdings().stream().map(Holding::name).distinct().toList();
-		List<NewsHeadline> rawHeadlines = newsRssClient == null ? List.of() : newsRssClient.fetchUsMarketHeadlines(holdingNames);
+		MarketRadarResponse radar = loadRadarSafely();
+		List<String> keywordNames = new ArrayList<>(dashboard.holdings().stream().map(Holding::name).distinct().toList());
+		if (radar != null) {
+			radar.watchlist().stream().map(WatchlistItem::name).forEach(keywordNames::add);
+		}
+		List<NewsHeadline> rawHeadlines = newsRssClient == null ? List.of() : newsRssClient.fetchUsMarketHeadlines(keywordNames);
 		ClassifiedNews newsResult = classifyFreshVsOngoingHeadlines(rawHeadlines, memory.priorTopicSignatures());
 
 		List<Map<String, Object>> myHoldings = new ArrayList<>();
@@ -511,15 +546,31 @@ public class AiReportServiceImpl implements AiReportService {
 		root.put("dayOfWeek", today.getDayOfWeek().name());
 		root.put("dailyFocusAngle", focusAngleFor(today.getDayOfWeek(), ReportType.MORNING_BRIEF));
 		root.put("usBenchmarks", benchmarks);
+		if (radar != null) {
+			if (!radar.usSectorLeaders().isEmpty()) {
+				root.put("usSectorLeaders", toRadarMaps(radar.usSectorLeaders()));
+			}
+			if (!radar.usTopTraded().isEmpty()) {
+				root.put("usTopTraded", toRadarMaps(radar.usTopTraded()));
+			}
+			List<Map<String, Object>> usBearish = extractBearishMovers(radar.usSectorLeaders(), radar.usTopTraded());
+			if (!usBearish.isEmpty()) {
+				root.put("bearishMovers", usBearish);
+			}
+			List<Map<String, Object>> watchlistMaps = toWatchlistMaps(radar.watchlist());
+			if (!watchlistMaps.isEmpty()) {
+				root.put("myWatchlist", watchlistMaps);
+			}
+		}
 		root.put("fxRates", dashboard.freshness().fxRates());
 		root.put("brandNewHeadlines", newsResult.brandNew().stream()
 				.limit(10)
-				.map(n -> Map.of("source", n.source(), "title", n.title(), "summary", n.summary()))
+				.map(AiReportServiceImpl::toHeadlineMap)
 				.toList());
 		if (!newsResult.ongoingFollowUps().isEmpty()) {
 			root.put("ongoingFollowUpHeadlines", newsResult.ongoingFollowUps().stream()
 					.limit(3)
-					.map(n -> Map.of("source", n.source(), "title", n.title(), "summary", n.summary()))
+					.map(AiReportServiceImpl::toHeadlineMap)
 					.toList());
 		}
 		root.put("newsDeduplicationMeta", Map.of(
@@ -681,20 +732,48 @@ public class AiReportServiceImpl implements AiReportService {
 			root.put("dcRiskSummary", dcRisk);
 		}
 		root.put("holdings", holdings);
+		MarketRadarResponse radar = loadRadarSafely();
+		if (radar != null) {
+			if (!radar.krSectorLeaders().isEmpty()) {
+				root.put("krSectorLeaders", toRadarMaps(radar.krSectorLeaders()));
+			}
+			if (!radar.krTopTraded().isEmpty()) {
+				root.put("krTopTraded", toRadarMaps(radar.krTopTraded()));
+			}
+			if (reportType == ReportType.WEEKLY || reportType == ReportType.ON_DEMAND) {
+				if (!radar.usSectorLeaders().isEmpty()) {
+					root.put("usSectorLeaders", toRadarMaps(radar.usSectorLeaders()));
+				}
+				if (!radar.usTopTraded().isEmpty()) {
+					root.put("usTopTraded", toRadarMaps(radar.usTopTraded()));
+				}
+			}
+			List<Map<String, Object>> krBearish = extractBearishMovers(radar.krSectorLeaders(), radar.krTopTraded());
+			if (!krBearish.isEmpty()) {
+				root.put("bearishMovers", krBearish);
+			}
+			List<Map<String, Object>> watchlistMaps = toWatchlistMaps(radar.watchlist());
+			if (!watchlistMaps.isEmpty()) {
+				root.put("myWatchlist", watchlistMaps);
+			}
+		}
 		if (reportType == ReportType.DAILY_BRIEF && newsRssClient != null) {
-			List<String> holdingNames = dashboard.holdings().stream().map(Holding::name).distinct().toList();
-			List<NewsHeadline> rawKr = newsRssClient.fetchKrMarketHeadlines(holdingNames);
+			List<String> keywordNames = new ArrayList<>(dashboard.holdings().stream().map(Holding::name).distinct().toList());
+			if (radar != null) {
+				radar.watchlist().stream().map(WatchlistItem::name).forEach(keywordNames::add);
+			}
+			List<NewsHeadline> rawKr = newsRssClient.fetchKrMarketHeadlines(keywordNames);
 			ClassifiedNews krNewsResult = classifyFreshVsOngoingHeadlines(rawKr, memory.priorTopicSignatures());
 			if (!krNewsResult.brandNew().isEmpty()) {
 				root.put("brandNewKrHeadlines", krNewsResult.brandNew().stream()
 						.limit(8)
-						.map(n -> Map.of("source", n.source(), "title", n.title(), "summary", n.summary()))
+						.map(AiReportServiceImpl::toHeadlineMap)
 						.toList());
 			}
 			if (!krNewsResult.ongoingFollowUps().isEmpty()) {
 				root.put("ongoingFollowUpHeadlines", krNewsResult.ongoingFollowUps().stream()
 						.limit(3)
-						.map(n -> Map.of("source", n.source(), "title", n.title(), "summary", n.summary()))
+						.map(AiReportServiceImpl::toHeadlineMap)
 						.toList());
 			}
 			root.put("newsDeduplicationMeta", Map.of(
@@ -845,6 +924,12 @@ public class AiReportServiceImpl implements AiReportService {
 						}
 						if (parsed.actionChecklist() != null && !parsed.actionChecklist().isEmpty()) {
 							item.put("previousActions", parsed.actionChecklist().stream().limit(3).toList());
+						}
+						if (parsed.marketSpotlights() != null && !parsed.marketSpotlights().isEmpty()) {
+							item.put("coveredSpotlights", parsed.marketSpotlights().stream()
+									.map(s -> s.name() + "(" + s.symbol() + ")")
+									.limit(4)
+									.toList());
 						}
 					}
 				} catch (RuntimeException ignored) {
@@ -1069,19 +1154,14 @@ public class AiReportServiceImpl implements AiReportService {
 		List<EmbedField> fields = new ArrayList<>();
 		if (type == ReportType.MORNING_BRIEF) {
 			if (!snapshot.benchmarkLines().isEmpty()) {
-				fields.add(new EmbedField("🇺🇸 간밤 미국 시장 마감", String.join("\n", snapshot.benchmarkLines()), false));
+				fields.add(new EmbedField("🇺🇸 간밤 미국 시장 마감", truncateField(String.join("\n", snapshot.benchmarkLines())), false));
 			} else if (StringUtils.hasText(content.marketContext())) {
-				fields.add(new EmbedField("🇺🇸 간밤 미국·글로벌 흐름", content.marketContext(), false));
+				fields.add(new EmbedField("🇺🇸 간밤 미국·글로벌 흐름", truncateField(content.marketContext()), false));
 			}
-			if (!content.riskAlerts().isEmpty()) {
-				StringBuilder news = new StringBuilder();
-				for (RiskAlert item : content.riskAlerts()) {
-					news.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
-				}
-				fields.add(new EmbedField("🆕 오늘 새로 나온 미국 소식", news.toString().trim(), false));
-			}
+			appendBullAndBearNewsFields(fields, content.riskAlerts(), true);
+			appendSpotlightAndWatchlistFields(fields, content);
 			if (StringUtils.hasText(content.ongoingContextSummary())) {
-				fields.add(new EmbedField("📌 이미 알고 있는 기존 흐름 정리", content.ongoingContextSummary(), false));
+				fields.add(new EmbedField("📌 이미 알고 있는 기존 흐름 정리", truncateField(content.ongoingContextSummary()), false));
 			}
 			if (!content.holdingAnalyses().isEmpty()) {
 				StringBuilder watch = new StringBuilder();
@@ -1093,11 +1173,11 @@ public class AiReportServiceImpl implements AiReportService {
 					}
 					watch.append("\n");
 				}
-				fields.add(new EmbedField("🎯 내 보유 종목 개장 전 포인트", watch.toString().trim(), false));
+				fields.add(new EmbedField("🎯 내 보유 종목 개장 전 포인트", truncateField(watch.toString().trim()), false));
 			}
 		} else {
 			if (type == ReportType.DAILY_BRIEF && !snapshot.benchmarkLines().isEmpty()) {
-				fields.add(new EmbedField("🇰🇷 오늘 한국 시장 마감", String.join("\n", snapshot.benchmarkLines()), false));
+				fields.add(new EmbedField("🇰🇷 오늘 한국 시장 마감", truncateField(String.join("\n", snapshot.benchmarkLines())), false));
 			}
 			if (snapshot.netWorthKrw() != null) {
 				NumberFormat nf = NumberFormat.getInstance(Locale.KOREA);
@@ -1108,18 +1188,10 @@ public class AiReportServiceImpl implements AiReportService {
 				}
 				fields.add(new EmbedField("💰 내 현재 순자산", nw, false));
 			}
-			if (!content.riskAlerts().isEmpty()) {
-				StringBuilder krNews = new StringBuilder();
-				for (RiskAlert item : content.riskAlerts()) {
-					krNews.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
-				}
-				fields.add(new EmbedField(
-						type == ReportType.DAILY_BRIEF ? "🆕 오늘 새로 나온 한국 소식" : "🆕 이번 주 새로 체크할 변화",
-						krNews.toString().trim(),
-						false));
-			}
+			appendBullAndBearNewsFields(fields, content.riskAlerts(), false);
+			appendSpotlightAndWatchlistFields(fields, content);
 			if (StringUtils.hasText(content.ongoingContextSummary())) {
-				fields.add(new EmbedField("📌 이미 알고 있는 기존 흐름 정리", content.ongoingContextSummary(), false));
+				fields.add(new EmbedField("📌 이미 알고 있는 기존 흐름 정리", truncateField(content.ongoingContextSummary()), false));
 			}
 			if (!content.holdingAnalyses().isEmpty()) {
 				StringBuilder points = new StringBuilder();
@@ -1127,7 +1199,7 @@ public class AiReportServiceImpl implements AiReportService {
 					points.append("• **").append(h.name()).append("** (`").append(h.stance()).append("`): ")
 							.append(h.summary()).append("\n");
 				}
-				fields.add(new EmbedField("👀 코치가 본 핵심 포인트", points.toString().trim(), false));
+				fields.add(new EmbedField("👀 내 보유 종목 진단", truncateField(points.toString().trim()), false));
 			}
 		}
 
@@ -1138,12 +1210,12 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 			fields.add(new EmbedField(
 					type == ReportType.MORNING_BRIEF ? "☕ 출근길 코치의 한마디" : "🧭 코치의 추천 액션",
-					actions.toString().trim(),
+					truncateField(actions.toString().trim()),
 					false));
 		}
 
 		if (StringUtils.hasText(content.finalEasySummary())) {
-			fields.add(new EmbedField("📝 마지막 핵심 정리 (쉬운 3줄 요약)", content.finalEasySummary(), false));
+			fields.add(new EmbedField("📝 마지막 핵심 정리 (쉬운 3줄 요약)", truncateField(content.finalEasySummary()), false));
 		}
 
 		discordSender.send(new DiscordEmbedMessage(
@@ -1154,6 +1226,185 @@ public class AiReportServiceImpl implements AiReportService {
 				content.overallSummary(),
 				color,
 				fields), type == ReportType.ON_DEMAND);
+	}
+
+	private MarketRadarResponse loadRadarSafely() {
+		if (marketRadarService == null) {
+			return null;
+		}
+		try {
+			return marketRadarService.getMarketRadar(false);
+		} catch (RuntimeException exception) {
+			log.debug("Skipping market radar enrichment for AI report: {}", exception.getMessage());
+			return null;
+		}
+	}
+
+	private static Map<String, Object> toHeadlineMap(NewsHeadline n) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		map.put("source", n.source());
+		map.put("title", n.title());
+		map.put("summary", n.summary());
+		map.put("toneHint", MarketNewsRssClient.isBearishHeadline(n) ? "BEARISH_OR_RISK" : "GENERAL_OR_BULLISH");
+		return map;
+	}
+
+	private static List<Map<String, Object>> toRadarMaps(List<RadarQuoteItem> items) {
+		return items.stream()
+				.filter(i -> !i.held())
+				.map(i -> {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("symbol", i.symbol());
+					m.put("name", i.name());
+					m.put("sector", i.sector());
+					m.put("currency", i.tradingCurrency());
+					m.put("price", i.price());
+					if (i.dailyChangePct() != null) {
+						m.put("dailyChangePct", i.dailyChangePct());
+					}
+					if (i.tradingValue() != null) {
+						m.put("tradingValue", i.tradingValue());
+					}
+					return m;
+				})
+				.toList();
+	}
+
+	private static List<Map<String, Object>> extractBearishMovers(
+			List<RadarQuoteItem> sectors, List<RadarQuoteItem> topTraded) {
+		Map<String, RadarQuoteItem> negatives = new LinkedHashMap<>();
+		for (List<RadarQuoteItem> group : List.of(sectors, topTraded)) {
+			for (RadarQuoteItem item : group) {
+				if (item.dailyChangePct() != null && item.dailyChangePct().signum() < 0) {
+					negatives.putIfAbsent(item.symbol(), item);
+				}
+			}
+		}
+		return negatives.values().stream()
+				.sorted(Comparator.comparing(RadarQuoteItem::dailyChangePct))
+				.limit(5)
+				.map(i -> Map.<String, Object>of(
+						"symbol", i.symbol(),
+						"name", i.name(),
+						"sector", i.sector(),
+						"dailyChangePct", i.dailyChangePct()))
+				.toList();
+	}
+
+	private static List<Map<String, Object>> toWatchlistMaps(List<WatchlistItem> items) {
+		return items.stream()
+				.filter(i -> !i.held())
+				.map(i -> {
+					Map<String, Object> m = new LinkedHashMap<>();
+					m.put("symbol", i.symbol());
+					m.put("name", i.name());
+					m.put("market", i.market().name());
+					m.put("currency", i.tradingCurrency());
+					if (i.closePrice() != null) {
+						m.put("closePrice", i.closePrice());
+					}
+					if (i.dailyChangePct() != null) {
+						m.put("dailyChangePct", i.dailyChangePct());
+					}
+					if (StringUtils.hasText(i.watchMemo())) {
+						m.put("watchMemo", i.watchMemo());
+					}
+					return m;
+				})
+				.toList();
+	}
+
+	private static void appendBullAndBearNewsFields(List<EmbedField> fields, List<RiskAlert> alerts, boolean usMarket) {
+		if (alerts == null || alerts.isEmpty()) {
+			return;
+		}
+		List<RiskAlert> bulls = new ArrayList<>();
+		List<RiskAlert> bears = new ArrayList<>();
+		for (RiskAlert item : alerts) {
+			if (isBearishAlert(item)) {
+				bears.add(item);
+			} else {
+				bulls.add(item);
+			}
+		}
+		if (!bulls.isEmpty()) {
+			StringBuilder sb = new StringBuilder();
+			for (RiskAlert item : bulls) {
+				sb.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
+			}
+			fields.add(new EmbedField(
+					usMarket ? "📈 간밤 미국 호재 · 상승 동력" : "📈 오늘의 호재 · 상승 동력",
+					truncateField(sb.toString().trim()),
+					false));
+		}
+		if (!bears.isEmpty()) {
+			StringBuilder sb = new StringBuilder();
+			for (RiskAlert item : bears) {
+				sb.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
+			}
+			fields.add(new EmbedField(
+					usMarket ? "🚨 간밤 미국 악재 · 경계 리스크" : "🚨 오늘의 악재 · 경계 리스크",
+					truncateField(sb.toString().trim()),
+					false));
+		}
+	}
+
+	private static void appendSpotlightAndWatchlistFields(List<EmbedField> fields, StructuredReportContent content) {
+		if (content.marketSpotlights() != null && !content.marketSpotlights().isEmpty()) {
+			StringBuilder sb = new StringBuilder();
+			for (MarketSpotlight s : content.marketSpotlights()) {
+				boolean bear = s.sentiment() != null && s.sentiment().toUpperCase(Locale.ROOT).contains("BEAR");
+				String badge = bear ? "🚨[악재·주의]" : "📈[호재·강세]";
+				sb.append("• ").append(badge).append(" **").append(s.name()).append("**");
+				if (StringUtils.hasText(s.changeSummary())) {
+					sb.append(" (").append(s.changeSummary()).append(")");
+				}
+				sb.append(": ").append(s.whyHot());
+				if (StringUtils.hasText(s.relationToMe())) {
+					sb.append(" → _").append(s.relationToMe()).append("_");
+				}
+				sb.append("\n");
+			}
+			fields.add(new EmbedField("🔥 비보유 시장 주목주 (호재·악재)", truncateField(sb.toString().trim()), false));
+		}
+		if (content.watchlistSignals() != null && !content.watchlistSignals().isEmpty()) {
+			StringBuilder sb = new StringBuilder();
+			for (WatchlistSignal w : content.watchlistSignals()) {
+				sb.append("• **").append(w.name()).append("** (`").append(w.stance()).append("`): ").append(w.summary());
+				if (StringUtils.hasText(w.actionNote())) {
+					sb.append(" · ").append(w.actionNote());
+				}
+				sb.append("\n");
+			}
+			fields.add(new EmbedField("👀 내 관심 종목 체크", truncateField(sb.toString().trim()), false));
+		}
+	}
+
+	static boolean isBearishAlert(RiskAlert item) {
+		if (item == null) {
+			return false;
+		}
+		if (StringUtils.hasText(item.sentiment())) {
+			String upper = item.sentiment().trim().toUpperCase(Locale.ROOT);
+			if (upper.contains("BEAR") || upper.contains("악재") || upper.contains("NEGATIVE") || upper.contains("RISK")) {
+				return true;
+			}
+			if (upper.contains("BULL") || upper.contains("호재") || upper.contains("POSITIVE")) {
+				return false;
+			}
+		}
+		if ("HIGH".equalsIgnoreCase(item.severity())) {
+			return true;
+		}
+		return MarketNewsRssClient.isBearishHeadline(
+				new NewsHeadline("", item.title() == null ? "" : item.title(), item.detail() == null ? "" : item.detail(), null));
+	}
+
+	private static String truncateField(String value) {
+		if (value == null) {
+			return "";
+		}
+		return value.length() <= 980 ? value : value.substring(0, 977) + "…";
 	}
 
 	private AiReportDetailResponse toDetail(AiReport report) {

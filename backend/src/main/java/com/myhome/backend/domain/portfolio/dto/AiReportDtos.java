@@ -27,16 +27,37 @@ public final class AiReportDtos {
 			String finalEasySummary,
 			List<RiskAlert> riskAlerts,
 			List<HoldingAnalysis> holdingAnalyses,
+			List<WatchlistSignal> watchlistSignals,
+			List<MarketSpotlight> marketSpotlights,
 			List<String> actionChecklist
 	) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public record RiskAlert(String severity, String title, String detail) {
+	public record RiskAlert(String severity, String sentiment, String title, String detail) {
+		public RiskAlert(String severity, String title, String detail) {
+			this(severity, null, title, detail);
+		}
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record HoldingAnalysis(String symbol, String name, String stance, String summary, String watchPoint) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record WatchlistSignal(String symbol, String name, String stance, String summary, String actionNote) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record MarketSpotlight(
+			String symbol,
+			String name,
+			String sector,
+			String sentiment,
+			String changeSummary,
+			String whyHot,
+			String relationToMe
+	) {
 	}
 
 	public record AiReportSummaryResponse(

@@ -150,6 +150,40 @@ class MarketNewsRssClientTest {
 	}
 
 	@Test
+	void preservesBearishRiskHeadlinesEvenWhenBullishArticlesAreNewer() {
+		Instant now = Instant.parse("2026-12-16T22:45:00Z");
+		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+
+		String feed = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<rss version="2.0"><channel>
+				  <item><title>코스피 상승 출발 기대 1</title><description>강세</description><pubDate>Wed, 16 Dec 2026 22:40:00 GMT</pubDate></item>
+				  <item><title>신고가 랠리 지속 전망 2</title><description>호조</description><pubDate>Wed, 16 Dec 2026 22:35:00 GMT</pubDate></item>
+				  <item><title>수출 호조세 이어져 3</title><description>성장</description><pubDate>Wed, 16 Dec 2026 22:30:00 GMT</pubDate></item>
+				  <item><title>기관 매수 유입 확대 4</title><description>기대</description><pubDate>Wed, 16 Dec 2026 22:25:00 GMT</pubDate></item>
+				  <item><title>반도체 실적 하향 우려 및 외국인 순매도 급락 경고</title><description>관세 리스크 부각</description><pubDate>Wed, 16 Dec 2026 19:00:00 GMT</pubDate></item>
+				</channel></rss>
+				""";
+
+		server.expect(once(), requestTo("https://hk.test/finance"))
+				.andRespond(withSuccess(feed, MediaType.APPLICATION_XML));
+
+		MarketNewsRssClient client = new MarketNewsRssClient(
+				builder.build(),
+				List.of(),
+				List.of(new FeedSource("한경 증권", "https://hk.test/finance", 3)),
+				fixedClock);
+
+		List<NewsHeadline> kr = client.fetchKrMarketHeadlines(List.of());
+		assertThat(kr).hasSize(3);
+		assertThat(kr).anyMatch(h -> h.title().contains("급락 경고") && MarketNewsRssClient.isBearishHeadline(h));
+		server.verify();
+	}
+
+	@Test
 	void rejectsXmlWithDoctypeToPreventXxe() {
 		String malicious = """
 				<?xml version="1.0" encoding="UTF-8"?>

@@ -81,6 +81,12 @@ public class Instrument {
 	@Column(nullable = false)
 	private boolean active;
 
+	@Column(nullable = false)
+	private boolean watched;
+
+	@Column(name = "watch_memo", length = 200)
+	private String watchMemo;
+
 	@CreationTimestamp
 	@Column(nullable = false, updatable = false)
 	private LocalDateTime createdAt;
@@ -101,7 +107,9 @@ public class Instrument {
 			boolean fxHedged,
 			TaxType taxType,
 			PriceSource priceSource,
-			boolean active
+			boolean active,
+			boolean watched,
+			String watchMemo
 	) {
 		this.symbol = symbol;
 		this.name = name;
@@ -114,6 +122,16 @@ public class Instrument {
 		this.taxType = taxType;
 		this.priceSource = priceSource;
 		this.active = active;
+		this.watched = watched;
+		this.watchMemo = watchMemo;
+	}
+
+	public void updateWatch(boolean watched, String watchMemo) {
+		this.watched = watched;
+		this.watchMemo = watchMemo;
+		if (watched && !this.active) {
+			this.active = true;
+		}
 	}
 
 	public boolean isForeignCurrency() {
@@ -132,5 +150,7 @@ public class Instrument {
 		this.taxType = source.taxType;
 		this.priceSource = source.priceSource;
 		this.active = source.active;
+		this.watched = source.watched;
+		this.watchMemo = source.watchMemo;
 	}
 }

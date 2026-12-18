@@ -84,20 +84,26 @@ function lastMonthRange(todayIso: string): { fromDate: string; toDate: string } 
   };
 }
 
-function severityStyle(severity: string) {
-  switch (severity.toUpperCase()) {
-    case "HIGH":
-      return "border-rose-300/30 bg-rose-400/10 text-rose-200";
-    case "MEDIUM":
-      return "border-amber-300/30 bg-amber-400/10 text-amber-200";
-    default:
-      return "border-cyan-300/30 bg-cyan-400/10 text-cyan-200";
+const BEARISH_HINT_WORDS = [
+  "하락", "급락", "약세", "우려", "경고", "쇼크", "적자", "하향", "순매도", "관세", "제재", "둔화", "위기", "부진", "악재", "차익실현", "폭락",
+];
+
+function isBearishRiskAlert(item: { severity: string; sentiment?: string | null; title: string; detail: string }): boolean {
+  if (item.sentiment) {
+    const upper = item.sentiment.toUpperCase();
+    if (upper.includes("BEAR") || upper.includes("악재") || upper.includes("NEGATIVE") || upper.includes("RISK")) return true;
+    if (upper.includes("BULL") || upper.includes("호재") || upper.includes("POSITIVE")) return false;
   }
+  if (item.severity?.toUpperCase() === "HIGH") return true;
+  const text = `${item.title} ${item.detail}`;
+  return BEARISH_HINT_WORDS.some((w) => text.includes(w));
 }
 
 function stanceStyle(stance: string) {
   if (stance.includes("주의")) return "border-amber-300/30 bg-amber-400/10 text-amber-200";
-  if (stance.includes("양호") || stance.includes("긍정")) return "border-emerald-300/30 bg-emerald-300/10 text-emerald-200";
+  if (stance.includes("양호") || stance.includes("긍정") || stance.includes("매수")) {
+    return "border-emerald-300/30 bg-emerald-300/10 text-emerald-200";
+  }
   return "border-cyan-300/30 bg-cyan-400/10 text-cyan-200";
 }
 
@@ -525,20 +531,132 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                     ) : null}
                   </div>
 
-                  {detail.content.riskAlerts.length > 0 ? (
+                  {detail.content.riskAlerts.length > 0 ? (() => {
+                    const bullish = detail.content.riskAlerts.filter((r) => !isBearishRiskAlert(r));
+                    const bearish = detail.content.riskAlerts.filter((r) => isBearishRiskAlert(r));
+                    return (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid content-start gap-2">
+                          <h4 className="text-xs font-semibold text-emerald-200">
+                            {detail.reportType === "MORNING_BRIEF" ? "📈 간밤 미국 호재 · 상승 동력" : "📈 오늘의 호재 · 상승 동력"}
+                          </h4>
+                          {bullish.length === 0 ? (
+                            <p className="rounded-md border border-white/10 bg-white/[0.02] p-3 text-xs text-zinc-500">
+                              뚜렷한 신규 호재 소식이 없습니다.
+                            </p>
+                          ) : (
+                            bullish.map((item, idx) => (
+                              <div key={`bull-${idx}`} className="rounded-md border border-emerald-300/25 bg-emerald-300/[0.06] p-3 text-xs text-emerald-100">
+                                <p className="font-semibold">📈 {item.title}</p>
+                                <p className="mt-1 text-zinc-200/90">{item.detail}</p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+
+                        <div className="grid content-start gap-2">
+                          <h4 className="text-xs font-semibold text-rose-200">
+                            {detail.reportType === "MORNING_BRIEF" ? "🚨 간밤 미국 악재 · 경계 리스크" : "🚨 오늘의 악재 · 경계 리스크"}
+                          </h4>
+                          {bearish.length === 0 ? (
+                            <p className="rounded-md border border-white/10 bg-white/[0.02] p-3 text-xs text-zinc-500">
+                              뚜렷한 신규 악재·경고 소식이 없습니다.
+                            </p>
+                          ) : (
+                            bearish.map((item, idx) => (
+                              <div key={`bear-${idx}`} className="rounded-md border border-rose-300/30 bg-rose-400/10 p-3 text-xs text-rose-100">
+                                <p className="font-semibold">🚨 {item.title}</p>
+                                <p className="mt-1 text-rose-100/90">{item.detail}</p>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })() : null}
+
+                  {(detail.content.marketSpotlights?.length ?? 0) > 0 ? (
                     <div className="grid gap-2">
                       <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                        {detail.reportType === "MORNING_BRIEF"
-                          ? "🆕 간밤 새로 나온 미국 핵심 소식"
-                          : detail.reportType === "DAILY_BRIEF"
-                            ? "🆕 오늘 새로 나온 한국 핵심 소식"
-                            : "🆕 새로 체크할 핵심 변화"}
+                        🔥 비보유 시장 주목주 (섹터·거래대금·뉴스 기반 호재 & 악재)
                       </h4>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {detail.content.riskAlerts.map((risk, idx) => (
-                          <div key={idx} className={cn("rounded-md border p-3 text-xs", severityStyle(risk.severity))}>
-                            <p className="font-semibold">{risk.title}</p>
-                            <p className="mt-1 opacity-90">{risk.detail}</p>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {detail.content.marketSpotlights!.map((spot, idx) => {
+                          const isBear = !!spot.sentiment && spot.sentiment.toUpperCase().includes("BEAR");
+                          return (
+                            <div
+                              key={`spot-${idx}`}
+                              className={cn(
+                                "rounded-lg border p-3.5 text-xs",
+                                isBear
+                                  ? "border-sky-300/25 bg-sky-400/[0.06]"
+                                  : "border-rose-300/25 bg-rose-400/[0.06]",
+                              )}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-zinc-100">{spot.name}</span>{" "}
+                                  <span className="font-mono text-[11px] text-zinc-400">{spot.symbol}</span>
+                                  {spot.sector ? (
+                                    <span className="ml-1.5 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                                      {spot.sector}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <span
+                                  className={cn(
+                                    "rounded px-2 py-0.5 text-[11px] font-medium",
+                                    isBear ? "bg-sky-400/15 text-sky-200" : "bg-rose-400/15 text-rose-200",
+                                  )}
+                                >
+                                  {isBear ? "🚨 악재·주의" : "📈 호재·강세"}
+                                  {spot.changeSummary ? ` · ${spot.changeSummary}` : ""}
+                                </span>
+                              </div>
+                              <p className="mt-2 leading-relaxed text-zinc-200">{spot.whyHot}</p>
+                              {spot.relationToMe ? (
+                                <p className="mt-1.5 text-[11px] text-zinc-400">내 계좌 시각: {spot.relationToMe}</p>
+                              ) : null}
+                              {onOpenCoach ? (
+                                <div className="mt-2 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onOpenCoach(
+                                        `브리핑 주목주로 나온 ${spot.name}(${spot.symbol})의 호재와 악재를 더 자세히 비교해 주고, 내 현재 포트폴리오에 관심 종목으로 추가하거나 편입할 가치가 있는지 알려줘.`,
+                                      )
+                                    }
+                                    className="rounded bg-white/[0.07] px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-300/20"
+                                  >
+                                    💬 코치에게 이 종목 묻기
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {(detail.content.watchlistSignals?.length ?? 0) > 0 ? (
+                    <div className="grid gap-2">
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-200/90">
+                        👀 내 관심 종목 체크
+                      </h4>
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {detail.content.watchlistSignals!.map((w, idx) => (
+                          <div key={`watch-${idx}`} className="rounded-md border border-amber-300/20 bg-amber-300/[0.04] p-3.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-zinc-100">
+                                ⭐ {w.name} <span className="font-mono text-zinc-500">{w.symbol}</span>
+                              </span>
+                              <span className={cn("rounded border px-2 py-0.5 text-[11px] font-medium", stanceStyle(w.stance))}>
+                                {w.stance}
+                              </span>
+                            </div>
+                            <p className="mt-2 leading-relaxed text-zinc-200">{w.summary}</p>
+                            {w.actionNote ? <p className="mt-1 text-amber-200/80">메모 비교: {w.actionNote}</p> : null}
                           </div>
                         ))}
                       </div>

@@ -65,8 +65,15 @@ export type InstrumentInput = {
   taxType: TaxType;
   priceSource: PriceSource;
   active: boolean;
+  watched?: boolean;
+  watchMemo?: string | null;
 };
-export type Instrument = InstrumentInput & { id: number; tradingCurrency: string };
+export type Instrument = InstrumentInput & {
+  id: number;
+  tradingCurrency: string;
+  watched: boolean;
+  watchMemo: string | null;
+};
 
 export type TransactionInput = {
   accountId: number;
@@ -421,15 +428,78 @@ export type ReportType = "MORNING_BRIEF" | "DAILY_BRIEF" | "WEEKLY" | "ON_DEMAND
 export type AiReportCategory = "ALL" | "US" | "KR" | "WEEKLY";
 export type ReportStatus = "GENERATING" | "READY" | "FAILED";
 export type ReportDataSource = "TOSS_AND_KIS" | "KIS_ONLY";
+export type WatchlistSignal = {
+  symbol: string;
+  name: string;
+  stance: string;
+  summary: string;
+  actionNote?: string | null;
+};
+export type MarketSpotlight = {
+  symbol: string;
+  name: string;
+  sector: string;
+  sentiment?: string | null;
+  changeSummary: string;
+  whyHot: string;
+  relationToMe?: string | null;
+};
 export type StructuredReportContent = {
   headline: string;
   overallSummary: string;
   marketContext: string;
   ongoingContextSummary?: string | null;
   finalEasySummary?: string | null;
-  riskAlerts: { severity: string; title: string; detail: string }[];
+  riskAlerts: { severity: string; sentiment?: string | null; title: string; detail: string }[];
   holdingAnalyses: { symbol: string; name: string; stance: string; summary: string; watchPoint: string }[];
+  watchlistSignals?: WatchlistSignal[];
+  marketSpotlights?: MarketSpotlight[];
   actionChecklist: string[];
+};
+
+export type RadarQuoteItem = {
+  symbol: string;
+  name: string;
+  sector: string;
+  market: Market;
+  tradingCurrency: string;
+  price: number;
+  dailyChangePct: number | null;
+  tradingValue: number | null;
+  held: boolean;
+  watched: boolean;
+  instrumentId: number | null;
+};
+export type WatchlistItem = {
+  instrumentId: number;
+  symbol: string;
+  name: string;
+  market: Market;
+  tradingCurrency: string;
+  closePrice: number | null;
+  dailyChangePct: number | null;
+  priceDate: string | null;
+  held: boolean;
+  watchMemo: string | null;
+  activeAlertCount: number;
+};
+export type QuickWatchInput = {
+  symbol: string;
+  name: string;
+  market: Market;
+  instrumentType?: InstrumentType;
+  watchMemo?: string | null;
+};
+export type MarketRadarResponse = {
+  kisConfigured: boolean;
+  usBenchmarks: RadarQuoteItem[];
+  usSectorLeaders: RadarQuoteItem[];
+  usTopTraded: RadarQuoteItem[];
+  krBenchmarks: RadarQuoteItem[];
+  krSectorLeaders: RadarQuoteItem[];
+  krTopTraded: RadarQuoteItem[];
+  watchlist: WatchlistItem[];
+  fetchedAt: string;
 };
 export type AiReportSummary = {
   id: number;
@@ -514,6 +584,17 @@ export const portfolioApi = {
   createInstrument: (input: InstrumentInput) => fetchJson<Instrument>("/portfolio/instruments", json("POST", input)),
   updateInstrument: (id: number, input: InstrumentInput) =>
     fetchJson<Instrument>(`/portfolio/instruments/${id}`, json("PUT", input)),
+  updateInstrumentWatch: (id: number, watched: boolean, watchMemo: string | null = null) =>
+    fetchJson<Instrument>(`/portfolio/instruments/${id}/watch`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ watched, watchMemo }),
+    }),
+  getMarketRadar: (refresh = false) =>
+    fetchJson<MarketRadarResponse>(`/portfolio/market-radar?refresh=${refresh}`),
+  getWatchlist: () => fetchJson<WatchlistItem[]>("/portfolio/watchlist"),
+  quickAddWatch: (input: QuickWatchInput) =>
+    fetchJson<WatchlistItem>("/portfolio/watchlist/quick-add", json("POST", input)),
 
   getTransactions: (params: { accountId?: number; page?: number; size?: number }) => {
     const query = new URLSearchParams();

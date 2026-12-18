@@ -29,6 +29,7 @@ import { EmptyState, FormMessage, Panel } from "./fields";
 import { TabPanelSkeleton } from "./PortfolioSkeleton";
 
 const CashflowIsaPanel = lazy(() => import("./CashflowIsaPanel").then((m) => ({ default: m.CashflowIsaPanel })));
+const WatchlistRadarPanel = lazy(() => import("./WatchlistRadarPanel").then((m) => ({ default: m.WatchlistRadarPanel })));
 const InstrumentInsightModal = lazy(() =>
   import("./InstrumentInsightModal").then((m) => ({ default: m.InstrumentInsightModal })),
 );
@@ -745,6 +746,16 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
           </>
         )}
       </Panel>
+
+      {/* Non-Held US/KR Market Radar & Watchlist */}
+      <Suspense fallback={<TabPanelSkeleton />}>
+        <WatchlistRadarPanel
+          showDecimals={showDecimals}
+          onSelectInstrument={setInsightInstrumentId}
+          onCreateAlert={onCreateAlert}
+          onAskCoach={onAskCoach}
+        />
+      </Suspense>
 
       {/* Allocation & Net Worth Trend Charts */}
       <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">

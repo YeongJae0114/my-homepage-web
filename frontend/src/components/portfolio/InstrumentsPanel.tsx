@@ -28,6 +28,8 @@ const emptyInstrument: InstrumentInput = {
   taxType: "DOMESTIC_EQUITY_ETF",
   priceSource: "KIS",
   active: true,
+  watched: false,
+  watchMemo: "",
 };
 
 /** Sensible tax type for the listing; the owner can still override it. */
@@ -185,7 +187,25 @@ export function InstrumentsPanel() {
                   <input type="checkbox" checked={form.active} onChange={(event) => setForm({ ...form, active: event.target.checked })} />
                   사용 중 (해제하면 목록에서 비활성)
                 </label>
+                <label className="flex items-center gap-2 text-amber-200">
+                  <input
+                    type="checkbox"
+                    checked={!!form.watched}
+                    onChange={(event) => setForm({ ...form, watched: event.target.checked })}
+                  />
+                  ⭐ 관심 종목 (미보유 시에도 시세·브리핑·알림 포함)
+                </label>
               </div>
+              {form.watched ? (
+                <Field label="관심 메모 (목표가·체크 포인트)" className="sm:col-span-2 lg:col-span-3">
+                  <TextInput
+                    maxLength={200}
+                    value={form.watchMemo ?? ""}
+                    placeholder="예: 120달러 이하 분할매수 검토"
+                    onChange={(event) => setForm({ ...form, watchMemo: event.target.value })}
+                  />
+                </Field>
+              ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <ActionButton type="submit" variant="primary" disabled={saving}>
@@ -209,6 +229,11 @@ export function InstrumentsPanel() {
                 <p className="flex flex-wrap items-center gap-2 font-medium text-zinc-100">
                   {instrument.name}
                   <span className="font-mono text-xs text-zinc-500">{instrument.symbol}</span>
+                  {instrument.watched ? (
+                    <span className="rounded border border-amber-300/30 bg-amber-300/10 px-1.5 py-0.5 text-[11px] text-amber-200">
+                      ⭐ 관심
+                    </span>
+                  ) : null}
                   {!instrument.active ? <span className="text-xs text-zinc-500">비활성</span> : null}
                 </p>
                 <p className="mt-1 text-xs text-zinc-500">

@@ -57,6 +57,14 @@ public class MarketNewsRssClient {
 			new FeedSource("한경 증권", "https://www.hankyung.com/feed/finance", 6),
 			new FeedSource("한경 경제", "https://www.hankyung.com/feed/economy", 5));
 
+	private static final List<String> BEARISH_KEYWORDS = List.of(
+			// Korean downside / risk / warning signals
+			"하락", "급락", "약세", "우려", "경고", "쇼크", "적자", "하향", "순매도", "투매",
+			"관세", "제재", "둔화", "위기", "부진", "악재", "차익실현", "경계", "축소", "지연", "리콜", "소송", "폭락",
+			// English downside / risk / warning signals
+			"drop", "fall", "plunge", "slump", "slide", "tumble", "sink", "warn", "cut", "miss",
+			"tariff", "selloff", "sell-off", "downgrade", "risk", "fear", "deficit", "layoff", "probe", "lawsuit", "slowdown", "recession");
+
 	private final RestClient restClient;
 	private final List<FeedSource> usFeeds;
 	private final List<FeedSource> krFeeds;
@@ -130,20 +138,84 @@ public class MarketNewsRssClient {
 				String dedupKey = item.title().replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
 				if (seenTitles.add(dedupKey)) {
 					boolean matched = matchesKeywords(item, normalizedKeywords);
-					feedCandidates.add(new ScoredHeadline(item, matched));
+					boolean bearish = isBearishHeadline(item);
+					feedCandidates.add(new ScoredHeadline(item, matched, bearish));
 				}
 			}
-			feedCandidates.stream()
-					.sorted(scoredOrder())
-					.limit(pair.feed().maxItems() > 0 ? pair.feed().maxItems() : maxTotal)
-					.forEach(collected::add);
+			int perFeedLimit = pair.feed().maxItems() > 0 ? pair.feed().maxItems() : maxTotal;
+			selectBalancedHeadlines(feedCandidates, perFeedLimit).forEach(collected::add);
 		}
 
-		return collected.stream()
-				.sorted(scoredOrder())
-				.limit(maxTotal)
+		return selectBalancedHeadlines(collected, maxTotal).stream()
 				.map(ScoredHeadline::headline)
 				.toList();
+	}
+
+	/**
+	 * Balances three quotas so briefings never skew toward only owned holdings or only upbeat news:
+	 * 1) Guaranteed bearish/downside risk quota (~35%, min 3 when available)
+	 * 2) Guaranteed non-holding broad market spotlight quota (~35%)
+	 * 3) Remaining slots ordered by holding match and recency.
+	 */
+	private static List<ScoredHeadline> selectBalancedHeadlines(List<ScoredHeadline> pool, int limit) {
+		if (pool.size() <= limit) {
+			List<ScoredHeadline> copy = new ArrayList<>(pool);
+			copy.sort(scoredOrder());
+			return copy;
+		}
+		List<ScoredHeadline> sortedByRecency = new ArrayList<>(pool);
+		sortedByRecency.sort(recencyOrder());
+
+		List<ScoredHeadline> selected = new ArrayList<>(limit);
+		Set<NewsHeadline> chosen = new LinkedHashSet<>();
+
+		int bearishQuota = Math.max(2, Math.min(4, (limit + 2) / 3));
+		for (ScoredHeadline cand : sortedByRecency) {
+			if (selected.size() >= bearishQuota) {
+				break;
+			}
+			if (cand.bearish() && chosen.add(cand.headline())) {
+				selected.add(cand);
+			}
+		}
+
+		int marketWideQuota = Math.max(2, limit / 3);
+		int marketWideAdded = 0;
+		for (ScoredHeadline cand : sortedByRecency) {
+			if (marketWideAdded >= marketWideQuota || selected.size() >= limit) {
+				break;
+			}
+			if (!cand.holdingMatched() && chosen.add(cand.headline())) {
+				selected.add(cand);
+				marketWideAdded++;
+			}
+		}
+
+		List<ScoredHeadline> byRelevance = new ArrayList<>(pool);
+		byRelevance.sort(scoredOrder());
+		for (ScoredHeadline cand : byRelevance) {
+			if (selected.size() >= limit) {
+				break;
+			}
+			if (chosen.add(cand.headline())) {
+				selected.add(cand);
+			}
+		}
+		return selected;
+	}
+
+	public static boolean isBearishHeadline(NewsHeadline headline) {
+		if (headline == null) {
+			return false;
+		}
+		String haystack = ((headline.title() == null ? "" : headline.title()) + " "
+				+ (headline.summary() == null ? "" : headline.summary())).toLowerCase(Locale.ROOT);
+		for (String kw : BEARISH_KEYWORDS) {
+			if (haystack.contains(kw)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private List<NewsHeadline> fetchSingleFeed(FeedSource feed, Instant cutoff) {
@@ -163,8 +235,13 @@ public class MarketNewsRssClient {
 	private static Comparator<ScoredHeadline> scoredOrder() {
 		return Comparator
 				.comparing(ScoredHeadline::holdingMatched).reversed()
-				.thenComparing(s -> s.headline().publishedAt() == null ? Instant.EPOCH : s.headline().publishedAt(),
-						Comparator.reverseOrder());
+				.thenComparing(recencyOrder());
+	}
+
+	private static Comparator<ScoredHeadline> recencyOrder() {
+		return Comparator.comparing(
+				s -> s.headline().publishedAt() == null ? Instant.EPOCH : s.headline().publishedAt(),
+				Comparator.reverseOrder());
 	}
 
 	static List<NewsHeadline> parseRssXml(String sourceName, byte[] xmlBytes, Instant cutoff) {
@@ -319,6 +396,6 @@ public class MarketNewsRssClient {
 	private record FeedFuture(FeedSource feed, CompletableFuture<List<NewsHeadline>> future) {
 	}
 
-	private record ScoredHeadline(NewsHeadline headline, boolean holdingMatched) {
+	private record ScoredHeadline(NewsHeadline headline, boolean holdingMatched, boolean bearish) {
 	}
 }

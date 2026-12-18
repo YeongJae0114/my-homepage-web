@@ -14,6 +14,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisRankedStock;
 import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
@@ -23,6 +24,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -101,6 +103,45 @@ class MarketDataClientsTest {
 						new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("23215")));
 		assertThat(client.fetchOverseasDailyPrices(Market.NASDAQ, "QQQ", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)))
 				.containsExactly(new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("520.50")));
+		server.verify();
+	}
+
+	@Test
+	void kisTopTradedRankingsFilterOutPennyStocksSpacsAndLeveragedEtfs() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"token-rank","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/volume-rank")))
+				.andExpect(header("tr_id", "FHPST01710000"))
+				.andExpect(queryParam("FID_BLNG_CLS_CODE", "3"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":[
+						  {"mksc_shrn_iscd":"122630","hts_kor_isnm":"KODEX 레버리지","stck_prpr":"18000","prdy_ctrt":"2.10","acml_tr_pbmn":"900000000000"},
+						  {"mksc_shrn_iscd":"999990","hts_kor_isnm":"미래에셋스팩10호","stck_prpr":"6000","prdy_ctrt":"12.00","acml_tr_pbmn":"50000000000"},
+						  {"mksc_shrn_iscd":"888880","hts_kor_isnm":"동전테마주","stck_prpr":"1200","prdy_ctrt":"29.90","acml_tr_pbmn":"80000000000"},
+						  {"mksc_shrn_iscd":"000660","hts_kor_isnm":"SK하이닉스","stck_prpr":"185000","prdy_ctrt":"3.80","acml_tr_pbmn":"650000000000"},
+						  {"mksc_shrn_iscd":"005930","hts_kor_isnm":"삼성전자","stck_prpr":"54000","prdy_ctrt":"-2.40","acml_tr_pbmn":"520000000000"}
+						]}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-stock/v1/ranking/trade-pbmn")))
+				.andExpect(header("tr_id", "HHDFS76320010"))
+				.andExpect(queryParam("EXCD", "NAS"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output2":[
+						  {"symb":"TQQQ","name":"프로셰어즈 울트라프로 QQQ","ename":"PROSHARES ULTRAPRO QQQ","last":"80.00","rate":"3.50","tamt":"4000000000"},
+						  {"symb":"PENN","name":"페니스톡","ename":"PENNY INC","last":"4.20","rate":"45.00","tamt":"500000000"},
+						  {"symb":"NVDA","name":"엔비디아","ename":"NVIDIA CORP","last":"135.50","rate":"4.10","tamt":"28000000000"},
+						  {"symb":"TSLA","name":"테슬라","ename":"TESLA INC","last":"410.00","rate":"-3.20","tamt":"19000000000"}
+						]}""", MediaType.APPLICATION_JSON));
+
+		KisClient client = new KisClient(new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"), builder.build());
+
+		List<KisRankedStock> kr = client.fetchDomesticTopTraded(5);
+		assertThat(kr).extracting(KisRankedStock::symbol).containsExactly("000660", "005930");
+
+		List<KisRankedStock> us = client.fetchOverseasTopTraded(Market.NASDAQ, 5);
+		assertThat(us).extracting(KisRankedStock::symbol).containsExactly("NVDA", "TSLA");
 		server.verify();
 	}
 

@@ -460,6 +460,35 @@ public class AdvisorServiceImpl implements AdvisorService {
 		payload.put("exposure", dashboard.exposure());
 		payload.put("consolidatedHoldings", consolidatedList);
 
+		List<Map<String, Object>> watchlist = new ArrayList<>();
+		for (Instrument inst : instrumentMap.values()) {
+			if (!inst.isActive() || !inst.isWatched() || consolidatedMap.containsKey(inst.getId())) {
+				continue;
+			}
+			Map<String, Object> w = new LinkedHashMap<>();
+			w.put("symbol", inst.getSymbol());
+			w.put("name", inst.getName());
+			w.put("market", inst.getMarket().name());
+			w.put("tradingCurrency", inst.getTradingCurrency());
+			if (StringUtils.hasText(inst.getWatchMemo())) {
+				w.put("watchMemo", inst.getWatchMemo());
+			}
+			if (includeCandleInsights) {
+				try {
+					InstrumentInsightResponse insight = insightService.getInsight(inst.getId());
+					if (insight.metrics() != null && insight.metrics().latestClose() != null) {
+						w.put("latestCloseLocal", insight.metrics().latestClose());
+						w.put("return20dPct", insight.metrics().return20dPct());
+					}
+				} catch (RuntimeException ignored) {
+				}
+			}
+			watchlist.add(w);
+		}
+		if (!watchlist.isEmpty()) {
+			payload.put("myWatchlist", watchlist);
+		}
+
 		return new CoachContextBundle(summary, payload);
 	}
 

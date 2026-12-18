@@ -53,6 +53,32 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
 
   const discordConfigured = !!integrations?.discord?.configured;
   const priceRule = ruleType === "PRICE_ABOVE" || ruleType === "PRICE_BELOW";
+  const hasGlobalDropPreset =
+    rules?.some(
+      (r) => r.enabled && r.instrumentId == null && r.ruleType === "DAILY_CHANGE_PCT" && r.thresholdValue <= -3,
+    ) ?? false;
+
+  async function handleEnableDownsidePreset() {
+    setSaving(true);
+    setMessage({});
+    try {
+      await portfolioApi.createAlert({
+        instrumentId: null,
+        ruleType: "DAILY_CHANGE_PCT",
+        thresholdValue: -3,
+        oneShot: false,
+        cooldownMinutes: 240,
+        enabled: true,
+        memo: "장중 악재 급락(-3% 이하) 자동 경보",
+      });
+      setMessage({ success: "🚨 보유·관심 전체 일간 -3% 이하 급락(악재) 자동 경보를 켰습니다." });
+      await reloadRules();
+    } catch (err) {
+      setMessage({ error: handleError(err) });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -157,7 +183,21 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
         </div>
       </Panel>
 
-      <Panel title="시세·수익률 알림 규칙 추가" description="당일 등락률은 양수(예: 3 → ±3% 급등락 모두) 또는 음수(예: -3 → -3% 이하 하락만)로 설정할 수 있습니다.">
+      <Panel
+        title="시세·수익률 알림 규칙 추가"
+        description="당일 등락률은 양수(예: 3 → ±3% 급등락 모두) 또는 음수(예: -3 → -3% 이하 하락만)로 설정할 수 있습니다. 보유 종목뿐 아니라 관심 종목에도 동일하게 동작합니다."
+        actions={
+          hasGlobalDropPreset ? (
+            <span className="rounded-lg border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-xs font-medium text-emerald-200">
+              ✅ 전체 -3% 급락 경보 켜짐
+            </span>
+          ) : (
+            <ActionButton disabled={saving} onClick={() => void handleEnableDownsidePreset()}>
+              🚨 전체 -3% 급락(악재) 경보 켜기
+            </ActionButton>
+          )
+        }
+      >
         <form className="grid gap-4" onSubmit={handleCreate}>
           <FormMessage error={message.error ?? loadError} success={message.success} />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -171,9 +211,9 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
               </SelectInput>
             </Field>
 
-            <Field label={priceRule ? "대상 종목 (필수)" : "대상 종목 (비우면 전체 보유 종목)"}>
+            <Field label={priceRule ? "대상 종목 (필수)" : "대상 종목 (비우면 전체 보유·관심 종목)"}>
               <SelectInput value={instrumentId} onChange={(e) => setInstrumentId(e.target.value)}>
-                <option value="">{priceRule ? "종목 선택…" : "전체 보유 종목"}</option>
+                <option value="">{priceRule ? "종목 선택…" : "전체 보유 · 관심 종목"}</option>
                 {instruments
                   ?.filter((inst) => inst.active)
                   .map((inst) => (
