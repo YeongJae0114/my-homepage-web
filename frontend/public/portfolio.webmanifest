@@ -1,0 +1,16 @@
+{
+  "id": "/portfolio",
+  "name": "내 투자 포트폴리오",
+  "short_name": "포트폴리오",
+  "lang": "ko",
+  "start_url": "/portfolio?launch=home",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#070806",
+  "background_color": "#070806",
+  "icons": [
+    { "src": "/portfolio-icons/app-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/portfolio-icons/app-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/portfolio-icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -129,6 +129,15 @@ export function PortfolioPage() {
   return (
     <Container className="py-4 pb-28 md:py-10 md:pb-24 lg:py-14">
       <meta name="robots" content="noindex, nofollow" />
+      <link rel="manifest" href="/portfolio.webmanifest" />
+      <link rel="apple-touch-icon" sizes="180x180" href="/portfolio-icons/apple-180.png" />
+      {tab === "settings" && !window.matchMedia("(display-mode: standalone)").matches &&
+        !(window.navigator as Navigator & { standalone?: boolean }).standalone && (
+          <details className="mb-4 rounded-lg border border-white/10 p-3 text-sm text-zinc-300">
+            <summary className="cursor-pointer">홈 화면에 추가</summary>
+            <p className="mt-2">아이폰은 Safari 공유 메뉴에서 ‘홈 화면에 추가’를 선택하세요. 안드로이드는 Chrome 메뉴에서 ‘앱 설치’ 또는 ‘홈 화면에 추가’를 선택하세요.</p>
+          </details>
+        )}
 
       {/* Mobile Slim Header (< md) */}
       <div className="mb-4 flex items-center justify-between gap-3 md:hidden">
