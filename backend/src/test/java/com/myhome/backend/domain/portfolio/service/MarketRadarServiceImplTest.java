@@ -181,7 +181,7 @@ class MarketRadarServiceImplTest {
 		MarketRadarServiceImpl service = new MarketRadarServiceImpl(
 				kisClient, instrumentRepo, priceRepo, txRepo, alertRepo, marketDataService, clock, 0L, false);
 
-		WatchlistItem added = service.quickAddWatch(new QuickWatchRequest("nvda", "엔비디아", Market.NASDAQ, InstrumentType.STOCK, "AI 대장주"));
+		WatchlistItem added = service.quickAddWatch(new QuickWatchRequest("nvda", "엔비디아", Market.NASDAQ, InstrumentType.STOCK, "AI 대장주", null, null, null, null));
 
 		assertThat(added.symbol()).isEqualTo("NVDA");
 		assertThat(added.closePrice()).isEqualByComparingTo("140");

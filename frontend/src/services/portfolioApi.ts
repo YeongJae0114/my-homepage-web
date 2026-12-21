@@ -483,7 +483,7 @@ export type WatchlistItem = {
   watchMemo: string | null;
   activeAlertCount: number;
 };
-export type QuickWatchInput = {
+export type QuickWatchInput = Partial<Pick<InstrumentInput, "exposureRegion" | "underlyingAssetClass" | "fxHedged" | "taxType">> & {
   symbol: string;
   name: string;
   market: Market;

@@ -2,6 +2,9 @@ package com.myhome.backend.domain.portfolio.dto;
 
 import com.myhome.backend.domain.portfolio.entity.Instrument.InstrumentType;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
+import com.myhome.backend.domain.portfolio.entity.Instrument.TaxType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -51,7 +54,11 @@ public final class MarketRadarDtos {
 			@NotBlank @Size(max = 100) String name,
 			@NotNull Market market,
 			InstrumentType instrumentType,
-			@Size(max = 200) String watchMemo
+			@Size(max = 200) String watchMemo,
+			AssetClass underlyingAssetClass,
+			Region exposureRegion,
+			Boolean fxHedged,
+			TaxType taxType
 	) {
 	}
 
