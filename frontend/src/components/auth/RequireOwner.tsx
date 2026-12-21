@@ -20,7 +20,12 @@ export function RequireOwner({ children }: { children: ReactNode }) {
   }
 
   if (!owner) {
-    const homeLaunch = pathname === "/portfolio" && new URLSearchParams(search).get("launch") === "home";
+    const params = new URLSearchParams(search);
+    const briefing = params.get("briefing");
+    if (pathname === "/portfolio" && briefing && /^[1-9]\d{0,15}$/.test(briefing)) {
+      return <Navigate to={`/owner?briefing=${briefing}`} replace />;
+    }
+    const homeLaunch = pathname === "/portfolio" && params.get("launch") === "home";
     return <Navigate to={homeLaunch ? "/owner" : "/"} replace />;
   }
 

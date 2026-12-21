@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Container } from "../components/common/Container";
 import { TabPanelSkeleton } from "../components/portfolio/PortfolioSkeleton";
 import type { SettingsSection } from "../components/portfolio/SettingsHubPanel";
@@ -77,7 +77,11 @@ const tabs: { id: TabId; label: string; shortLabel: string; icon: (cls: string) 
 export function PortfolioPage() {
   const { refresh } = useOwner();
   const navigate = useNavigate();
-  const [tab, setTab] = useState<TabId>("summary");
+  const [searchParams] = useSearchParams();
+  const rawBriefingId = searchParams.get("briefing");
+  const briefingId = rawBriefingId && /^\d+$/.test(rawBriefingId) ? Number(rawBriefingId) : 0;
+  const initialReportId = Number.isSafeInteger(briefingId) && briefingId > 0 ? briefingId : undefined;
+  const [tab, setTab] = useState<TabId>(initialReportId ? "briefings" : "summary");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("alerts");
   const [transactionAccountId, setTransactionAccountId] = useState<number | null>(null);
   const [openTxComposerNonce, setOpenTxComposerNonce] = useState(0);
@@ -217,7 +221,7 @@ export function PortfolioPage() {
       ) : null}
       {tab === "briefings" ? (
         <Suspense fallback={<TabPanelSkeleton />}>
-          <AiReportPanel onOpenCoach={openCoach} />
+          <AiReportPanel onOpenCoach={openCoach} initialReportId={initialReportId} />
         </Suspense>
       ) : null}
       {tab === "settings" ? (

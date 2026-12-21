@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Card } from "../components/common/Card";
 import { Container } from "../components/common/Container";
 import { useOwner } from "../hooks/useOwner";
@@ -23,13 +23,16 @@ function loginErrorMessage(error: unknown): string {
 export function OwnerLoginPage() {
   const { owner, loading, refresh } = useOwner();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const briefing = params.get("briefing");
+  const destination = briefing && /^[1-9]\d{0,15}$/.test(briefing) ? `/portfolio?briefing=${briefing}` : "/portfolio";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (!loading && owner) {
-    return <Navigate to="/portfolio" replace />;
+    return <Navigate to={destination} replace />;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -40,7 +43,7 @@ export function OwnerLoginPage() {
     try {
       await loginOwner(username, password);
       await refresh();
-      navigate("/portfolio", { replace: true });
+      navigate(destination, { replace: true });
     } catch (loginError) {
       setError(loginErrorMessage(loginError));
       // A 403 means the CSRF cookie was missing; refresh re-issues it for the next attempt.

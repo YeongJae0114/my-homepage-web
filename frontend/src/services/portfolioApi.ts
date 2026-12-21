@@ -455,6 +455,28 @@ export type StructuredReportContent = {
   watchlistSignals?: WatchlistSignal[];
   marketSpotlights?: MarketSpotlight[];
   actionChecklist: string[];
+  directionalBriefings?: {
+    tradingDate: string;
+    bullish: BriefingSide;
+    bearish: BriefingSide;
+  } | null;
+};
+
+export type BriefingSide = {
+  model: string | null;
+  errorMessage: string | null;
+  items: {
+    symbol: string;
+    name: string;
+    changePct: number;
+    priceSource: string;
+    comparisonName: string | null;
+    comparisonPct: number | null;
+    event: string | null;
+    explanation: string;
+    watchPoint: string | null;
+    sources: { publisher: string; title: string; url: string | null; publishedAt: string }[];
+  }[];
 };
 
 export type RadarQuoteItem = {
