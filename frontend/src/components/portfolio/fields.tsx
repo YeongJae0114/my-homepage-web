@@ -70,7 +70,7 @@ export function ActionButton({ variant = "secondary", className, type = "button"
 export function FormMessage({ error, success }: { error?: string | null; success?: string | null }) {
   if (error) {
     return (
-      <p className="rounded-md border border-rose-300/20 bg-rose-400/10 px-3 py-2 text-sm text-rose-200" role="alert">
+      <p className="min-w-0 rounded-md border border-rose-300/20 bg-rose-400/10 px-3 py-2 text-sm text-rose-200 [overflow-wrap:anywhere]" role="alert">
         {error}
       </p>
     );

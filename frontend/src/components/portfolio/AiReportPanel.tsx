@@ -471,7 +471,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
           ) : null}
 
           {detail ? (
-            <div className="grid gap-5 rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:p-5">
+            <div className="grid min-w-0 gap-5 rounded-lg border border-white/10 bg-white/[0.02] p-4 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
@@ -514,7 +514,17 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
               ) : null}
 
               {detail.status === "FAILED" ? (
-                <FormMessage error={detail.errorMessage ?? "알 수 없는 오류로 생성에 실패했습니다."} />
+                <div className="min-w-0 rounded-md border border-rose-300/20 bg-rose-400/10 px-3 py-2 text-sm text-rose-200">
+                  <p role="alert">잠시 후 브리핑을 다시 생성해 주세요.</p>
+                  {detail.errorMessage ? (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs">오류 상세 보기</summary>
+                      <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap font-mono text-xs [overflow-wrap:anywhere]">
+                        {detail.errorMessage}
+                      </p>
+                    </details>
+                  ) : null}
+                </div>
               ) : null}
 
               {detail.status === "READY" && detail.content ? (
