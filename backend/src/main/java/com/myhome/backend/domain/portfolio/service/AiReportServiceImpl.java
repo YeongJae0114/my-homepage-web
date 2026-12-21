@@ -489,9 +489,26 @@ public class AiReportServiceImpl implements AiReportService {
 		LocalDate today = LocalDate.ofInstant(now, SEOUL);
 		BriefingMemory memory = loadRecentBriefingMemory(ReportType.MORNING_BRIEF, now);
 
+		MarketRadarResponse radar = loadRadarSafely();
+
 		List<Map<String, Object>> benchmarks = new ArrayList<>();
 		List<String> benchmarkLines = new ArrayList<>();
-		if (kisClient != null && kisClient.isConfigured()) {
+		if (radar != null && !radar.usBenchmarks().isEmpty()) {
+			for (RadarQuoteItem item : radar.usBenchmarks()) {
+				if (item.price() == null) {
+					continue;
+				}
+				Map<String, Object> row = new LinkedHashMap<>();
+				row.put("symbol", item.symbol());
+				row.put("label", item.name());
+				row.put("closeUsd", item.price());
+				row.put("dailyChangePct", item.dailyChangePct());
+				benchmarks.add(row);
+				String pct = item.dailyChangePct() == null ? ""
+						: " (%s%s%%)".formatted(item.dailyChangePct().signum() > 0 ? "+" : "", item.dailyChangePct().toPlainString());
+				benchmarkLines.add("• %s: %s달러%s".formatted(item.name(), item.price().stripTrailingZeros().toPlainString(), pct));
+			}
+		} else if (kisClient != null && kisClient.isConfigured()) {
 			for (int i = 0; i < US_BENCHMARKS.size(); i++) {
 				UsBenchmarkSpec spec = US_BENCHMARKS.get(i);
 				if (i > 0) {
@@ -516,7 +533,6 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 		}
 
-		MarketRadarResponse radar = loadRadarSafely();
 		List<String> keywordNames = new ArrayList<>(dashboard.holdings().stream().map(Holding::name).distinct().toList());
 		if (radar != null) {
 			radar.watchlist().stream().map(WatchlistItem::name).forEach(keywordNames::add);
@@ -628,30 +644,49 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 		}
 
+		MarketRadarResponse radar = loadRadarSafely();
+
 		List<Map<String, Object>> krBenchmarks = new ArrayList<>();
 		List<String> krBenchmarkLines = new ArrayList<>();
-		if (reportType == ReportType.DAILY_BRIEF && kisClient != null && kisClient.isConfigured()) {
+		if (reportType == ReportType.DAILY_BRIEF) {
 			NumberFormat nf = NumberFormat.getInstance(Locale.KOREA);
-			for (int i = 0; i < KR_BENCHMARKS.size(); i++) {
-				KrBenchmarkSpec spec = KR_BENCHMARKS.get(i);
-				if (i > 0) {
-					pauseQuietly(350L);
-				}
-				try {
-					KisQuote q = kisClient.fetchDomesticQuote(spec.symbol());
-					if (q != null && q.price() != null) {
-						Map<String, Object> row = new LinkedHashMap<>();
-						row.put("symbol", spec.symbol());
-						row.put("label", spec.label());
-						row.put("closeKrw", q.price());
-						row.put("dailyChangePct", q.dailyChangePct());
-						krBenchmarks.add(row);
-						String pct = q.dailyChangePct() == null ? ""
-								: " (%s%s%%)".formatted(q.dailyChangePct().signum() > 0 ? "+" : "", q.dailyChangePct().toPlainString());
-						krBenchmarkLines.add("• %s: %s원%s".formatted(spec.label(), nf.format(q.price()), pct));
+			if (radar != null && !radar.krBenchmarks().isEmpty()) {
+				for (RadarQuoteItem item : radar.krBenchmarks()) {
+					if (item.price() == null) {
+						continue;
 					}
-				} catch (RuntimeException exception) {
-					log.debug("Skipping KR benchmark {}: {}", spec.symbol(), exception.getMessage());
+					Map<String, Object> row = new LinkedHashMap<>();
+					row.put("symbol", item.symbol());
+					row.put("label", item.name());
+					row.put("closeKrw", item.price());
+					row.put("dailyChangePct", item.dailyChangePct());
+					krBenchmarks.add(row);
+					String pct = item.dailyChangePct() == null ? ""
+							: " (%s%s%%)".formatted(item.dailyChangePct().signum() > 0 ? "+" : "", item.dailyChangePct().toPlainString());
+					krBenchmarkLines.add("• %s: %s원%s".formatted(item.name(), nf.format(item.price()), pct));
+				}
+			} else if (kisClient != null && kisClient.isConfigured()) {
+				for (int i = 0; i < KR_BENCHMARKS.size(); i++) {
+					KrBenchmarkSpec spec = KR_BENCHMARKS.get(i);
+					if (i > 0) {
+						pauseQuietly(350L);
+					}
+					try {
+						KisQuote q = kisClient.fetchDomesticQuote(spec.symbol());
+						if (q != null && q.price() != null) {
+							Map<String, Object> row = new LinkedHashMap<>();
+							row.put("symbol", spec.symbol());
+							row.put("label", spec.label());
+							row.put("closeKrw", q.price());
+							row.put("dailyChangePct", q.dailyChangePct());
+							krBenchmarks.add(row);
+							String pct = q.dailyChangePct() == null ? ""
+									: " (%s%s%%)".formatted(q.dailyChangePct().signum() > 0 ? "+" : "", q.dailyChangePct().toPlainString());
+							krBenchmarkLines.add("• %s: %s원%s".formatted(spec.label(), nf.format(q.price()), pct));
+						}
+					} catch (RuntimeException exception) {
+						log.debug("Skipping KR benchmark {}: {}", spec.symbol(), exception.getMessage());
+					}
 				}
 			}
 		}
@@ -732,7 +767,6 @@ public class AiReportServiceImpl implements AiReportService {
 			root.put("dcRiskSummary", dcRisk);
 		}
 		root.put("holdings", holdings);
-		MarketRadarResponse radar = loadRadarSafely();
 		if (radar != null) {
 			if (!radar.krSectorLeaders().isEmpty()) {
 				root.put("krSectorLeaders", toRadarMaps(radar.krSectorLeaders()));

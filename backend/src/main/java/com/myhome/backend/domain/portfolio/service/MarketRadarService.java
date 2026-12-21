@@ -9,6 +9,8 @@ public interface MarketRadarService {
 
 	MarketRadarResponse getMarketRadar(boolean forceRefresh);
 
+	void warmMarketRadarAsync();
+
 	List<WatchlistItem> getWatchlist();
 
 	WatchlistItem quickAddWatch(QuickWatchRequest request);

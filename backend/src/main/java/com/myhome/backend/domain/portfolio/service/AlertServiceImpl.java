@@ -9,11 +9,13 @@ import com.myhome.backend.domain.portfolio.dto.AlertDtos.NotificationLogResponse
 import com.myhome.backend.domain.portfolio.dto.PortfolioNumbers;
 import com.myhome.backend.domain.portfolio.entity.AlertRule;
 import com.myhome.backend.domain.portfolio.entity.AlertRule.RuleType;
+import com.myhome.backend.domain.portfolio.entity.AlertRuleTrigger;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.repository.AlertRuleRepository;
+import com.myhome.backend.domain.portfolio.repository.AlertRuleTriggerRepository;
 import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
 import com.myhome.backend.domain.portfolio.repository.NotificationLogRepository;
@@ -25,8 +27,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -43,8 +47,10 @@ import org.springframework.web.server.ResponseStatusException;
 public class AlertServiceImpl implements AlertService {
 
 	private static final int DEFAULT_COOLDOWN_MINUTES = 240;
+	private static final int MAX_DISCORD_EMBED_FIELDS = 25;
 
 	private final AlertRuleRepository ruleRepository;
+	private final AlertRuleTriggerRepository triggerRepository;
 	private final NotificationLogRepository logRepository;
 	private final InstrumentRepository instrumentRepository;
 	private final LedgerTransactionRepository transactionRepository;
@@ -54,16 +60,18 @@ public class AlertServiceImpl implements AlertService {
 	@Autowired
 	public AlertServiceImpl(
 			AlertRuleRepository ruleRepository,
+			AlertRuleTriggerRepository triggerRepository,
 			NotificationLogRepository logRepository,
 			InstrumentRepository instrumentRepository,
 			LedgerTransactionRepository transactionRepository,
 			DiscordNotificationSender discordSender
 	) {
-		this(ruleRepository, logRepository, instrumentRepository, transactionRepository, discordSender, Clock.systemUTC());
+		this(ruleRepository, triggerRepository, logRepository, instrumentRepository, transactionRepository, discordSender, Clock.systemUTC());
 	}
 
 	AlertServiceImpl(
 			AlertRuleRepository ruleRepository,
+			AlertRuleTriggerRepository triggerRepository,
 			NotificationLogRepository logRepository,
 			InstrumentRepository instrumentRepository,
 			LedgerTransactionRepository transactionRepository,
@@ -71,6 +79,7 @@ public class AlertServiceImpl implements AlertService {
 			Clock clock
 	) {
 		this.ruleRepository = ruleRepository;
+		this.triggerRepository = triggerRepository;
 		this.logRepository = logRepository;
 		this.instrumentRepository = instrumentRepository;
 		this.transactionRepository = transactionRepository;
@@ -113,6 +122,9 @@ public class AlertServiceImpl implements AlertService {
 		AlertRule existing = ruleRepository.findById(id)
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "알림 규칙을 찾을 수 없습니다"));
 		Instrument instrument = validateRequest(request);
+		boolean conditionChanged = !Objects.equals(existing.getInstrumentId(), request.instrumentId())
+				|| existing.getRuleType() != request.ruleType()
+				|| existing.getThresholdValue().compareTo(request.thresholdValue()) != 0;
 		existing.update(
 				request.instrumentId(),
 				request.ruleType(),
@@ -122,6 +134,9 @@ public class AlertServiceImpl implements AlertService {
 				request.enabled() == null || request.enabled(),
 				StringUtils.hasText(request.memo()) ? request.memo().trim() : null,
 				clock.instant());
+		if (conditionChanged) {
+			triggerRepository.deleteByRuleId(existing.getId());
+		}
 		return AlertRuleResponse.from(existing, instrument);
 	}
 
@@ -177,22 +192,44 @@ public class AlertServiceImpl implements AlertService {
 		Map<Long, QuotedInstrument> quoteByInstrument = quotes.stream()
 				.collect(Collectors.toMap(q -> q.instrument().getId(), Function.identity(), (a, b) -> b));
 
+		List<Long> globalRuleIds = activeRules.stream()
+				.filter(rule -> rule.getInstrumentId() == null)
+				.map(AlertRule::getId)
+				.toList();
+		Map<RuleInstrumentKey, AlertRuleTrigger> triggersByKey = new HashMap<>();
+		if (!globalRuleIds.isEmpty()) {
+			for (AlertRuleTrigger trigger : triggerRepository.findByRuleIdIn(globalRuleIds)) {
+				triggersByKey.put(new RuleInstrumentKey(trigger.getRuleId(), trigger.getInstrumentId()), trigger);
+			}
+		}
+
 		List<TriggeredHit> hits = new ArrayList<>();
 		for (AlertRule rule : activeRules) {
-			if (!cooldownElapsed(rule, now)) {
+			boolean globalRule = rule.getInstrumentId() == null;
+			if (!globalRule && !cooldownElapsed(rule.getLastTriggeredAt(), rule.getCooldownMinutes(), now)) {
 				continue;
 			}
-			List<QuotedInstrument> candidates = rule.getInstrumentId() != null
-					? (quoteByInstrument.containsKey(rule.getInstrumentId())
-							? List.of(quoteByInstrument.get(rule.getInstrumentId())) : List.of())
-					: quotes;
+			List<QuotedInstrument> candidates = globalRule
+					? quotes
+					: (quoteByInstrument.containsKey(rule.getInstrumentId())
+							? List.of(quoteByInstrument.get(rule.getInstrumentId())) : List.of());
 
 			for (QuotedInstrument quoted : candidates) {
-				BigDecimal avgLocal = avgPriceByInstrument.get(quoted.instrument().getId());
+				Long instrumentId = quoted.instrument().getId();
+				if (globalRule) {
+					AlertRuleTrigger previous = triggersByKey.get(new RuleInstrumentKey(rule.getId(), instrumentId));
+					Instant lastFired = previous == null ? null : previous.getLastTriggeredAt();
+					if (!cooldownElapsed(lastFired, rule.getCooldownMinutes(), now)) {
+						continue;
+					}
+				}
+				BigDecimal avgLocal = avgPriceByInstrument.get(instrumentId);
 				String matchDetail = matchRule(rule, quoted, avgLocal);
 				if (matchDetail != null) {
-					hits.add(new TriggeredHit(rule, quoted, matchDetail));
-					break; // one rule fires once per evaluation pass
+					hits.add(new TriggeredHit(rule, quoted, matchDetail, avgLocal != null));
+					if (!globalRule) {
+						break;
+					}
 				}
 			}
 		}
@@ -201,33 +238,70 @@ public class AlertServiceImpl implements AlertService {
 			return;
 		}
 
-		List<EmbedField> fields = hits.stream()
-				.map(hit -> new EmbedField(
-						"%s (%s)".formatted(hit.quoted().instrument().getName(), hit.quoted().instrument().getSymbol()),
-						hit.detail(),
-						false))
-				.toList();
+		List<EmbedField> fields = new ArrayList<>();
+		int displayLimit = hits.size() > MAX_DISCORD_EMBED_FIELDS ? MAX_DISCORD_EMBED_FIELDS - 1 : hits.size();
+		for (int i = 0; i < displayLimit; i++) {
+			TriggeredHit hit = hits.get(i);
+			String scopeBadge = hit.held() ? "[보유]" : "[관심]";
+			fields.add(new EmbedField(
+					"%s %s (%s)".formatted(scopeBadge, hit.quoted().instrument().getName(), hit.quoted().instrument().getSymbol()),
+					hit.detail(),
+					false));
+		}
+		if (hits.size() > displayLimit) {
+			fields.add(new EmbedField(
+					"추가 도달 종목",
+					"외 %d개 종목이 조건에 동시 도달했습니다. 포트폴리오 화면에서 확인해 주세요.".formatted(hits.size() - displayLimit),
+					false));
+		}
 
-		Long singleRuleId = hits.size() == 1 ? hits.get(0).rule().getId() : null;
-		int color = hits.get(0).isGainSide()
-				? DiscordNotificationSender.COLOR_GAIN_RED
-				: DiscordNotificationSender.COLOR_LOSS_BLUE;
+		Long singleRuleId = hits.stream().map(h -> h.rule().getId()).distinct().count() == 1
+				? hits.get(0).rule().getId() : null;
+		boolean anyLossSide = hits.stream().anyMatch(hit -> !hit.isGainSide());
+		int color = anyLossSide
+				? DiscordNotificationSender.COLOR_LOSS_BLUE
+				: DiscordNotificationSender.COLOR_GAIN_RED;
 		String title = hits.size() == 1
 				? "⚡ 포트폴리오 시세 알림: " + hits.get(0).quoted().instrument().getName()
 				: "⚡ 포트폴리오 시세 알림 (%d건 동시 도달)".formatted(hits.size());
+
+		boolean anyHeld = hits.stream().anyMatch(TriggeredHit::held);
+		boolean anyWatchOnly = hits.stream().anyMatch(hit -> !hit.held());
+		String description = anyHeld && anyWatchOnly
+				? "설정한 조건에 도달한 보유·관심 종목이 있습니다."
+				: (anyHeld ? "설정한 조건에 도달한 보유 종목이 있습니다." : "설정한 조건에 도달한 관심 종목이 있습니다.");
 
 		NotificationLog logEntry = discordSender.send(new DiscordEmbedMessage(
 				EventType.ALERT_RULE,
 				singleRuleId,
 				null,
 				title,
-				"설정한 조건에 도달한 보유 종목이 있습니다.",
+				description,
 				color,
 				fields), false);
 
 		if (logEntry.getStatus() == DeliveryStatus.SENT) {
+			Map<Long, AlertRule> triggeredRules = new LinkedHashMap<>();
+			List<AlertRuleTrigger> triggersToSave = new ArrayList<>();
 			for (TriggeredHit hit : hits) {
-				hit.rule().markTriggered(now);
+				triggeredRules.putIfAbsent(hit.rule().getId(), hit.rule());
+				if (hit.rule().getInstrumentId() == null) {
+					RuleInstrumentKey key = new RuleInstrumentKey(hit.rule().getId(), hit.quoted().instrument().getId());
+					AlertRuleTrigger existingTrigger = triggersByKey.get(key);
+					if (existingTrigger != null) {
+						existingTrigger.markTriggered(now);
+					} else {
+						AlertRuleTrigger created = new AlertRuleTrigger(hit.rule().getId(), hit.quoted().instrument().getId(), now);
+						triggersByKey.put(key, created);
+						triggersToSave.add(created);
+					}
+				}
+			}
+			for (AlertRule rule : triggeredRules.values()) {
+				rule.markTriggered(now);
+			}
+			if (!triggersToSave.isEmpty()) {
+				triggerRepository.saveAll(triggersToSave);
 			}
 		}
 	}
@@ -271,11 +345,11 @@ public class AlertServiceImpl implements AlertService {
 		return avg;
 	}
 
-	private static boolean cooldownElapsed(AlertRule rule, Instant now) {
-		if (rule.getLastTriggeredAt() == null || rule.getCooldownMinutes() <= 0) {
+	private static boolean cooldownElapsed(Instant lastTriggeredAt, int cooldownMinutes, Instant now) {
+		if (lastTriggeredAt == null || cooldownMinutes <= 0) {
 			return true;
 		}
-		return Duration.between(rule.getLastTriggeredAt(), now).toMinutes() >= rule.getCooldownMinutes();
+		return Duration.between(lastTriggeredAt, now).toMinutes() >= cooldownMinutes;
 	}
 
 	static String matchRule(AlertRule rule, QuotedInstrument quoted, BigDecimal avgLocalPrice) {
@@ -338,7 +412,10 @@ public class AlertServiceImpl implements AlertService {
 		return StringUtils.hasText(rule.getMemo()) ? " · " + rule.getMemo() : "";
 	}
 
-	private record TriggeredHit(AlertRule rule, QuotedInstrument quoted, String detail) {
+	private record RuleInstrumentKey(Long ruleId, Long instrumentId) {
+	}
+
+	private record TriggeredHit(AlertRule rule, QuotedInstrument quoted, String detail, boolean held) {
 		boolean isGainSide() {
 			return switch (rule.getRuleType()) {
 				case PRICE_ABOVE, RETURN_RATE_ABOVE -> true;
