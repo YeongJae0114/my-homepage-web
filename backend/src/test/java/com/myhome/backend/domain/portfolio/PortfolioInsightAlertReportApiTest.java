@@ -208,6 +208,15 @@ class PortfolioInsightAlertReportApiTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.length()").value(0));
 
+		send(post("/api/portfolio/watchlist/quick-add"), """
+				{"symbol":"001234","name":"가상 미국주식 ETF","market":"KRX","instrumentType":"ETF",
+				 "exposureRegion":"US","underlyingAssetClass":"EQUITY","taxType":"OTHER_ETF","fxHedged":false}""")
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.tradingCurrency").value("KRW"));
+		mockMvc.perform(get("/api/portfolio/instruments"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[?(@.symbol == '001234' && @.exposureRegion == 'US' && @.taxType == 'OTHER_ETF')]").isNotEmpty());
+
 		mockMvc.perform(get("/api/portfolio/integrations"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.kis.configured").value(false))

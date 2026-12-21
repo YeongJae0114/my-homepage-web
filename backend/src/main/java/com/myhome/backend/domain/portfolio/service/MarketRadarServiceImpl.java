@@ -221,11 +221,16 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 		Market market = request.market();
 
 		Instrument instrument = instrumentRepository.findByMarketAndSymbol(market, cleanSymbol).orElse(null);
-		if (instrument == null) {
+		if (instrument != null && !instrument.isActive()) {
+			throw new LedgerValidationException("비활성 종목입니다. 종목 설정에서 활성화해 주세요.");
+		}
+		if (instrument == null || !instrument.isWatched()) {
 			long currentWatched = instrumentRepository.findByWatchedTrueAndActiveTrueOrderByMarketAscNameAsc().size();
 			if (currentWatched >= MAX_WATCHLIST_SIZE) {
 				throw new LedgerValidationException("관심 종목은 최대 %d개까지 등록할 수 있습니다.".formatted(MAX_WATCHLIST_SIZE));
 			}
+		}
+		if (instrument == null) {
 			InstrumentType type = request.instrumentType() == null ? InstrumentType.STOCK : request.instrumentType();
 			Region region = market == Market.KRX ? Region.KR : Region.US;
 			TaxType taxType = market != Market.KRX
@@ -237,10 +242,10 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 					.market(market)
 					.tradingCurrency(market == Market.KRX ? "KRW" : "USD")
 					.instrumentType(type)
-					.underlyingAssetClass(AssetClass.EQUITY)
-					.exposureRegion(region)
-					.fxHedged(false)
-					.taxType(taxType)
+					.underlyingAssetClass(request.underlyingAssetClass() == null ? AssetClass.EQUITY : request.underlyingAssetClass())
+					.exposureRegion(request.exposureRegion() == null ? region : request.exposureRegion())
+					.fxHedged(Boolean.TRUE.equals(request.fxHedged()))
+					.taxType(request.taxType() == null ? taxType : request.taxType())
 					.priceSource(PriceSource.KIS)
 					.active(true)
 					.watched(true)

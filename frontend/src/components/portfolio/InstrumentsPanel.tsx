@@ -39,10 +39,13 @@ function defaultTaxType(market: Market, type: InstrumentType, region: Region, as
   return region === "KR" && assetClass === "EQUITY" ? "DOMESTIC_EQUITY_ETF" : "OTHER_ETF";
 }
 
-export function InstrumentsPanel() {
+export function InstrumentsPanel({ onCreated, onCancel }: {
+  onCreated?: (instrument: Instrument) => Promise<void>;
+  onCancel?: () => void;
+} = {}) {
   const { data: instruments, error: loadError, reload } = usePortfolioResource(loadInstruments);
   const handleError = usePortfolioErrorHandler();
-  const [editing, setEditing] = useState<Instrument | "new" | null>(null);
+  const [editing, setEditing] = useState<Instrument | "new" | null>(onCreated ? "new" : null);
   const [form, setForm] = useState<InstrumentInput>(emptyInstrument);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
@@ -79,6 +82,7 @@ export function InstrumentsPanel() {
     try {
       if (editing === "new") {
         const instrument = await portfolioApi.createInstrument(form);
+        if (onCreated) { await onCreated(instrument); return; }
         setMessage({ success: `${instrument.name} (${instrument.symbol}) 등록` });
       } else if (editing) {
         await portfolioApi.updateInstrument(editing.id, form);
@@ -211,16 +215,16 @@ export function InstrumentsPanel() {
               <ActionButton type="submit" variant="primary" disabled={saving}>
                 {saving ? "저장 중…" : editing === "new" ? "종목 등록" : "수정 저장"}
               </ActionButton>
-              <ActionButton variant="ghost" onClick={() => setEditing(null)}>
+              <ActionButton variant="ghost" onClick={onCancel ?? (() => setEditing(null))}>
                 취소
               </ActionButton>
             </div>
           </form>
         ) : null}
 
-        {instruments && instruments.length === 0 ? <EmptyState>등록된 종목이 없습니다.</EmptyState> : null}
+        {!onCreated && instruments && instruments.length === 0 ? <EmptyState>등록된 종목이 없습니다.</EmptyState> : null}
         <ul className="grid gap-2">
-          {instruments?.map((instrument) => (
+          {!onCreated && instruments?.map((instrument) => (
             <li
               key={instrument.id}
               className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 bg-white/[0.02] px-4 py-3"

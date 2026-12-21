@@ -12,6 +12,9 @@ import {
   transactionTypeLabels,
 } from "./labels";
 import { ActionButton, EmptyState, Field, FormMessage, NumberInput, Panel, SelectInput, TextInput } from "./fields";
+import { StockSearch } from "./StockSearch";
+import { InstrumentsPanel } from "./InstrumentsPanel";
+import { marketKey, type SearchStock } from "./instrumentCatalog";
 import { TransactionCsvPanel } from "./TransactionCsvPanel";
 
 const loadAccounts = () => portfolioApi.getAccounts();
@@ -69,7 +72,7 @@ function typeBadgeClass(type: TransactionType) {
 
 export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: TransactionsPanelProps) {
   const { data: accounts } = usePortfolioResource(loadAccounts);
-  const { data: instruments } = usePortfolioResource(loadInstruments);
+  const { data: instruments, reload: reloadInstruments } = usePortfolioResource(loadInstruments);
   const handleError = usePortfolioErrorHandler();
   const [filterAccountId, setFilterAccountId] = useState<number | null>(initialAccountId);
   const [page, setPage] = useState(0);
@@ -87,6 +90,34 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
   const [saving, setSaving] = useState(false);
+
+  const [manualInstrument, setManualInstrument] = useState(false);
+  const [addingInstrument, setAddingInstrument] = useState(false);
+
+  async function pickInstrument(stock: SearchStock) {
+    setAddingInstrument(true);
+    try {
+      let id = stock.id;
+      if (!id) {
+        const { name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource } = stock;
+        try {
+          id = (await portfolioApi.createInstrument({ name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource })).id;
+        } catch (error) {
+          if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error;
+          const existing = (await portfolioApi.getInstruments()).find(item => item.active && marketKey(item) === marketKey(stock));
+          if (!existing) throw error;
+          id = existing.id;
+        }
+        await reloadInstruments();
+      }
+      update("instrumentId", String(id));
+      setMessage({ success: stock.name + " 선택" });
+    } catch (error) {
+      setMessage({ error: handleError(error) });
+    } finally {
+      setAddingInstrument(false);
+    }
+  }
 
   const accountById = useMemo(() => new Map(accounts?.map((account) => [account.id, account]) ?? []), [accounts]);
   const instrumentById = useMemo(() => new Map(instruments?.map((instrument) => [instrument.id, instrument]) ?? []), [instruments]);
@@ -248,6 +279,11 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
       >
         <div className="grid gap-4">
           <FormMessage error={message.error} success={message.success} />
+          {manualInstrument && <InstrumentsPanel onCancel={() => setManualInstrument(false)} onCreated={async created => {
+            await reloadInstruments();
+            update("instrumentId", String(created.id));
+            setManualInstrument(false);
+          }} />}
           {mode === "transfer" && !editingId ? (
             <TransferForm accounts={accountOptions} onSaved={async (text) => { setMessage({ success: text }); await reload(); }} onError={(error) => setMessage({ error: handleError(error) })} />
           ) : (
@@ -304,8 +340,10 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
 
               {account && type ? (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {positionEntry && <StockSearch instruments={instruments ?? []} action="거래 종목 선택" disabled={addingInstrument || saving}
+                    onPick={pickInstrument} onManual={() => setManualInstrument(true)} />}
                   {positionEntry ? (
-                    <Field label="종목" hint="목록에 없으면 종목 탭에서 먼저 등록" className="sm:col-span-2">
+                    <Field label="선택한 종목" className="sm:col-span-2">
                       <SelectInput required value={form.instrumentId} onChange={(event) => update("instrumentId", event.target.value)}>
                         <option value="">선택</option>
                         {activeInstruments.map((candidate) => (
@@ -355,7 +393,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
               ) : null}
 
               <div className="flex flex-wrap items-center gap-3">
-                <ActionButton type="submit" variant="primary" disabled={saving || !account || !type}>
+                <ActionButton type="submit" variant="primary" disabled={saving || addingInstrument || manualInstrument || !account || !type}>
                   {saving ? "저장 중…" : editingId ? "수정 저장" : "저장"}
                 </ActionButton>
                 {editingId ? (

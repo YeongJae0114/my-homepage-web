@@ -6,39 +6,18 @@ import {
   type Market,
   type RadarQuoteItem,
   type WatchlistItem,
+  type QuickWatchInput,
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { ActionButton, EmptyState, Field, FormMessage, Panel, SelectInput, TextInput } from "./fields";
 import { decimalHintPercent, formatNumber, formatPercent, profitClassName } from "./labels";
 
+import { catalogInput, marketKey, QUICK_PRESETS } from "./instrumentCatalog";
+import { StockSearch } from "./StockSearch";
+const loadSearchInstruments = () => portfolioApi.getInstruments();
+
 type RadarScope = "US" | "KR";
 type WatchScope = "ALL" | "US" | "KR";
-
-type PresetStock = {
-  symbol: string;
-  name: string;
-  market: Market;
-  instrumentType: InstrumentType;
-  tag: string;
-};
-
-const QUICK_PRESETS: PresetStock[] = [
-  { symbol: "NVDA", name: "엔비디아", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 AI 반도체" },
-  { symbol: "AAPL", name: "애플", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 빅테크" },
-  { symbol: "MSFT", name: "마이크로소프트", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 클라우드·AI" },
-  { symbol: "TSLA", name: "테슬라", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 전기차·로봇" },
-  { symbol: "AMZN", name: "아마존", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 소비·클라우드" },
-  { symbol: "META", name: "메타", market: "NASDAQ", instrumentType: "STOCK", tag: "🇺🇸 AI·플랫폼" },
-  { symbol: "SCHD", name: "미국 배당다우존스(SCHD)", market: "AMEX", instrumentType: "ETF", tag: "🇺🇸 배당성장" },
-  { symbol: "QQQM", name: "나스닥100(QQQM)", market: "NASDAQ", instrumentType: "ETF", tag: "🇺🇸 기술지수" },
-  { symbol: "005930", name: "삼성전자", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 반도체" },
-  { symbol: "000660", name: "SK하이닉스", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 HBM·메모리" },
-  { symbol: "035420", name: "NAVER", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 인터넷·AI" },
-  { symbol: "373220", name: "LG에너지솔루션", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 2차전지" },
-  { symbol: "207940", name: "삼성바이오로직스", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 바이오" },
-  { symbol: "012450", name: "한화에어로스페이스", market: "KRX", instrumentType: "STOCK", tag: "🇰🇷 방산" },
-  { symbol: "458730", name: "TIGER 미국배당다우존스", market: "KRX", instrumentType: "ETF", tag: "🇰🇷 월배당 ETF" },
-];
 
 function formatTradingValue(value: number | null, currency: string): string | null {
   if (value == null || value <= 0) return null;
@@ -113,8 +92,9 @@ export function WatchlistRadarPanel({
     return all.filter((item) => item.market !== "KRX");
   }, [data, watchScope]);
 
+  const { data: registered } = usePortfolioResource(loadSearchInstruments);
   const watchedSymbolSet = useMemo(() => {
-    return new Set((data?.watchlist ?? []).map((w) => w.symbol.toUpperCase()));
+    return new Set((data?.watchlist ?? []).map((w) => marketKey(w)));
   }, [data]);
 
   async function handleForceRefresh() {
@@ -131,17 +111,14 @@ export function WatchlistRadarPanel({
     }
   }
 
-  async function handleQuickWatch(stock: {
-    symbol: string;
-    name: string;
-    market: Market;
-    instrumentType?: InstrumentType;
-    watchMemo?: string | null;
-  }) {
-    setBusySymbol(stock.symbol);
+  async function handleQuickWatch(stock: QuickWatchInput) {
+    setBusySymbol(marketKey(stock));
     setFeedback({});
     try {
-      const added = await portfolioApi.quickAddWatch(stock);
+      const added = await portfolioApi.quickAddWatch({ symbol: stock.symbol, name: stock.name, market: stock.market,
+        instrumentType: stock.instrumentType, watchMemo: stock.watchMemo,
+        exposureRegion: stock.exposureRegion, taxType: stock.taxType,
+        fxHedged: stock.fxHedged, underlyingAssetClass: stock.underlyingAssetClass });
       await reload();
       setFeedback({ success: `⭐ ${added.name} (${added.symbol})을(를) 관심 종목에 추가했습니다.` });
     } catch (err) {
@@ -152,7 +129,7 @@ export function WatchlistRadarPanel({
   }
 
   async function handleUnwatch(item: WatchlistItem) {
-    setBusySymbol(item.symbol);
+    setBusySymbol(marketKey(item));
     setFeedback({});
     try {
       await portfolioApi.updateInstrumentWatch(item.instrumentId, false, item.watchMemo);
@@ -167,7 +144,7 @@ export function WatchlistRadarPanel({
 
   async function handleSaveMemo() {
     if (!editingMemoItem) return;
-    setBusySymbol(editingMemoItem.symbol);
+    setBusySymbol(marketKey(editingMemoItem));
     try {
       await portfolioApi.updateInstrumentWatch(editingMemoItem.instrumentId, true, memoDraft.trim() || null);
       setEditingMemoItem(null);
@@ -203,7 +180,7 @@ export function WatchlistRadarPanel({
   }
 
   function renderRadarTile(item: RadarQuoteItem) {
-    const isBusy = busySymbol === item.symbol;
+    const isBusy = busySymbol === marketKey(item);
     return (
       <div
         key={`${item.market}-${item.symbol}`}
@@ -337,7 +314,7 @@ export function WatchlistRadarPanel({
                   {topTraded.map((item, idx) => {
                     const tv = formatTradingValue(item.tradingValue, item.tradingCurrency);
                     const isBear = (item.dailyChangePct ?? 0) < 0;
-                    const isBusy = busySymbol === item.symbol;
+                    const isBusy = busySymbol === marketKey(item);
                     return (
                       <div
                         key={`top-${item.market}-${item.symbol}`}
@@ -457,18 +434,21 @@ export function WatchlistRadarPanel({
 
           {addingOpen ? (
             <div className="grid gap-4 rounded-xl border border-emerald-300/25 bg-emerald-300/[0.03] p-4">
+              <StockSearch instruments={registered ?? []} action="관심 추가" disabled={busySymbol != null}
+                unavailable={stock => watchedSymbolSet.has(marketKey(stock)) ? "관심 등록됨" : undefined}
+                onPick={handleQuickWatch} />
               <div>
                 <p className="text-xs font-medium text-zinc-200">원클릭 인기 종목 빠른 추가</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {QUICK_PRESETS.map((preset) => {
-                    const already = watchedSymbolSet.has(preset.symbol);
-                    const busy = busySymbol === preset.symbol;
+                    const already = watchedSymbolSet.has(marketKey(preset));
+                    const busy = busySymbol === marketKey(preset);
                     return (
                       <button
                         key={`${preset.market}-${preset.symbol}`}
                         type="button"
                         disabled={already || busy}
-                        onClick={() => void handleQuickWatch(preset)}
+                        onClick={() => void handleQuickWatch(catalogInput(preset))}
                         className={cn(
                           "rounded-lg border px-2.5 py-1 text-xs transition",
                           already
@@ -636,7 +616,7 @@ export function WatchlistRadarPanel({
                       </button>
                       <button
                         type="button"
-                        disabled={busySymbol === item.symbol}
+                        disabled={busySymbol === marketKey(item)}
                         onClick={() => void handleUnwatch(item)}
                         className="text-[11px] text-zinc-500 hover:text-rose-300"
                       >
