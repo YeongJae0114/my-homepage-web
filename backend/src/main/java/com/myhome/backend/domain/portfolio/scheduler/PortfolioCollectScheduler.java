@@ -4,6 +4,7 @@ import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.service.AiReportService;
 import com.myhome.backend.domain.portfolio.service.MarketDataSyncService;
+import com.myhome.backend.domain.portfolio.service.MarketRadarService;
 import com.myhome.backend.domain.portfolio.service.SnapshotService;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -28,20 +29,31 @@ public class PortfolioCollectScheduler {
 	private final MarketDataSyncService syncService;
 	private final SnapshotService snapshotService;
 	private final AiReportService aiReportService;
+	private final MarketRadarService marketRadarService;
 
 	@Autowired
 	public PortfolioCollectScheduler(
 			MarketDataSyncService syncService,
 			SnapshotService snapshotService,
-			AiReportService aiReportService
+			AiReportService aiReportService,
+			MarketRadarService marketRadarService
 	) {
 		this.syncService = syncService;
 		this.snapshotService = snapshotService;
 		this.aiReportService = aiReportService;
+		this.marketRadarService = marketRadarService;
+	}
+
+	public PortfolioCollectScheduler(
+			MarketDataSyncService syncService,
+			SnapshotService snapshotService,
+			AiReportService aiReportService
+	) {
+		this(syncService, snapshotService, aiReportService, null);
 	}
 
 	public PortfolioCollectScheduler(MarketDataSyncService syncService, SnapshotService snapshotService) {
-		this(syncService, snapshotService, null);
+		this(syncService, snapshotService, null, null);
 	}
 
 	/** Every five minutes, through ten minutes after the regular close. */
@@ -88,11 +100,27 @@ public class PortfolioCollectScheduler {
 		log.info("Portfolio snapshot {}.", captured ? "captured" : "skipped (no changes since the last one)");
 	}
 
+	/** 07:40 KST weekdays: pre-warm market radar cache right before 07:45 morning commute briefing. */
+	@Scheduled(cron = "${portfolio.schedule.radar-warm-morning:0 40 7 * * MON-FRI}", zone = SEOUL)
+	public void warmMorningMarketRadar() {
+		if (marketRadarService != null) {
+			marketRadarService.warmMarketRadarAsync();
+		}
+	}
+
 	/** 07:45 KST weekdays: morning commute US/KR overnight market & holdings briefing. */
 	@Scheduled(cron = "${portfolio.schedule.morning-brief:0 45 7 * * MON-FRI}", zone = SEOUL)
 	public void generateMorningBrief() {
 		if (aiReportService != null) {
 			aiReportService.generateScheduledMorningBrief();
+		}
+	}
+
+	/** 16:00 KST weekdays: pre-warm market radar cache right before 16:05 KR daily close briefing. */
+	@Scheduled(cron = "${portfolio.schedule.radar-warm-afternoon:0 0 16 * * MON-FRI}", zone = SEOUL)
+	public void warmAfternoonMarketRadar() {
+		if (marketRadarService != null) {
+			marketRadarService.warmMarketRadarAsync();
 		}
 	}
 

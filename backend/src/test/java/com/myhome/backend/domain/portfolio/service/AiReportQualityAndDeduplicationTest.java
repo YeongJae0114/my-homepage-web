@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
@@ -21,6 +23,8 @@ import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Freshness;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Performance;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Summary;
+import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
+import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.RadarQuoteItem;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
 import com.myhome.backend.domain.portfolio.entity.AiReport;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
@@ -232,5 +236,80 @@ class AiReportQualityAndDeduplicationTest {
 		service.recoverStuckGeneratingReports();
 		assertThat(stuck.getStatus()).isEqualTo(ReportStatus.FAILED);
 		assertThat(stuck.getErrorMessage()).contains("재시작");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void reusesCachedMarketRadarBenchmarksWithoutDuplicateKisCalls() {
+		Instant now = Instant.parse("2026-12-18T00:00:00Z");
+		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+
+		AiReportRepository reportRepo = mock(AiReportRepository.class);
+		InvestorProfileRepository profileRepo = mock(InvestorProfileRepository.class);
+		InstrumentRepository instrumentRepo = mock(InstrumentRepository.class);
+		DashboardService dashboardService = mock(DashboardService.class);
+		InstrumentInsightService insightService = mock(InstrumentInsightService.class);
+		MarketRadarService radarService = mock(MarketRadarService.class);
+		GeminiReportClient geminiClient = mock(GeminiReportClient.class);
+		KisClient kisClient = mock(KisClient.class);
+		TossInvestClient tossClient = mock(TossInvestClient.class);
+		MarketNewsRssClient rssClient = mock(MarketNewsRssClient.class);
+		DiscordNotificationSender discordSender = mock(DiscordNotificationSender.class);
+
+		when(reportRepo.findTop20ByOrderByCreatedAtDesc()).thenReturn(List.of());
+		when(profileRepo.findById(any())).thenReturn(Optional.empty());
+		when(instrumentRepo.findAll()).thenReturn(List.of());
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(rssClient.fetchUsMarketHeadlines(any())).thenReturn(List.of());
+		when(rssClient.fetchKrMarketHeadlines(any())).thenReturn(List.of());
+
+		DashboardResponse emptyDashboard = new DashboardResponse(
+				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
+				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
+				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
+				new Freshness(null, null, 0, null, List.of()), OffsetDateTime.now(ZoneOffset.UTC));
+		when(dashboardService.getDashboard(anyString())).thenReturn(emptyDashboard);
+		when(dashboardService.getDashboard(anyString(), anyString())).thenReturn(emptyDashboard);
+
+		MarketRadarResponse cachedRadar = new MarketRadarResponse(
+				true,
+				List.of(new RadarQuoteItem("SPY", "미국 S&P500", "지수", Market.AMEX, "USD",
+						new BigDecimal("605.10"), new BigDecimal("1.25"), null, false, false, null)),
+				List.of(),
+				List.of(),
+				List.of(new RadarQuoteItem("069500", "코스피200", "지수", Market.KRX, "KRW",
+						new BigDecimal("35200"), new BigDecimal("-0.65"), null, false, false, null)),
+				List.of(),
+				List.of(),
+				List.of(),
+				OffsetDateTime.now(ZoneOffset.UTC));
+		when(radarService.getMarketRadar(false)).thenReturn(cachedRadar);
+
+		TransactionTemplate passThroughTx = new TransactionTemplate() {
+			@Override
+			public <T> T execute(TransactionCallback<T> action) {
+				return action.doInTransaction(mock(TransactionStatus.class));
+			}
+		};
+
+		AiReportServiceImpl service = new AiReportServiceImpl(
+				reportRepo, profileRepo, instrumentRepo, dashboardService, insightService, radarService,
+				geminiClient, kisClient, tossClient, rssClient, discordSender,
+				new IntegrationStatus(), passThroughTx, fixedClock, false);
+
+		SnapshotPayload morning = service.buildMorningCommuteSnapshot();
+		List<Map<String, Object>> usBench = (List<Map<String, Object>>) morning.payload().get("usBenchmarks");
+		assertThat(usBench).hasSize(1);
+		assertThat(usBench.get(0).get("symbol")).isEqualTo("SPY");
+		assertThat(morning.benchmarkLines()).anyMatch(line -> line.contains("미국 S&P500") && line.contains("+1.25%"));
+
+		SnapshotPayload daily = service.buildAnonymizedPortfolioSnapshot(ReportType.DAILY_BRIEF);
+		List<Map<String, Object>> krBench = (List<Map<String, Object>>) daily.payload().get("krBenchmarks");
+		assertThat(krBench).hasSize(1);
+		assertThat(krBench.get(0).get("symbol")).isEqualTo("069500");
+		assertThat(daily.benchmarkLines()).anyMatch(line -> line.contains("코스피200") && line.contains("-0.65%"));
+
+		verify(kisClient, never()).fetchOverseasQuote(any(), anyString());
+		verify(kisClient, never()).fetchDomesticQuote(anyString());
 	}
 }

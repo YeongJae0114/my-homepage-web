@@ -1,6 +1,7 @@
 package com.myhome.backend.domain.portfolio.service;
 
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisRankedStock;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
@@ -22,6 +23,7 @@ import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
 import com.myhome.backend.domain.portfolio.repository.PriceRepository;
 import com.myhome.backend.domain.portfolio.service.MarketDataSyncServiceImpl.TradingSession;
+import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -39,8 +41,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,6 +66,8 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 	private static final Duration RADAR_CACHE_TTL = Duration.ofMinutes(10);
 	private static final int TOP_TRADED_LIMIT = 5;
 	private static final int MAX_WATCHLIST_SIZE = 30;
+	private static final int WATCHLIST_PRICE_WINDOW_DAYS = 30;
+	private static final int QUICK_ADD_BACKFILL_DAYS = 60;
 	private static final long DEFAULT_CALL_INTERVAL_MS = 220L;
 
 	public record RadarSpec(String symbol, String name, String sector, Market market) {
@@ -98,6 +107,13 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 	private final MarketDataService marketDataService;
 	private final Clock clock;
 	private final long callIntervalMs;
+	private final boolean asyncRefreshEnabled;
+	private final AtomicBoolean backgroundRefreshing = new AtomicBoolean(false);
+	private final ExecutorService radarExecutor = Executors.newSingleThreadExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "portfolio-market-radar");
+		thread.setDaemon(true);
+		return thread;
+	});
 	private volatile CachedExternalRadar cachedRadar;
 
 	@Autowired
@@ -110,7 +126,7 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 			MarketDataService marketDataService
 	) {
 		this(kisClient, instrumentRepository, priceRepository, transactionRepository, alertRuleRepository,
-				marketDataService, Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MS);
+				marketDataService, Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MS, true);
 	}
 
 	MarketRadarServiceImpl(
@@ -123,6 +139,21 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 			Clock clock,
 			long callIntervalMs
 	) {
+		this(kisClient, instrumentRepository, priceRepository, transactionRepository, alertRuleRepository,
+				marketDataService, clock, callIntervalMs, false);
+	}
+
+	MarketRadarServiceImpl(
+			KisClient kisClient,
+			InstrumentRepository instrumentRepository,
+			PriceRepository priceRepository,
+			LedgerTransactionRepository transactionRepository,
+			AlertRuleRepository alertRuleRepository,
+			MarketDataService marketDataService,
+			Clock clock,
+			long callIntervalMs,
+			boolean asyncRefreshEnabled
+	) {
 		this.kisClient = kisClient;
 		this.instrumentRepository = instrumentRepository;
 		this.priceRepository = priceRepository;
@@ -131,6 +162,31 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 		this.marketDataService = marketDataService;
 		this.clock = clock;
 		this.callIntervalMs = callIntervalMs;
+		this.asyncRefreshEnabled = asyncRefreshEnabled;
+	}
+
+	@EventListener(ApplicationReadyEvent.class)
+	void warmOnStartup() {
+		if (asyncRefreshEnabled && kisClient.isConfigured()) {
+			warmMarketRadarAsync();
+		}
+	}
+
+	@PreDestroy
+	void shutdown() {
+		radarExecutor.shutdownNow();
+	}
+
+	@Override
+	public void warmMarketRadarAsync() {
+		if (!kisClient.isConfigured()) {
+			return;
+		}
+		if (!asyncRefreshEnabled) {
+			refreshSynchronously(clock.instant(), true);
+			return;
+		}
+		triggerBackgroundRefresh(clock.instant());
 	}
 
 	@Override
@@ -158,7 +214,6 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 	}
 
 	@Override
-	@Transactional
 	public WatchlistItem quickAddWatch(QuickWatchRequest request) {
 		String cleanSymbol = request.symbol().trim().toUpperCase(Locale.ROOT);
 		String cleanName = request.name().trim();
@@ -193,17 +248,23 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 					.build());
 		} else {
 			instrument.updateWatch(true, cleanMemo != null ? cleanMemo : instrument.getWatchMemo());
+			instrument = instrumentRepository.save(instrument);
 		}
 
-		// Best-effort immediate KIS quote capture so the newly watched stock displays a live price right away.
+		// Best-effort immediate KIS quote + 60-day daily candle backfill so newly watched stocks show
+		// daily change % and full candle/MA charts immediately without waiting for the 17:45 backfill job.
+		BigDecimal liveDailyChangePct = null;
 		if (kisClient.isConfigured()) {
+			Instant now = clock.instant();
+			boolean domestic = market == Market.KRX;
+			boolean fetchedQuote = false;
 			try {
-				Instant now = clock.instant();
-				boolean domestic = market == Market.KRX;
 				KisQuote quote = domestic
 						? kisClient.fetchDomesticQuote(cleanSymbol)
 						: kisClient.fetchOverseasQuote(market, cleanSymbol);
+				fetchedQuote = true;
 				if (quote != null && quote.price() != null) {
+					liveDailyChangePct = quote.dailyChangePct();
 					TradingSession session = domestic
 							? MarketDataSyncServiceImpl.domesticSession(now)
 							: MarketDataSyncServiceImpl.usSession(now);
@@ -213,16 +274,99 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 			} catch (RuntimeException exception) {
 				log.debug("Initial quote fetch skipped on quickAddWatch for {}: {}", cleanSymbol, exception.getMessage());
 			}
+			backfillNewWatchlistHistory(instrument, now, fetchedQuote);
 		}
 
 		Long savedId = instrument.getId();
-		return buildWatchlist(loadOwnerState()).stream()
-				.filter(item -> item.instrumentId().equals(savedId))
+		WatchlistItem item = buildWatchlist(loadOwnerState()).stream()
+				.filter(w -> w.instrumentId().equals(savedId))
 				.findFirst()
 				.orElseThrow();
+		if (item.dailyChangePct() == null && liveDailyChangePct != null) {
+			return new WatchlistItem(
+					item.instrumentId(),
+					item.symbol(),
+					item.name(),
+					item.market(),
+					item.tradingCurrency(),
+					item.closePrice(),
+					PortfolioNumbers.percent(liveDailyChangePct),
+					item.priceDate(),
+					item.held(),
+					item.watchMemo(),
+					item.activeAlertCount());
+		}
+		return item;
 	}
 
-	private synchronized CachedExternalRadar loadOrRefreshExternalRadar(boolean forceRefresh, Instant now) {
+	private void backfillNewWatchlistHistory(Instrument instrument, Instant now, boolean pauseBeforeCall) {
+		Market market = instrument.getMarket();
+		LocalDate toDate = MarketDataSyncServiceImpl.latestClosedTradingDay(market, now);
+		LocalDate fromDate = toDate.minusDays(QUICK_ADD_BACKFILL_DAYS - 1L);
+		Set<LocalDate> existingDates = marketDataService.finalizedPriceDatesBetween(instrument.getId(), fromDate, toDate);
+		if (existingDates.size() >= 2) {
+			return;
+		}
+		if (pauseBeforeCall) {
+			pause();
+		}
+		try {
+			List<KisDailyPrice> candles = market == Market.KRX
+					? kisClient.fetchDomesticDailyPrices(instrument.getSymbol(), fromDate, toDate)
+					: kisClient.fetchOverseasDailyPrices(market, instrument.getSymbol(), fromDate, toDate);
+			if (candles == null) {
+				return;
+			}
+			for (KisDailyPrice candle : candles) {
+				LocalDate date = candle.date();
+				if (date == null || candle.closePrice() == null
+						|| date.isAfter(toDate)
+						|| !PortfolioMarketCalendar.isTradingDay(market, date)
+						|| existingDates.contains(date)) {
+					continue;
+				}
+				marketDataService.recordCollectedPrice(instrument.getId(), date, candle.closePrice(), true, false);
+			}
+		} catch (RuntimeException exception) {
+			log.debug("Immediate candle backfill skipped on quickAddWatch for {}: {}",
+					instrument.getSymbol(), exception.getMessage());
+		}
+	}
+
+	private CachedExternalRadar loadOrRefreshExternalRadar(boolean forceRefresh, Instant now) {
+		if (!kisClient.isConfigured()) {
+			return new CachedExternalRadar(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), now, now);
+		}
+		CachedExternalRadar current = cachedRadar;
+		if (!forceRefresh && current != null) {
+			if (now.isBefore(current.expiresAt())) {
+				return current;
+			}
+			// Stale-While-Revalidate: serve the last radar snapshot immediately and refresh in background.
+			if (asyncRefreshEnabled) {
+				triggerBackgroundRefresh(now);
+				return current;
+			}
+		}
+		return refreshSynchronously(now, forceRefresh);
+	}
+
+	private void triggerBackgroundRefresh(Instant requestedAt) {
+		if (!backgroundRefreshing.compareAndSet(false, true)) {
+			return;
+		}
+		radarExecutor.submit(() -> {
+			try {
+				refreshSynchronously(clock.instant(), true);
+			} catch (RuntimeException exception) {
+				log.debug("Background market radar refresh failed (requestedAt={}): {}", requestedAt, exception.getMessage());
+			} finally {
+				backgroundRefreshing.set(false);
+			}
+		});
+	}
+
+	private synchronized CachedExternalRadar refreshSynchronously(Instant now, boolean forceRefresh) {
 		CachedExternalRadar current = cachedRadar;
 		if (!forceRefresh && current != null && now.isBefore(current.expiresAt())) {
 			return current;
@@ -238,8 +382,9 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 		List<RawRadarItem> krSectors = fetchSpecs(KR_SECTOR_LEADERS, true);
 		List<RawRadarItem> krTop = fetchKrTopTraded();
 
+		Instant completedAt = clock.instant();
 		CachedExternalRadar refreshed = new CachedExternalRadar(
-				usBench, usSectors, usTop, krBench, krSectors, krTop, now, now.plus(RADAR_CACHE_TTL));
+				usBench, usSectors, usTop, krBench, krSectors, krTop, completedAt, completedAt.plus(RADAR_CACHE_TTL));
 		cachedRadar = refreshed;
 		return refreshed;
 	}
@@ -359,12 +504,30 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 	}
 
 	private List<WatchlistItem> buildWatchlist(OwnerState state) {
-		List<WatchlistItem> items = new ArrayList<>();
-		for (Instrument inst : state.allInstruments()) {
-			if (!inst.isActive() || !inst.isWatched()) {
-				continue;
+		List<Instrument> watchedInstruments = state.allInstruments().stream()
+				.filter(inst -> inst.isActive() && inst.isWatched())
+				.toList();
+		if (watchedInstruments.isEmpty()) {
+			return List.of();
+		}
+
+		List<Long> watchedIds = watchedInstruments.stream().map(Instrument::getId).toList();
+		LocalDate recentCutoff = LocalDate.ofInstant(clock.instant(), SEOUL).minusDays(WATCHLIST_PRICE_WINDOW_DAYS);
+		Map<Long, List<Price>> latestTwoByInstrument = new HashMap<>();
+		for (Price price : priceRepository.findByInstrumentIdInAndPriceDateGreaterThanEqualOrderByInstrumentIdAscPriceDateDesc(
+				watchedIds, recentCutoff)) {
+			List<Price> bucket = latestTwoByInstrument.computeIfAbsent(price.getInstrumentId(), k -> new ArrayList<>(2));
+			if (bucket.size() < 2) {
+				bucket.add(price);
 			}
-			List<Price> recentPrices = priceRepository.findTop60ByInstrumentIdOrderByPriceDateDesc(inst.getId());
+		}
+
+		List<WatchlistItem> items = new ArrayList<>(watchedInstruments.size());
+		for (Instrument inst : watchedInstruments) {
+			List<Price> recentPrices = latestTwoByInstrument.get(inst.getId());
+			if (recentPrices == null || recentPrices.size() < 2) {
+				recentPrices = priceRepository.findTop2ByInstrumentIdOrderByPriceDateDesc(inst.getId());
+			}
 			BigDecimal latestClose = null;
 			LocalDate latestDate = null;
 			BigDecimal dailyChangePct = null;
