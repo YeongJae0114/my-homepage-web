@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useOwner } from "../../hooks/useOwner";
 import { Container } from "../common/Container";
 
@@ -9,6 +9,7 @@ import { Container } from "../common/Container";
  */
 export function RequireOwner({ children }: { children: ReactNode }) {
   const { owner, loading } = useOwner();
+  const { pathname, search } = useLocation();
 
   if (loading) {
     return (
@@ -19,7 +20,8 @@ export function RequireOwner({ children }: { children: ReactNode }) {
   }
 
   if (!owner) {
-    return <Navigate to="/" replace />;
+    const homeLaunch = pathname === "/portfolio" && new URLSearchParams(search).get("launch") === "home";
+    return <Navigate to={homeLaunch ? "/owner" : "/"} replace />;
   }
 
   return children;

@@ -559,6 +559,9 @@ domain/portfolio/
 
 ## 7. UI/UX
 
+소유자 설정에서 홈 화면 설치 방법을 확인한다. 설치 앱은 온라인 전용이며
+`/portfolio?launch=home`으로 시작한다. 세션이 만료되면 소유자 로그인 후 포트폴리오로 복귀한다.
+
 ### 7.1 톤앤매너
 
 - 배경 `surface-950`, 기존 `Card`·`MetricCard`, 포인트 emerald/cyan을 그대로 씁니다.
