@@ -26,6 +26,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Sends mobile push notifications via Discord Webhook Embeds.
@@ -122,7 +123,12 @@ public class DiscordNotificationSender {
 			embed.put("description", clip(message.description(), MAX_DESCRIPTION));
 		}
 		if (StringUtils.hasText(properties.publicPortfolioUrl())) {
-			embed.put("url", properties.publicPortfolioUrl().trim());
+			String portfolioUrl = properties.publicPortfolioUrl().trim();
+			if (message.reportId() != null && (message.eventType() == EventType.MORNING_BRIEF || message.eventType() == EventType.DAILY_BRIEF)) {
+				portfolioUrl = UriComponentsBuilder.fromUriString(portfolioUrl)
+						.replaceQueryParam("briefing", message.reportId()).build().toUriString();
+			}
+			embed.put("url", portfolioUrl);
 		}
 		embed.put("color", message.color());
 		embed.put("timestamp", now.toString());

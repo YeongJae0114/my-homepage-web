@@ -5,11 +5,12 @@ import {
   type AiReportCategory,
   type AiReportDetail,
   type AiReportSummary,
+  type BriefingSide,
   type ReportType,
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { ActionButton, EmptyState, FormMessage, Panel } from "./fields";
-import { todayInSeoul } from "./labels";
+import { formatPercent, todayInSeoul } from "./labels";
 
 const PAGE_SIZE = 10;
 const loadIntegrations = () => portfolioApi.getIntegrations();
@@ -109,9 +110,58 @@ function stanceStyle(stance: string) {
 
 type AiReportPanelProps = {
   onOpenCoach?: (prompt?: string) => void;
+  initialReportId?: number;
 };
 
-export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
+const sourceTime = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
+
+function DirectionCard({ bullish, side }: { bullish: boolean; side: BriefingSide }) {
+  const direction = bullish ? "호재" : "악재";
+  return (
+    <section className="min-w-0 rounded-lg border border-white/10 bg-white/[0.02] p-3 [overflow-wrap:anywhere]">
+      <h4 className={cn("mb-3 font-semibold", bullish ? "text-rose-300" : "text-sky-300")}>{direction}</h4>
+      {side.errorMessage ? (
+        <div className="text-sm text-zinc-300">
+          <p role="alert">{direction}를 생성하지 못했습니다. 잠시 후 브리핑을 다시 생성해 주세요.</p>
+          <details className="mt-2 text-xs">
+            <summary className="cursor-pointer">오류 상세 보기</summary>
+            <p className="mt-2 max-h-40 overflow-y-auto">{side.errorMessage}</p>
+          </details>
+        </div>
+      ) : side.items.length === 0 ? (
+        <p className="text-sm text-zinc-400">확인된 {direction}가 없습니다.</p>
+      ) : (
+        <ul className="grid gap-3">
+          {side.items.map((item) => (
+            <li key={item.symbol + item.name} className="grid min-w-0 gap-2 rounded-md bg-surface-900/70 p-3 text-sm text-zinc-200">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <h5 className="font-semibold text-zinc-50">{item.name} <span className="text-xs text-zinc-400">{item.symbol}</span></h5>
+                <span className={cn("font-mono tabular-nums", bullish ? "text-rose-400" : "text-sky-400")}>
+                  {formatPercent(item.changePct, true)}
+                </span>
+              </div>
+              {item.comparisonPct != null && <p className="text-xs text-zinc-400">비교 · {item.comparisonName} {formatPercent(item.comparisonPct, true)}</p>}
+              {item.event && <p><strong>확인된 사건</strong> · {item.event}</p>}
+              <p><strong>{item.event ? "가능한 영향" : "관측된 흐름"}</strong> · {item.explanation}</p>
+              {item.watchPoint && <p className="text-xs text-zinc-400">확인할 조건 · {item.watchPoint}</p>}
+              <p className="text-xs text-zinc-400">시세 · {item.priceSource}</p>
+              {item.sources.map((source) => (
+                <p key={source.url ?? source.title} className="text-xs text-zinc-400">
+                  {source.publisher} · {sourceTime.format(new Date(source.publishedAt))} KST ·{" "}
+                  {source.url && /^https?:\/\//i.test(source.url)
+                    ? <a href={source.url} target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline">{source.title}</a>
+                    : source.title}
+                </p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelProps) {
   const { data: integrations } = usePortfolioResource(loadIntegrations);
   const handleError = usePortfolioErrorHandler();
 
@@ -134,7 +184,7 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(initialReportId ?? null);
   const [detail, setDetail] = useState<AiReportDetail | null>(null);
   const [notifyDiscord, setNotifyDiscord] = useState(true);
   const [pendingGenerateType, setPendingGenerateType] = useState<ReportType | null>(null);
@@ -218,7 +268,8 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
 
   const activeId =
     selectedId != null &&
-    (reports.some((r) => r.id === selectedId) ||
+    ((selectedId === initialReportId && marketFilter === "ALL" && datePreset === "ALL") ||
+      reports.some((r) => r.id === selectedId) ||
       (detail?.id === selectedId && matchesMarketFilter(detail.reportType, marketFilter)))
       ? selectedId
       : (reports[0]?.id ?? null);
@@ -541,7 +592,19 @@ export function AiReportPanel({ onOpenCoach }: AiReportPanelProps) {
                     ) : null}
                   </div>
 
-                  {detail.content.riskAlerts.length > 0 ? (() => {
+                  {detail.content.directionalBriefings ? (
+                    <div className="min-w-0 space-y-2">
+                      <p className="text-xs text-zinc-400">
+                        거래일 {detail.content.directionalBriefings.tradingDate}
+                        {(detail.content.directionalBriefings.bullish.errorMessage || detail.content.directionalBriefings.bearish.errorMessage)
+                          && " · 일부 생성 실패"}
+                      </p>
+                      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                        <DirectionCard bullish side={detail.content.directionalBriefings.bullish} />
+                        <DirectionCard bullish={false} side={detail.content.directionalBriefings.bearish} />
+                      </div>
+                    </div>
+                  ) : detail.content.riskAlerts.length > 0 ? (() => {
                     const bullish = detail.content.riskAlerts.filter((r) => !isBearishRiskAlert(r));
                     const bearish = detail.content.riskAlerts.filter((r) => isBearishRiskAlert(r));
                     return (

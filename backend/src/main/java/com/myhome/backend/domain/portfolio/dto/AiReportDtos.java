@@ -8,6 +8,7 @@ import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -29,8 +30,32 @@ public final class AiReportDtos {
 			List<HoldingAnalysis> holdingAnalyses,
 			List<WatchlistSignal> watchlistSignals,
 			List<MarketSpotlight> marketSpotlights,
-			List<String> actionChecklist
+			List<String> actionChecklist,
+			DirectionalBriefings directionalBriefings
 	) {
+		public StructuredReportContent(String headline, String overallSummary, String marketContext,
+				String ongoingContextSummary, String finalEasySummary, List<RiskAlert> riskAlerts,
+				List<HoldingAnalysis> holdingAnalyses, List<WatchlistSignal> watchlistSignals,
+				List<MarketSpotlight> marketSpotlights, List<String> actionChecklist) {
+			this(headline, overallSummary, marketContext, ongoingContextSummary, finalEasySummary,
+					riskAlerts, holdingAnalyses, watchlistSignals, marketSpotlights, actionChecklist, null);
+		}
+	}
+
+	public enum BriefingDirection { BULLISH, BEARISH }
+
+	public record DirectionalBriefings(LocalDate tradingDate, BriefingSide bullish, BriefingSide bearish) {
+	}
+
+	public record BriefingSide(String model, List<StockReason> items, String errorMessage) {
+	}
+
+	public record StockReason(String symbol, String name, BigDecimal changePct, String priceSource,
+			String comparisonName, BigDecimal comparisonPct, String event, String explanation,
+			String watchPoint, List<BriefingSource> sources) {
+	}
+
+	public record BriefingSource(String publisher, String title, String url, OffsetDateTime publishedAt) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
