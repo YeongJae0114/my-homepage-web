@@ -6,7 +6,9 @@ import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.net.http.HttpClient;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -51,6 +53,7 @@ public class GeminiReportClient {
 	private static final Set<String> EXCLUDED_MODEL_KEYWORDS = Set.of(
 			"tts", "image", "imagen", "embedding", "aqa", "veo", "audio", "live", "robotics", "computer-use", "learnlm");
 	private static final int MAX_FALLBACK_MODELS = 3;
+	private static final String FLASH_LITE_MODEL = "gemini-flash-lite-latest";
 	private static final Duration TOTAL_FAILOVER_DEADLINE = Duration.ofSeconds(180);
 
 	private static final String COACH_BRIEFING_INSTRUCTION = """
@@ -296,6 +299,9 @@ public class GeminiReportClient {
 				} catch (RestClientResponseException retryPrimaryEx) {
 					status = retryPrimaryEx.getStatusCode().value();
 					primaryEx = retryPrimaryEx;
+				} catch (RestClientException | TransientGeminiException retryEx) {
+					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
+							generationFailure(primaryModel, retryEx), deadline);
 				}
 			}
 
@@ -310,7 +316,7 @@ public class GeminiReportClient {
 			String causeDetail = describeCause(primaryTransient);
 			log.info("Gemini model '{}' transient failure ({}); checking retry/failover within deadline.",
 					primaryModel, causeDetail);
-			if (!usingOverridePro && Instant.now().isBefore(deadline)) {
+			if (!usingOverridePro && !isTimeout(primaryTransient) && Instant.now().isBefore(deadline)) {
 				pause(retryDelayMillis);
 				try {
 					return new RawGeneration(primaryModel, callGenerateText(primaryModel, body));
@@ -323,13 +329,11 @@ public class GeminiReportClient {
 					throw failHttp(primaryModel, retryHttpEx);
 				} catch (RestClientException | TransientGeminiException retryEx) {
 					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
-							new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, describeCause(retryEx)), retryEx),
-							deadline);
+							generationFailure(primaryModel, retryEx), deadline);
 				}
 			}
 			return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
-					new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(primaryModel, causeDetail), primaryTransient),
-					deadline);
+					generationFailure(primaryModel, primaryTransient), deadline);
 		} catch (RuntimeException exception) {
 			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
 			throw exception;
@@ -368,9 +372,7 @@ public class GeminiReportClient {
 					throw lastFailure;
 				}
 			} catch (RestClientException | TransientGeminiException baseTransient) {
-				lastFailure = new IllegalStateException(
-						"Gemini 응답 오류 (model=%s): %s".formatted(baseFlashModel, describeCause(baseTransient)),
-						baseTransient);
+				lastFailure = generationFailure(baseFlashModel, baseTransient);
 			}
 		}
 
@@ -381,8 +383,12 @@ public class GeminiReportClient {
 		}
 
 		// 2. Discover alternate models via ListModels only when primary (and base Flash) are unavailable.
-		List<String> fallbacks = discoverAvailableModels(triedModels);
-		for (String candidate : fallbacks) {
+		// A timed-out generation has already consumed a request window. Try the known
+		// Flash Lite alias first and only use ListModels if that candidate fails.
+		boolean discoverAfterFallback = isTimeout(lastFailure) && !triedModels.contains(FLASH_LITE_MODEL);
+		List<String> fallbacks = discoverAfterFallback ? List.of(FLASH_LITE_MODEL) : discoverAvailableModels(triedModels);
+		for (int index = 0; index < fallbacks.size(); index++) {
+			String candidate = fallbacks.get(index);
 			if (attempts >= MAX_FALLBACK_MODELS || !Instant.now().isBefore(deadline) || !triedModels.add(candidate)) {
 				continue;
 			}
@@ -404,9 +410,13 @@ public class GeminiReportClient {
 					break;
 				}
 			} catch (RestClientException | TransientGeminiException candidateTransient) {
-				lastFailure = new IllegalStateException(
-						"Gemini 응답 오류 (model=%s): %s".formatted(candidate, describeCause(candidateTransient)),
-						candidateTransient);
+				lastFailure = generationFailure(candidate, candidateTransient);
+			}
+			if (discoverAfterFallback && attempts < MAX_FALLBACK_MODELS && Instant.now().isBefore(deadline)) {
+				List<String> discovered = discoverAvailableModels(triedModels);
+				fallbacks = new ArrayList<>(fallbacks);
+				fallbacks.addAll(discovered);
+				discoverAfterFallback = false;
 			}
 		}
 		integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + lastFailure.getMessage());
@@ -433,13 +443,26 @@ public class GeminiReportClient {
 	private String callGenerateText(String targetModel, Map<String, Object> body) {
 		// Use exchange() to read raw response bytes directly, bypassing HttpMessageConverter content-type quirks
 		// and surfacing exact IOException/timeout root causes as retryable TransientGeminiException.
-		byte[] rawBytes = restClient.post()
-				.uri("/v1beta/models/" + targetModel + ":generateContent")
-				.header("x-goog-api-key", properties.apiKey().trim())
-				.accept(MediaType.APPLICATION_JSON)
-				.contentType(MediaType.APPLICATION_JSON)
-				.body(body)
-				.exchange((request, response) -> readResponseBytes(response, targetModel));
+		long started = System.nanoTime();
+		byte[] rawBytes;
+		try {
+			rawBytes = restClient.post()
+					.uri("/v1beta/models/" + targetModel + ":generateContent")
+					.header("x-goog-api-key", properties.apiKey().trim())
+					.accept(MediaType.APPLICATION_JSON)
+					.contentType(MediaType.APPLICATION_JSON)
+					.body(body)
+					.exchange((request, response) -> readResponseBytes(response, targetModel));
+		} catch (RestClientResponseException exception) {
+			log.info("Gemini model '{}' HTTP {} after {} ms.", targetModel, exception.getStatusCode().value(),
+					Duration.ofNanos(System.nanoTime() - started).toMillis());
+			throw exception;
+		} catch (RestClientException | TransientGeminiException exception) {
+			log.info("Gemini model '{}' {} after {} ms ({}).", targetModel,
+					isTimeout(exception) ? "timed out" : "request failed",
+					Duration.ofNanos(System.nanoTime() - started).toMillis(), rootCause(exception).getClass().getSimpleName());
+			throw exception;
+		}
 
 		Map<String, Object> response = parseJsonMap(rawBytes, targetModel);
 		String rawText = extractCandidateText(response);
@@ -480,11 +503,32 @@ public class GeminiReportClient {
 		return bodyBytes;
 	}
 
-	private static String describeCause(Throwable throwable) {
+	private static IllegalStateException generationFailure(String model, RuntimeException exception) {
+		if (isTimeout(exception)) {
+			return new IllegalStateException("Gemini 응답 대기 시간 초과 (model=%s)".formatted(model), exception);
+		}
+		return new IllegalStateException("Gemini 응답 오류 (model=%s): %s".formatted(model, describeCause(exception)), exception);
+	}
+
+	private static boolean isTimeout(Throwable throwable) {
+		for (Throwable cause = throwable; cause != null; cause = cause.getCause()) {
+			if (cause instanceof HttpTimeoutException || cause instanceof SocketTimeoutException) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static Throwable rootCause(Throwable throwable) {
 		Throwable root = throwable;
 		while (root.getCause() != null && root.getCause() != root) {
 			root = root.getCause();
 		}
+		return root;
+	}
+
+	private static String describeCause(Throwable throwable) {
+		Throwable root = rootCause(throwable);
 		String msg = throwable.getMessage();
 		if (root != throwable && root.getMessage() != null && (msg == null || !msg.contains(root.getMessage()))) {
 			return (msg == null ? "" : msg + " → ") + root.getClass().getSimpleName() + ": " + root.getMessage();

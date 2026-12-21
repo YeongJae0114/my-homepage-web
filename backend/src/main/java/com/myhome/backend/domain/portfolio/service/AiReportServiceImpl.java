@@ -446,6 +446,7 @@ public class AiReportServiceImpl implements AiReportService {
 					? buildMorningCommuteSnapshot()
 					: buildAnonymizedPortfolioSnapshot(reportType);
 			String inputJson = JSON.writeValueAsString(snapshot.payload());
+			log.info("Requesting Gemini for {} report #{} (scheduled={}).", reportType, reportId, scheduled);
 			GeneratedReport generated = geminiClient.generateReportWithMeta(reportType, inputJson);
 			StructuredReportContent content = generated.content();
 			String contentJson = JSON.writeValueAsString(content);
