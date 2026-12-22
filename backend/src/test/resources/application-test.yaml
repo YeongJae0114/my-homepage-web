@@ -19,3 +19,7 @@ monitoring:
 owner:
   username: owner
   password-hash: "{noop}test-password"
+
+# SHA-256 of "test-device-token"
+alex:
+  device-token-hash: fdc2f4194f79710d879d596f606d94f5e85f07f53b42d2b13f2e9aeb74d78c39

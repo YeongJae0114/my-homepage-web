@@ -3,14 +3,18 @@ package com.myhome.backend.config;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
@@ -32,6 +36,25 @@ import org.springframework.util.StringUtils;
 public class SecurityConfig {
 
 	private static final String OWNER_ROLE = "OWNER";
+
+	/** Alex, the bedside phone: its token opens /api/alex/** and nothing else, and the owner session does not open it. */
+	@Bean
+	@Order(1)
+	SecurityFilterChain alexSecurityFilterChain(HttpSecurity http, AlexProperties alex) throws Exception {
+		http
+				.securityMatcher("/api/alex/**")
+				.authorizeHttpRequests(auth -> auth.anyRequest().access((authentication, context) ->
+						new AuthorizationDecision(alex.accepts(context.getRequest().getHeader(HttpHeaders.AUTHORIZATION)))))
+				// No cookie is involved, so there is nothing for CSRF to protect.
+				.csrf(AbstractHttpConfigurer::disable)
+				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+				.exceptionHandling(exceptions -> exceptions
+						.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+				.formLogin(AbstractHttpConfigurer::disable)
+				.httpBasic(AbstractHttpConfigurer::disable)
+				.logout(AbstractHttpConfigurer::disable);
+		return http.build();
+	}
 
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
