@@ -1,6 +1,6 @@
-# 투자 포트폴리오(Owner 전용 자산 대시보드) 설계안
+# 투자 포트폴리오(Owner 전용 자산 대시보드) 설계
 
-> 상태: **장중 시세 수집과 자산 추적 정책 반영** · 갱신일 2026-11-12
+> 상태: **운영 코드 기준 (main, 마이그레이션 V20까지)** · 갱신일 2026-12-22
 > 대상 저장소: `my-homepage-web` (backend: Spring Boot 4.0.6 / Java 17, frontend: React 19 + Vite + TS + Tailwind)
 
 ---
@@ -11,22 +11,25 @@
 |---|---|
 | 인증 | 소유자 1명, 환경변수 계정(bcrypt 해시), **서버 세션 쿠키**, 히든 로그인 `/owner`, 2FA는 v2 |
 | 데이터 원본 | **거래 원장(Transaction Ledger)**. 보유 수량·평단·잔액은 거래를 다시 합산해 계산 |
-| 데이터 구조 | 계좌 / 종목 마스터 / 거래 / 수동 평가 / 시세 이력 / 환율 이력 / 일별 스냅샷 |
+| 데이터 구조 | 원장(계좌·종목·거래·수동 평가), 시세·환율·스냅샷, 공급자 토큰, AI 리포트·코치, 알림 (3.9 참고) |
 | 시작 방식 | **기초잔고(OPENING)**로 현금과 보유 수량을 등록. 매입 평단을 모르면 최근 시세와 환율을 추적 시작 기준으로 사용 |
 | 주력 자산 | **국내 ETF**(주력), 국내 주식, 해외 주식(가끔). 가상자산은 v2 |
-| 시세 | **KIS Open API**로 국내·미국 보유 종목을 정규장 중 5분마다 수집 |
+| 시세 | **KIS Open API**로 국내·미국 보유 종목을 정규장 중 5분마다 수집. 관심종목 포함, 휴장일 제외 |
 | 환율 | **한국수출입은행 환율 API** (영업일 1회) |
-| API 키 | **연동 코드는 지금 개발, 키는 나중에 환경변수로 주입.** 키가 없으면 수집을 건너뛰고 수동 입력으로 운영 |
+| API 키 | 모든 외부 연동은 선택 사항이며 키는 환경변수로만 주입. 키가 없으면 해당 기능만 건너뛰고 시세는 수동 입력으로 운영 |
 | 자산 추적 | 추정 순자산, 오늘·이번 달 증감, 투자 계좌 순입금과 입출금 제외 증감. XIRR·TWR은 상세 보기 |
 | 거래 입력 | 첫 등록·일괄 입력용 CSV, 평소 매매·입출금은 거래 화면에서 한 건씩 기록 |
 | 스냅샷 | **평일 18:00 KST** 자동 저장 + 수동 저장 버튼 |
 | 금액 | 전부 `BigDecimal` / `numeric`, 기준 통화 KRW, 계산은 서버에서만 |
 | 화면 | 기존 다크 테마, 손익 색 **한국식(상승 빨강·하락 파랑)**, 금액 숨김 토글, Recharts |
-| 세금 | v1은 **세전** 표시. 과세 유형만 저장하고 세후 계산은 v2 |
+| 세금 | 평가손익·수익률은 **세전** 표시. 배당·이자의 원천징수와 ISA 비과세 한도는 별도로 추적 |
+| AI·알림 | Gemini 브리핑·주간 리포트·투자 코치, Discord 알림. 계좌명·기관명·계좌번호는 AI에 보내지 않음 (10장) |
 
 ---
 
-## 1. 기존 코드베이스 분석
+## 1. 기존 코드베이스 분석 (구현 전 기록)
+
+> 포트폴리오를 만들기 전(2026-11-06)에 조사한 내용입니다. 인증, 차트, 로컬 proxy, `apiClient` 헤더 항목은 이후 구현에서 바뀌었습니다.
 
 ### 1.1 프론트엔드
 
@@ -99,7 +102,7 @@ server:
 ```
 
 - 세션 저장소는 메모리입니다. 컨테이너 재시작 시 재로그인이 필요하며, 1인 용도라 수용 가능합니다.
-- **CSRF:** `http.csrf(csrf -> csrf.spa())` (`XSRF-TOKEN` 쿠키 / `X-XSRF-TOKEN` 헤더). 프론트는 변경 요청에만 헤더를 붙입니다.
+- **CSRF:** `CookieCsrfTokenRepository`(`XSRF-TOKEN` 쿠키 / `X-XSRF-TOKEN` 헤더)를 `/api/auth/**`와 `/api/portfolio/**`의 변경 요청에만 적용합니다. 기존 공개 POST는 토큰 없이 동작합니다.
 - **무차별 대입:** 계정 단위로 5회 실패 시 15분 잠금(429). Vercel 경유 구조라 IP 판정을 신뢰할 수 없어 전역 카운터로 합니다.
   - `// ponytail:` 공격자가 고의로 15분 잠글 수는 있음(데이터 유출은 없음). 문제가 되면 2FA 도입 후 완화.
 
@@ -108,10 +111,8 @@ server:
 **백엔드 SecurityFilterChain**
 
 ```
-/api/auth/login, /api/auth/me   → permitAll
-/api/auth/logout                → authenticated
 /api/portfolio/**               → hasRole("OWNER")
-그 외 기존 경로 전부            → permitAll   (기존 공개 동작 유지)
+그 외 전부                      → permitAll   (/api/auth/** 포함, 기존 공개 동작 유지)
 ```
 
 - `formLogin`과 `httpBasic`은 끕니다. 미인증은 **401 JSON**(`HttpStatusEntryPoint`), 권한 부족은 403입니다.
@@ -124,10 +125,11 @@ server:
 |---|---|
 | `useOwner()` | 앱 시작 시 `/api/auth/me` 1회 호출, Context로 공유 |
 | 메뉴 숨김 | `NavigationItem.ownerOnly`를 추가하고, Header 필터에 `!ownerOnly \|\| owner` 조건을 더함 |
-| Route Guard | `<RequireOwner>`: 비로그인이면 **`/`로 리다이렉트** (`/owner` 경로 존재를 드러내지 않음) |
+| Route Guard | `<RequireOwner>`: 비로그인이면 **`/`로 리다이렉트**. 홈 화면 실행(`?launch=home`)과 브리핑 링크(`?briefing={id}`)만 `/owner`로 보내고 로그인 후 복귀 |
 | 코드 분리 | 포트폴리오 페이지와 Recharts를 `React.lazy`로 분리. 일반 방문자는 대시보드 번들을 받지 않음 |
 | 세션 만료 | 포트폴리오 API가 401을 받으면 owner를 false로 바꾸고 `/owner`로 이동 |
 | 히든 로그인 | `/owner`는 어디에도 링크하지 않고 `noindex`. **숨김은 UX일 뿐, 보안은 백엔드가 담당** |
+| 단축키 | 모든 페이지에서 `Ctrl+Alt+O`: `/owner`, 로그인 상태면 `/portfolio`. 입력 중에는 무시 |
 
 ---
 
@@ -136,7 +138,7 @@ server:
 ### 3.1 설계 원칙
 
 - **거래 원장이 유일한 원본**입니다. 보유 수량, 평균단가, 현금 잔액, 대출 잔액은 거래를 시간순으로 다시 합산해서 구합니다.
-- 시세, 환율, 스냅샷은 **원장 위에 얹는 계산 재료와 결과**입니다. 과거 거래를 수정하면 스냅샷을 다시 계산합니다.
+- 시세, 환율, 스냅샷은 **원장 위에 얹는 계산 재료와 결과**입니다. 한 번 찍힌 과거 스냅샷은 다시 계산하지 않습니다 (3.8).
 - 실제 자산 데이터는 저장소에 커밋하지 않습니다. 시드 데이터는 가상 값만 씁니다. 계좌번호는 끝 4자리만 저장합니다.
 
 > **구현 반영 (2단계, `V11__create_portfolio_ledger_tables.sql`)**
@@ -145,7 +147,8 @@ server:
 > - 종목의 거래 통화는 시장에서 자동으로 정합니다 (KRX → KRW, 미국 거래소 → USD).
 > - 수동 평가는 v1에서 보험 계좌에만 허용합니다.
 > - 이체는 전용 API로 출금·입금 쌍을 한 번에 만들고, 한쪽을 지우면 양쪽이 함께 지워집니다. 이체는 수정할 수 없고 삭제 후 재등록합니다.
-> - 모든 거래 변경 후 해당 계좌의 원장을 다시 재생해서, 초과 매도나 초과 상환이 생기면 400으로 거부하고 롤백합니다 (과거 거래 수정·삭제 포함).
+> - 모든 거래 변경 후 해당 계좌의 원장을 다시 재생해서, 초과 매도나 초과 상환이 생기면 400으로 거부하고 롤백합니다.
+> - 원장을 쓰거나 스냅샷을 찍는 작업은 계좌 행을 같은 순서로 잠가(`lockAllForLedgerWrite`) 순서대로 처리합니다.
 
 ### 3.2 엔티티 관계
 
@@ -164,10 +167,11 @@ portfolio_snapshots (일별, 전체 포트폴리오 단위)
 | name | varchar(100) not null | "ISA 중개형", "급여통장" |
 | institution | varchar(100) not null | 증권사·은행·보험사 |
 | account_type | varchar(30) not null | 아래 enum |
-| account_number_last4 | char(4) | 끝 4자리만 |
+| account_number_last4 | varchar(4) | 끝 4자리만 |
 | interest_rate | numeric(7,4) | 연 %. 예적금·대출 |
 | monthly_payment | numeric(19,2) | 적금 월납입액, 대출 월상환액 |
 | repayment_type | varchar(30) | 대출: EQUAL_PAYMENT(원리금균등) / EQUAL_PRINCIPAL(원금균등) / BULLET(만기일시) |
+| isa_benefit_type | varchar(20) | ISA 비과세 유형: GENERAL(200만 원) / LOW_INCOME(400만 원). `V18` |
 | opened_at / maturity_date / closed_at | date | |
 | display_order, memo, created_at, updated_at | | |
 
@@ -192,7 +196,7 @@ ETF 중심 포트폴리오라 **"어디에 상장됐는가"와 "실제로 무엇
 | symbol | varchar(20) not null | `360750` (KRX 6자리) / `AAPL` |
 | name | varchar(100) not null | TIGER 미국S&P500 |
 | market | varchar(10) not null | `KRX` / `NASDAQ` / `NYSE` / `AMEX` |
-| trading_currency | char(3) not null | `KRW` |
+| trading_currency | varchar(3) not null | `KRW` |
 | instrument_type | varchar(10) not null | `ETF` / `STOCK` |
 | underlying_asset_class | varchar(20) not null | `EQUITY` / `BOND` / `COMMODITY` / `REIT` / `CASH_LIKE` / `MIXED` |
 | exposure_region | varchar(10) not null | `US` (KR / US / GLOBAL / DM / EM / CN / JP / OTHER) |
@@ -200,6 +204,8 @@ ETF 중심 포트폴리오라 **"어디에 상장됐는가"와 "실제로 무엇
 | tax_type | varchar(30) not null | `OTHER_ETF` (DOMESTIC_EQUITY_ETF / OTHER_ETF / DOMESTIC_STOCK / FOREIGN_STOCK) |
 | price_source | varchar(10) not null default `KIS` | `KIS` / `MANUAL` |
 | active | boolean not null | |
+| watched | boolean not null default false | 관심종목. 보유하지 않아도 시세 수집·알림·브리핑 대상. `V19` |
+| watch_memo | varchar(200) | 관심 이유 메모 |
 
 unique `(market, symbol)`
 
@@ -251,7 +257,7 @@ unique `(account_id, valuation_date)`. 평가 시점에는 해당 일자 이전�
 
 ### 3.7 시세·환율 이력
 
-**`prices`**: PK `(instrument_id, price_date)`
+**`prices`**: unique `(instrument_id, price_date)`
 
 | 컬럼 | 비고 |
 |---|---|
@@ -260,10 +266,10 @@ unique `(account_id, valuation_date)`. 평가 시점에는 해당 일자 이전�
 | is_final boolean | 종가 확정 여부 |
 | captured_at timestamp | |
 
-**`fx_rates`**: PK `(currency, rate_date)`. 컬럼은 `rate_to_krw numeric(19,6)`(외화 1단위당 원화), `source`(`KEXIM`/`MANUAL`), `captured_at`.
+**`fx_rates`**: unique `(currency, rate_date)`. 컬럼은 `rate_to_krw numeric(19,6)`(외화 1단위당 원화), `source`(`KEXIM`/`MANUAL`), `captured_at`.
 
 - 수출입은행은 JPY를 100엔 단위로 주므로 **저장 전에 1단위로 정규화**합니다.
-- **같은 날짜에 자동 값과 수동 값이 둘 다 있으면 수동 값이 우선**합니다 (소유자의 정정으로 간주).
+- 날짜당 한 행만 저장하며, **자동 수집은 수동 값을 덮어쓰지 않습니다** (소유자의 정정으로 간주).
 - 평가 기준 시세는 "평가일 이전의 가장 최근 값"입니다. 7일 이상 지난 값이면 화면에 "시세 오래됨" 배지를 붙입니다.
 
 ### 3.8 일별 스냅샷 (`portfolio_snapshots`)
@@ -275,25 +281,42 @@ unique `(account_id, valuation_date)`. 평가 시점에는 해당 일자 이전�
 | total_assets, total_liabilities, net_worth | |
 | scope_value | 수익률 범위(투자 계좌) 평가액 |
 | scope_net_flow | 직전 스냅샷 이후 수익률 범위의 순 외부 현금흐름 |
+| scope_cumulative_flow | 스냅샷 시점까지의 누적 투자금. `V13` |
 | price_as_of date | 사용된 시세 중 가장 오래된 날짜 |
 | computed_at timestamp | |
 
 - **스케줄:** 평일 18:00 KST (시간외 거래 종료 후. 공식 종가는 15:30에 확정)에 국내 당일 종가와 미국 전일 종가로 계산합니다.
-- **휴장일 처리:** 직전 스냅샷 이후 시세·환율·거래·평가 중 아무것도 바뀌지 않았으면 저장하지 않습니다. 휴장일 달력을 따로 관리하지 않습니다.
+- **휴장일 처리:** 직전 스냅샷 이후 시세·환율·거래·평가 중 아무것도 바뀌지 않았으면 저장하지 않습니다. 시세 수집 쪽은 휴장일 달력을 씁니다 (5.2).
 - **수동 저장:** "지금 스냅샷 저장" 버튼. 같은 날짜면 덮어씁니다.
 - **고정 (변경된 정책):** 한 번 찍힌 스냅샷은 다시 계산하지 않습니다 (오늘 스냅샷만 다시 찍기 가능).
   - **수정 가능 범위:** 마지막 스냅샷 이후에 입력한 거래·보험 평가만 수정·삭제할 수 있습니다. 그 전 입력은 잠기고, 정정은 반대 거래로 합니다. 스냅샷이 하나도 없는 초기 입력 기간에는 전부 수정할 수 있습니다.
   - **과거 날짜 입력:** 새로 입력하는 것은 언제나 가능하며, 이미 찍힌 스냅샷에는 반영되지 않고 다음 스냅샷부터 반영됩니다.
   - **TWR 보정 (`V13`):** 스냅샷마다 그때까지의 누적 투자금(`scope_cumulative_flow`)을 저장하고, 구간 순입금 = 이번 누적 − 직전 누적으로 계산합니다. 나중에 과거 날짜로 넣은 입금이 수익으로 잡히지 않습니다.
-  - 시세·환율 수동 정정은 언제든 가능하며 현재 평가에만 영향을 줍니다.
+  - 시세·환율 수동 정정은 언제든 가능하며, 이미 찍힌 스냅샷은 바꾸지 않습니다.
+
+### 3.9 추가 테이블 (V14~V20)
+
+| 마이그레이션 | 테이블·컬럼 | 용도 |
+|---|---|---|
+| V14 | `portfolio_provider_tokens` | KIS 접근 토큰 보관. 재배포해도 토큰을 다시 발급하지 않음. 앱키는 저장하지 않고 SHA-256 지문만 비교 |
+| V15 | `portfolio_ai_reports` | 브리핑·리포트. 상태 `GENERATING` → `READY` / `FAILED`, 본문과 입력 스냅샷은 JSON |
+| V16 | `portfolio_alert_rules`, `portfolio_notification_logs` | 알림 규칙과 발송 기록 |
+| V17 | `portfolio_investor_profile`, `portfolio_advisor_threads`, `portfolio_advisor_messages` | 투자 성향(1행)과 코치 대화 |
+| V18 | `portfolio_accounts.isa_benefit_type` | ISA 비과세 유형 |
+| V19 | `portfolio_instruments.watched`, `watch_memo` | 관심종목 |
+| V20 | `portfolio_alert_rule_triggers` | 전체 종목 규칙의 종목별 재알림 대기 시간 |
 
 ---
 
 ## 4. 계산 로직
 
-모든 계산은 서버의 순수 계산 클래스 두 개에서 합니다.
-- `HoldingsCalculator`: 원장 재생, 평가
+모든 계산은 서버의 순수 계산 클래스에서 합니다.
+- `HoldingsCalculator`: 원장 재생, 종목 평가
+- `PortfolioValuator`: 특정 날짜의 전체 자산 평가, 투자 계좌 외부 현금흐름
 - `ReturnCalculator`: XIRR, TWR
+- `PortfolioAttributionCalculator`: 기간별 손익 원인
+- `PortfolioCashflowCalculator`: 배당·이자, ISA 한도
+- `CandleMetricsCalculator`: 종목 일봉 지표
 
 프론트는 받은 값을 표시만 합니다.
 
@@ -336,9 +359,10 @@ SELL : avg_krw   = cost_krw / qty
 자산군 비중 = 그룹 평가액 / 총자산 × 100
 노출 비중   = 지역별·통화별·기초자산별 평가액 / 수익률 범위 종목 평가액 합 × 100
 평가손익    = Σ (평가금액 − cost_krw)
-실현손익    = Σ realized   (기간 필터 가능)
+실현손익    = Σ realized
 분배금 수익 = Σ DIVIDEND.amount
-월 증감     = NW(이번 달 마지막 스냅샷) − NW(지난달 마지막 스냅샷)
+오늘 증감   = 현재 순자산 − 오늘 이전 마지막 스냅샷 순자산
+월 증감     = 현재 순자산 − 지난달 말까지의 마지막 스냅샷 순자산
 ```
 
 ### 4.4 XIRR (상세 수익률)
@@ -356,7 +380,7 @@ SELL : avg_krw   = cost_krw / qty
 
 - 풀이: Newton-Raphson 방식으로 구하고, 수렴하지 않으면 이분법 `[-0.99, 10]`으로 대체합니다. 허용오차 1e-7, 최대 100회.
 - 이자율 풀이에는 `double`을 써도 됩니다. 금액은 `BigDecimal`로 유지합니다.
-- **투자 기간이 1년 미만이면 연환산하지 않고** 기간 수익률 `(1 + r)^(days/365) − 1`로 표시합니다. 응답에 `annualized: false`를 넣습니다.
+- **투자 기간이 1년 미만이면 연환산하지 않고** 기간 수익률 `(1 + r)^(days/365) − 1`로 표시합니다. 응답에 `xirrAnnualized: false`를 넣습니다.
 - 범위 안의 계좌끼리 옮긴 돈(예: 일반 → ISA)은 현금흐름에서 **제외**합니다.
 
 ### 4.5 TWR (보조 수익률)
@@ -379,50 +403,79 @@ TWR = Π (1 + r_i) − 1
 적금(단리) 세후 이자 ≈ 월납입액 × 금리/12 × n(n+1)/2 × (1 − 0.154)       (n = 납입 개월 수)
 ```
 
-### 4.7 반올림
+### 4.7 기간별 손익 원인
+
+```
+순자산 변화 = 순입금 + 시세 손익 + 배당·이자        (기간: 1D / 1W / 1M / 1Y)
+```
+
+- 기준일이 추적 시작일(첫 거래일)보다 앞서면 추적 시작일로 당깁니다. 기초잔고가 기간 입금이나 손익으로 잡히지 않습니다.
+- 같은 종목을 여러 계좌에 보유하면 종목 기여도는 합쳐서, 계좌별 기여도는 따로 보여줍니다. 지난 기간으로 이동해 볼 수 있습니다.
+
+### 4.8 배당·이자와 ISA
+
+- `DIVIDEND`·`INTEREST` 거래를 연·월·종목·계좌별로 집계하고 원천징수 세액을 함께 보여줍니다.
+- ISA는 국내 주식과 국내주식형 ETF의 매매차익을 제외하고 배당·이자와 기타 ETF·해외 상품의 실현손익을 통산합니다. 비과세 한도(일반 200만 원, 서민형 400만 원), 초과분 9.9%, 연 납입 2,000만 원, 총 납입 1억 원, 의무 보유 3년을 기준으로 한 **추정치**입니다. 세법이 바뀌면 `PortfolioCashflowCalculator`의 상수를 고칩니다.
+
+### 4.9 반올림
 
 - 내부 계산은 scale 8로 합니다.
 - 응답의 KRW 금액은 정수(`HALF_UP`), 비율은 소수 2자리, 현지통화 가격은 소수 4자리입니다.
 
 ---
 
-## 5. 시세·환율 연동 (키는 나중에 주입하는 구조)
+## 5. 시세·환율 연동
 
 ### 5.1 원칙
 
-- **연동 코드는 지금 모두 구현**합니다. 키는 환경변수로만 받습니다.
+- 키는 환경변수로만 받습니다.
 - **키가 비어 있으면** 수집 스케줄러가 "미설정"을 1회 로그로 남기고 매 회차를 건너뜁니다. 그동안 시세와 환율은 수동 입력으로 운영합니다. 앱 기동은 실패하지 않습니다.
 - 키를 등록하고 재배포하면 **코드 변경 없이** 자동 수집이 시작됩니다.
 - 기존 `MonitoringCollectScheduler` + `NodeExporterClient` 패턴(Spring `RestClient`, timeout 설정)을 그대로 따릅니다.
 
-```yaml
-portfolio:
-  kis:
-    base-url: ${KIS_BASE_URL:https://openapi.koreainvestment.com:9443}
-    app-key: ${KIS_APP_KEY:}
-    app-secret: ${KIS_APP_SECRET:}
-  kexim:
-    base-url: ${KEXIM_BASE_URL:https://oapi.koreaexim.go.kr}
-    api-key: ${KEXIM_API_KEY:}
-```
+| 연동 | 환경변수 | 없을 때 |
+|---|---|---|
+| KIS 시세 | `KIS_APP_KEY`, `KIS_APP_SECRET` | 수동 시세 입력 |
+| 수출입은행 환율 | `KEXIM_API_KEY` | 수동 환율 입력 |
+| Toss 종목 분석 | `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET` | 저장된 시세 이력으로 지표 계산 |
+| Gemini | `GEMINI_API_KEY` (선택: `GEMINI_MODEL`, `GEMINI_PRO_MODEL`) | AI 기능 비활성 |
+| Discord | `DISCORD_WEBHOOK_URL` (선택: `PORTFOLIO_PUBLIC_URL`) | 알림 미발송 |
 
-키 등록 경로: GitHub Secrets → `backend-ci-cd.yml`의 `deploy.env` 생성 단계 → `.env.production`. 기존 `DB_PASSWORD`와 같은 방식입니다.
+기본값과 나머지 설정은 `application.yaml`의 `portfolio:` 항목에 있습니다.
+
+키 등록 경로: GitHub Secrets → `backend-ci-cd.yml`의 `deploy.env` 생성 단계 → `.env.production`. 값에 `$`가 들어갈 수 있어 heredoc이 아니라 `printf`와 작은따옴표로 기록합니다.
+
+**정기 작업** (`portfolio.schedule.*`로 변경 가능)
+
+| 시각 (KST) | 작업 |
+|---|---|
+| 평일 09:00~15:40, 5분마다 | 국내 시세 |
+| 뉴욕 평일 09:30~16:10, 5분마다 | 미국 시세 (서머타임 적용) |
+| 화~토 07:00 | 미국 장 마감 후 시세 |
+| 평일 07:40 · 16:00 | 시장 레이더 캐시 준비 |
+| 평일 07:45 | 미국 장 중심 아침 브리핑 |
+| 평일 11:30 | 환율 |
+| 평일 16:05 | 국내 장 마감 브리핑 |
+| 평일 17:45 (서버 시작 시에도) | 빠진 과거 종가 보충 |
+| 평일 18:00 | 스냅샷 |
+| 토 10:00 | 주간 리포트 |
 
 > **구현 반영 (3단계, `V12__create_portfolio_market_data_tables.sql`)**
 > - 테이블: `portfolio_prices`, `portfolio_fx_rates`, `portfolio_snapshots`. 시세·환율은 종목(통화)·날짜당 1행이고, **수집기는 MANUAL 행을 덮어쓰지 않습니다** (같은 날 자동·수동 값을 둘 다 두지 않고 1행으로 단순화).
 > - 요약 화면에서 `GET /api/portfolio/dashboard`로 평가액, `GET /api/portfolio/integrations`로 마지막 수집 결과를 조회합니다.
-> - `portfolio.schedule.kr-prices`는 KST 평일 09:00~15:40에 5분 간격으로 수집합니다. `portfolio.schedule.us-intraday`는 뉴욕 평일 09:30~16:10에 5분 간격으로 수집하며 서머타임을 적용합니다. 두 시장 모두 정규장 종료 이후 수집분을 `is_final`로 기록합니다.
-> - `portfolio.schedule.us-prices`는 화~토 07:00 KST에 미국 장 마감 후 한 번 더 조회합니다. 미국 자동 수집 행은 뉴욕 날짜를 사용합니다. 환율은 평일 11:30 KST, 스냅샷은 평일 18:00 KST가 기본입니다.
+> - 두 시장 모두 정규장 종료 이후 수집분을 `is_final`로 기록하고, 미국 자동 수집 행은 뉴욕 날짜를 사용합니다.
 > - 시세가 없는 종목은 원장의 기준 평단으로 평가하고 배지를 표시합니다. 외화 종목에 적용할 환율이 없으면 매입 평균 환율을 사용합니다.
 > - KEXIM은 키가 URL에 들어가므로, 요청 실패 메시지에서 키를 가린 뒤에만 로그에 남깁니다.
-> - 키 없이 검증: 응답 예시 픽스처로 `MockRestServiceServer` 테스트를 했고, 키 미설정 시 수집이 건너뛰어지는 것도 테스트로 확인했습니다. **실제 응답 필드는 키 발급 후 스모크 테스트로 확인이 필요합니다.**
+> - 키 없이 검증: 응답 예시 픽스처로 `MockRestServiceServer` 테스트를 했고, 키 미설정 시 수집이 건너뛰어지는 것도 테스트로 확인했습니다. 공급사가 응답 형식을 바꾸면 이 테스트만으로는 알 수 없으므로 연동 상태 화면의 마지막 수집 결과를 함께 확인합니다.
 
 ### 5.2 KIS (국내·해외 시세)
 
 | 구성요소 | 역할 |
 |---|---|
-| `KisClient` | 접근 토큰 캐시와 국내·미국 현재가 조회 |
-| `PortfolioCollectScheduler` | 국내·미국 장중 시세, 장 마감 후 시세, 일별 환율 및 스냅샷 |
+| `KisClient` | 국내·미국 현재가, 일별 시세, 거래대금 상위 조회. 토큰은 DB에 보관하고 만료 10분 전에 재발급. 호출 한도 오류는 최대 2회 재시도 |
+| `MarketDataSyncService` | 정기 수집, 수동 동기화, 빠진 종가 보충. 동시에 하나만 실행 |
+| `PortfolioMarketCalendar` / `PortfolioMarketHours` | 국내·미국 휴장일과 정규장 시간 판단 |
+| `PortfolioCollectScheduler` | 정기 작업 실행 |
 
 **보안 정책**
 - KIS 실전 앱키는 **주문도 낼 수 있는 키**입니다. 코드에는 **주문·잔고 API를 아예 넣지 않고** 시세 조회만 구현합니다.
@@ -430,22 +483,27 @@ portfolio:
 - 계좌번호는 시세 조회에 필요 없으므로 설정에 넣지 않습니다.
 
 **운영 정책**
-- 정기 수집 대상은 `price_source = KIS`인 활성 보유 종목입니다. 종목별로 순차 호출하며 호출 사이에 간격을 둡니다.
+- 정기 수집 대상은 `price_source = KIS`인 활성 보유 종목과 관심종목입니다. 종목별로 순차 호출하며 호출 사이에 간격을 둡니다.
 - 실패하면 해당 종목만 건너뜁니다. 직전 시세를 유지하고, 오래되면 배지로 알립니다. 한 종목이 실패해도 전체 수집은 멈추지 않습니다.
-- 시세 날짜는 수집에 적용한 시장 날짜이며 저장 시각은 KST로 표시합니다. 공급사 체결 시각이나 시세 지연 시간은 응답에 포함되지 않습니다. 평일 정규장 기준으로 수집하며 별도의 휴장·조기 폐장 달력은 사용하지 않습니다.
+- 시세 날짜는 수집에 적용한 시장 날짜이며 저장 시각은 KST로 표시합니다. 공급사 체결 시각이나 시세 지연 시간은 응답에 포함되지 않습니다. 장중 수집은 휴장일을 건너뜁니다.
+- **휴장일 달력:** 고정 공휴일과 연말 휴장은 계산하고, 국내 음력 명절·대체공휴일·선거일은 **2025~2030년만** 코드에 등록되어 있습니다. 임시공휴일이 생기거나 2031년이 되기 전에 `PortfolioMarketCalendar`를 갱신해야 합니다. 조기 폐장은 반영하지 않습니다.
+- **종가 보충:** 최근 14일 안에 빠진 거래일이 있으면 KIS 일별 시세로 채웁니다. 화면에서 직접 실행하면 최대 90일까지 조회합니다. 이미 찍힌 스냅샷은 바뀌지 않습니다.
 - 오늘 날짜의 보유 종목 `OPENING`에 `useLatestPrice: true`를 보내면 서버가 최근 시세와 환율로 기준금액을 계산합니다. 저장된 값이 없을 때 키가 있으면 조회를 시도하고, 사용 가능한 값이 없으면 직접 입력하도록 안내합니다. 7일보다 오래된 가격이나 환율도 직접 확인을 안내합니다. 기준가는 거래 가격과 메모에 기록되며 CSV로 내보낼 수 있습니다. 이 방식의 손익은 등록 기준가부터 계산합니다.
 
 ### 5.3 한국수출입은행 (환율)
 
-- `KeximFxClient`: 영업일 11:30 KST에 1회, 보유 통화(USD 등)만 저장합니다.
+- `KeximFxClient`: 평일 11:30 KST에 1회, 보유·관심종목의 외화(USD 등)만 저장합니다.
 - 응답의 환율 값은 쉼표가 들어간 문자열이므로 파싱하고, JPY(100)은 1단위로 정규화합니다.
-- 휴일에는 빈 응답이 오므로 저장하지 않고, 직전 값을 씁니다.
+- 휴일이나 고시 전에는 빈 응답이 옵니다. 최근 고시 환율을 찾고, 없으면 저장된 직전 값을 씁니다.
 
-### 5.4 키 없이 검증하는 방법
+### 5.4 Toss 종목 분석
+
+`TossInvestClient`는 종목 정보, 60일 일봉, 투자 유의 사항, 투자자별 매매, 장 달력만 조회합니다. 주문 API는 쓰지 않습니다. 결과는 장중 10분, 장외 60분 동안 메모리에 보관합니다.
+
+### 5.5 키 없이 검증하는 방법
 
 - 각 클라이언트는 **공식 문서의 응답 예시를 JSON 픽스처로 저장**하고, `MockRestServiceServer`로 파싱과 정규화를 테스트합니다.
-- 엔드포인트 경로, TR ID, 응답 필드명은 **구현 시점에 공식 문서로 다시 확인**합니다.
-- 키를 발급받으면 실제 응답으로 스모크 테스트(종목 1개, 통화 1개)를 하고 픽스처와 비교합니다.
+- 새 엔드포인트를 추가할 때 경로, TR ID, 응답 필드명은 **공식 문서로 확인**합니다.
 
 ---
 
@@ -457,20 +515,34 @@ portfolio:
 |---|---|---|
 | POST | `/api/auth/login` · `/api/auth/logout` | 로그인 / 로그아웃 |
 | GET | `/api/auth/me` | `{owner}` |
-| GET | `/api/portfolio/dashboard?range=1Y` | 대시보드 전체 1회 호출 (range: 1M/3M/6M/1Y/ALL) |
+| GET | `/api/portfolio/dashboard?range=1Y&period=1D` | 대시보드 전체 1회 호출 (range: 1M/3M/6M/1Y/ALL, period: 1D/1W/1M/1Y) |
+| GET | `/api/portfolio/dashboard/attribution?period&asOf` | 지난 기간의 손익 원인 |
+| GET | `/api/portfolio/cashflow` | 배당·이자와 ISA 한도 |
 | GET / POST / PUT | `/api/portfolio/accounts[/{id}]` | 계좌. 삭제 대신 `closed_at`으로 해지 |
 | GET / POST / PUT | `/api/portfolio/instruments[/{id}]` | 종목 마스터 |
 | GET | `/api/portfolio/transactions?accountId&from&to&type` | 거래 내역 (페이징) |
-| POST / PUT / DELETE | `/api/portfolio/transactions[/{id}]` | 거래 입력·수정·삭제. 저장 후 영향받는 날짜부터 스냅샷 재계산 |
+| POST / PUT / DELETE | `/api/portfolio/transactions[/{id}]` | 거래 입력·수정·삭제. 마지막 스냅샷 이후 입력분만 수정·삭제 가능 |
 | POST | `/api/portfolio/transfers` | 내 계좌 간 이체 (TRANSFER_OUT / TRANSFER_IN 쌍 생성) |
 | GET | `/api/portfolio/transactions/csv/{template,export}` | 거래 CSV 양식 또는 전체 원장 다운로드용 파일 (`filename`, `content`) |
 | POST | `/api/portfolio/transactions/csv/{preview,import}` | 거래 CSV 미리보기 또는 일괄 저장 (`content`) |
-| GET | `/api/portfolio/holdings` | 원가 기준 보유 현황 (수량·평단·원가·실현손익·분배금, 계좌별 현금·대출 잔액). 2단계 구현 |
+| GET | `/api/portfolio/holdings` | 원가 기준 보유 현황 (수량·평단·원가·실현손익·분배금, 계좌별 현금·대출 잔액) |
 | PUT | `/api/portfolio/prices` | 시세 일괄 수동 입력 `{date, items:[{instrumentId, closePrice}]}` |
 | PUT | `/api/portfolio/fx-rates` | 환율 수동 입력 `{date, items:[{currency, rateToKrw}]}` |
-| POST | `/api/portfolio/accounts/{id}/valuations` | 수동 평가 (보험 등) |
+| POST | `/api/portfolio/prices/sync` · `/fx-rates/sync` | 시세·환율 즉시 수집. 키가 없으면 400, 이미 실행 중이면 409 |
+| POST | `/api/portfolio/prices/backfill?days=30` | 빠진 과거 종가 보충 |
+| GET / POST | `/api/portfolio/accounts/{id}/valuations` | 수동 평가 (보험) |
 | POST | `/api/portfolio/snapshots` | 오늘 스냅샷 저장/덮어쓰기 |
-| GET | `/api/portfolio/integrations` | KIS·KEXIM 설정 여부와 최근 수집 시각/결과 (키 값은 절대 반환하지 않음) |
+| GET | `/api/portfolio/integrations` | 외부 연동 설정 여부와 최근 결과 (키 값은 절대 반환하지 않음) |
+| GET | `/api/portfolio/instruments/{id}/insight` | 종목 일봉 지표·유의 사항·수급 |
+| PATCH | `/api/portfolio/instruments/{id}/watch` | 관심종목 설정 |
+| GET / POST | `/api/portfolio/watchlist` · `/watchlist/quick-add` | 관심종목 목록 / 등록과 시세 수집 (최대 30개) |
+| GET | `/api/portfolio/market-radar` | 국내·미국 대표 지수, 업종 대표주, 거래대금 상위 |
+| GET / POST / DELETE | `/api/portfolio/reports[/page, /generate, /{id}]` | AI 리포트. 생성은 202로 접수하고 상태를 조회 |
+| GET / PUT | `/api/portfolio/advisor/profile` | 투자 성향 |
+| GET / DELETE | `/api/portfolio/advisor/threads[/{id}]` | 코치 대화 |
+| POST | `/api/portfolio/advisor/ask` · `/advisor/messages/{id}/share-discord` | 코치에게 질문 (202) / 답변을 Discord로 보내기 |
+| GET / POST / PUT / DELETE | `/api/portfolio/alerts[/{id}]` | 알림 규칙 |
+| GET / POST | `/api/portfolio/notifications/logs` · `/notifications/test` | 발송 기록 / 시험 발송 |
 
 ### 거래 원장 CSV
 
@@ -479,80 +551,23 @@ portfolio:
 - 서버가 원장 검증을 통과한 파일을 한 트랜잭션으로 저장합니다. 기존 원장과 내용이 같은 행은 기존 건수만큼 건너뜁니다. 같은 조건의 체결이 여러 건인 파일은 행 수를 보존합니다. 정산금액·수수료·세금은 원 단위로 입력합니다.
 - 내보내기에는 전체 거래 원장이 포함됩니다. 등록 계좌·종목, 시세·환율, 보험 평가, 스냅샷은 별도 데이터입니다.
 
-### 6.2 대시보드 응답
+### 6.2 응답 규칙
 
-```java
-public record PortfolioDashboardResponse(
-    SummaryResponse summary,
-    PerformanceResponse performance,
-    List<AllocationResponse> allocation,          // 자산군 비중
-    ExposureResponse exposure,                    // 지역·통화·기초자산 노출
-    List<DailyNetWorthResponse> history,          // range 내 일별 (프론트에서 월별로 묶기 가능)
-    List<HoldingResponse> holdings,
-    List<AccountSummaryResponse> accounts,
-    List<MaturityResponse> upcomingMaturities,    // 90일 내 만기
-    DataFreshnessResponse freshness,              // 시세·환율 기준일, 오래된 종목 수
-    OffsetDateTime calculatedAt
-) {}
+- 필드 정의는 코드가 기준입니다: `DashboardDtos`, `CashflowDtos`, `TransactionDtos` 등 `domain/portfolio/dto`. 프론트 타입은 `services/portfolioApi.ts`에서 맞춥니다.
+- 비교 대상이 없거나 계산할 수 없는 값은 0이 아니라 `null`로 보냅니다.
+- 유형별 필수값, 초과 매도, 잠긴 거래 수정은 400 ProblemDetail로 거부하고 한글 사유를 `detail`에, 필드별 메시지를 `errors`에 담습니다.
 
-public record SummaryResponse(
-    BigDecimal totalAssets, BigDecimal totalLiabilities, BigDecimal netWorth,
-    BigDecimal monthOverMonthChange, BigDecimal monthOverMonthRate   // 비교 대상이 없으면 null
-) {}
-
-public record PerformanceResponse(
-    BigDecimal xirr, boolean xirrAnnualized, BigDecimal twr, LocalDate since,
-    BigDecimal unrealizedProfit, BigDecimal realizedProfit, BigDecimal dividendIncome,
-    BigDecimal netContribution                     // 순 납입액 (넣은 돈 − 뺀 돈)
-) {}
-
-public record AllocationResponse(AssetGroup group, BigDecimal amount, BigDecimal weightPercent) {}
-
-public record ExposureResponse(
-    List<ExposureItem> byRegion, List<ExposureItem> byCurrency, List<ExposureItem> byAssetClass
-) {}
-public record ExposureItem(String key, BigDecimal amount, BigDecimal weightPercent) {}
-
-public record DailyNetWorthResponse(
-    LocalDate date, BigDecimal totalAssets, BigDecimal totalLiabilities, BigDecimal netWorth
-) {}
-
-public record HoldingResponse(
-    Long instrumentId, String symbol, String name, String market, String tradingCurrency,
-    String exposureRegion, boolean fxHedged, Long accountId, String accountName,
-    BigDecimal quantity, BigDecimal avgPriceLocal, BigDecimal closePrice, LocalDate priceDate,
-    boolean priceStale, BigDecimal marketValueKrw, BigDecimal costKrw,
-    BigDecimal unrealizedProfit, BigDecimal returnRate,
-    BigDecimal priceEffect, BigDecimal fxEffect,   // 해외 종목만, 아니면 null
-    BigDecimal weightPercent
-) {}
-
-public record TransactionRequest(
-    @NotNull Long accountId, @NotNull TransactionType type,
-    @NotNull @PastOrPresent LocalDate tradeDate, Long instrumentId,
-    @Positive BigDecimal quantity, @Positive BigDecimal price,
-    @Positive BigDecimal fxRate, @PositiveOrZero BigDecimal amount,   // null이면 자동 계산
-    @PositiveOrZero BigDecimal fee, @PositiveOrZero BigDecimal tax,
-    UUID transferGroupId, @Size(max = 500) String memo
-) {}
-// 유형별 필수값과 보유 수량 초과 매도는 서비스에서 검증 → 400 + 필드별 메시지
-```
-
-### 6.3 백엔드 패키지 (기존 컨벤션)
+### 6.3 백엔드 패키지
 
 ```
-config/SecurityConfig.java, config/OwnerProperties.java
-domain/auth/{controller/AuthController, service/LoginAttemptGuard}
+config/        SecurityConfig, OwnerProperties
+domain/auth/   AuthController, LoginAttemptGuard
 domain/portfolio/
-  controller/   PortfolioDashboardController, AccountController, InstrumentController,
-                TransactionController, MarketDataController
-  entity/       Account, Instrument, Transaction, ManualValuation, Price, FxRate, PortfolioSnapshot (+ enums)
-  repository/
-  service/      HoldingsCalculator, ReturnCalculator      ← 순수 계산 클래스 (단위 테스트 핵심)
-                PortfolioQueryService(Impl), TransactionService(Impl), SnapshotService(Impl)
-  client/       KisTokenProvider, KisQuoteClient, KeximFxClient
-  scheduler/    PriceCollectScheduler, FxCollectScheduler, SnapshotScheduler
-  config/       PortfolioProperties (kis, kexim, snapshot)
+  controller/  dto/  entity/  repository/
+  service/     컨트롤러용 Service 인터페이스 + Impl, SnapshotService, 순수 계산 클래스(4장)
+  client/      Kis, KeximFx, TossInvest, GeminiReport, MarketNewsRss, DiscordNotificationSender
+  scheduler/   PortfolioCollectScheduler
+  config/      PortfolioProperties
 ```
 
 ---
@@ -568,11 +583,20 @@ domain/portfolio/
 - 숫자는 `font-mono tabular-nums`로 자릿수를 정렬합니다.
 - 자산군 색: 현금성 emerald, 투자 cyan, 연금·보장 violet, 부채 rose.
 - 손익 색: **상승 빨강(rose-400) / 하락 파랑(sky-400)**.
-- 신규 의존성은 **Recharts 3.x** 하나뿐이고, lazy chunk에만 포함합니다.
+- 차트는 **Recharts 3.x**를 쓰고 lazy chunk에만 포함합니다. 거래·브리핑·설정 탭과 코치 창도 각각 나눠서 불러옵니다.
 
 ### 7.2 레이아웃 (`/portfolio`)
 
-- 요약 상단에 현재 추정 순자산, 총자산·부채, 오늘과 이번 달의 순자산 변화를 표시합니다. 매매·입출금 기록 버튼은 거래 입력 탭을 엽니다.
+| 탭 | 내용 |
+|---|---|
+| 대시보드 | 순자산·증감, 손익 원인, 비중·추이 차트, 보유 종목, 관심종목·시장 레이더, 배당·ISA |
+| 거래 기록 | 단건 입력, 내역, CSV |
+| 브리핑 보관함 | AI 브리핑·리포트 목록과 상세 |
+| 알림 · 설정 | Discord 알림, 계좌, 종목, 시세·환율·연동 상태 |
+
+모바일은 하단 탭과 카드형 목록, 바텀시트를 쓰고 데스크톱은 상단 탭과 표를 씁니다. AI 코치는 모든 탭에서 팝업으로 엽니다.
+
+- 대시보드 상단에 현재 추정 순자산, 총자산·부채, 오늘과 이번 달의 순자산 변화를 표시합니다. 매매·입출금 기록 버튼은 거래 기록 탭을 엽니다.
 - 오늘은 오늘 이전의 마지막 스냅샷, 이번 달은 지난달 말까지의 마지막 스냅샷과 비교합니다. 비교 날짜를 표시하고, 기준 스냅샷이 없으면 증감을 비워 둡니다.
 - 투자 계좌의 입출금 제외 증감은 `현재 투자 계좌 가치 - 기준 스냅샷 가치 - 구간 순입금`으로 계산합니다. 순입금은 누적 투자금 차이로 계산하여 나중에 입력한 과거 입금도 반영합니다. 투자 계좌끼리의 이체는 순입금에서 제외합니다.
 - 보유 종목별 시세 기록일·저장 시각과 적용 환율을 표시합니다. 시세가 없거나 7일보다 오래된 경우, 또는 개장 후 15분이 지난 정규장 중 최근 자동 수집이 15분을 넘은 경우 시세 확인 배지를 표시합니다.
@@ -586,60 +610,45 @@ domain/portfolio/
 | 비중 도넛 | Recharts `PieChart`. 탭으로 자산군/지역/통화/기초자산 전환 | `allocation`, `exposure` |
 | 순자산 추이 | Recharts `ComposedChart` (`Line` + `Area`) | `history` |
 | 보유 종목 | 테이블, 계좌별 그룹 토글, 시세 오래됨 배지 | `holdings` |
-| 거래 입력 탭 | 거래 유형별 단건 입력과 내역 수정·삭제, 초기 일괄 등록용 CSV | `TransactionRequest` |
-| 시세 입력 탭 | 등록 종목의 날짜·가격과 환율 입력. 기초잔고 등록 전에도 입력 가능 | `PUT /prices`, `PUT /fx-rates` |
+| 거래 기록 탭 | 거래 유형별 단건 입력과 내역 수정·삭제, 초기 일괄 등록용 CSV | `TransactionRequest` |
+| 설정 > 시세·환율 | 등록 종목의 날짜·가격과 환율 입력. 기초잔고 등록 전에도 입력 가능 | `PUT /prices`, `PUT /fx-rates` |
 | 계좌·종목 관리 | 간단한 목록 + 폼 모달 | CRUD API |
 
 ### 7.4 UX 디테일
-
-국장·미장 브리핑은 각 시장의 기존 종합 프롬프트를 한 번 실행해 시장 요약과
-종목 분석을 한 보고서로 저장한다. Discord는 저장된 결과의 호재·악재와 주목주
-설명을 방향별 메시지로 발송한다. 공통 요약과 보유·관심종목 분석은 웹 상세에 표시한다.
-기존에 저장된 방향별 보고서도 읽을 수 있다.
-
-예약 브리핑과 수동 브리핑은 같은 Gemini 생성 경로를 사용한다. 모델 응답 대기가 시간 초과되면
-같은 모델을 다시 기다리기 전에 Flash Lite를 시도한다. Flash Lite가 실패하고 대체 모델 탐색 시간이
-남아 있으면 기존 ListModels 경로를 사용한다. 일시적인 HTTP 오류 후 재시도에서 통신 오류가
-발생해도 대체 모델을 시도한다. 진단 로그에는 브리핑 ID, 예약 여부, 모델, HTTP 상태 또는
-예외 유형과 소요 시간을 기록한다.
 
 관심종목과 거래 입력에서 등록된 종목과 대표 종목 사전을 이름·별칭·코드로 검색한다.
 시장과 코드를 함께 식별자로 사용하고 기존 종목 분류를 우선한다. 신규 관심종목은
 quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적으로 등록·선택한 후 별도로 저장한다.
 
 - **금액 숨김:** 금액을 `₩•••••`로 마스킹하고 비율만 보여줍니다. 설정은 localStorage에 기억합니다.
-- **빈 상태:** 스냅샷이 2개 미만이면 차트 대신 "내일부터 추이가 쌓입니다"를 표시합니다.
+- **빈 상태:** 추이를 그릴 스냅샷이 부족하면 차트 대신 안내 문구를 표시합니다.
 - **상세 수익률:** 요약의 접이식 영역에서 XIRR·TWR과 누적 손익을 봅니다. 1년 미만 XIRR은 "기간 수익률"로 표시합니다.
-- **반응형:** KPI는 모바일 2×2, lg에서 4열. 차트는 세로 스택에서 2열로. 테이블은 카드 안에서 가로 스크롤.
 - **로그인 페이지(`/owner`):** 가운데 `Card` 하나에 아이디/비밀번호와 실패 메시지만 둡니다.
 
 ---
 
-## 8. 구현 단계 (승인 후 진행)
+## 8. 구현 이력
 
-| 단계 | 범위 | 검증 |
-|---|---|---|
-| **1. 인증** | security starter, `SecurityConfig`, `AuthController`, 로그인 잠금, `/owner`, `useOwner`, `RequireOwner`, nav `ownerOnly`, `apiClient` CSRF·헤더 순서 수정, `OWNER_*` 시크릿, 로컬 proxy 전환 | `@WebMvcTest`: 미인증 `/api/portfolio/**` → 401, 기존 공개 API → 200, 로그인 후 → 200, 5회 실패 → 429 |
-| **2. 원장** | `V11` (accounts, instruments, transactions, manual_valuations), 엔티티, CRUD API, `HoldingsCalculator` | 이동평균·실현손익·환율 분해·초과매도 거부 단위 테스트 |
-| **3. 시세·스냅샷·수익률** | `V12` (prices, fx_rates, portfolio_snapshots), 수동 입력 API, `SnapshotService`(재계산 포함), `ReturnCalculator`, **KIS·KEXIM 클라이언트와 스케줄러 (키 없으면 skip)**, `/integrations` | XIRR(엑셀 XIRR 결과와 비교)·TWR·1년 미만 표기 테스트, 픽스처 기반 클라이언트 파싱 테스트, 키 미설정 시 기동 성공 및 skip 확인 |
-| **4. 대시보드 UI** | Recharts, KPI·도넛·추이·탭 테이블·거래 모달·시세 입력, 금액 숨김 | `npm run build`, 브라우저 확인 (모바일 포함) |
-| **5. 키 활성화** (계좌 개설 후) | GitHub Secrets에 `KIS_APP_KEY`, `KIS_APP_SECRET`, `KEXIM_API_KEY` 등록 → 재배포 | 종목 1개·통화 1개 스모크 테스트, `/integrations` 상태 확인 |
+| 시기 | 범위 |
+|---|---|
+| 2026-11 | 소유자 인증, 거래 원장, 시세·스냅샷·수익률, 대시보드, 거래 CSV, 장중 시세 수집 |
+| 2026-12-16~18 | KIS 토큰 보관과 수동 동기화, Toss 분석, Gemini 리포트·코치, Discord 알림, 4개 탭과 모바일 화면, 손익 원인, 휴장일 달력과 종가 보충, 배당·ISA, 관심종목·시장 레이더 |
+| 2026-12-21~22 | 종목별 알림 대기 시간, 홈 화면 설치, 종목 검색, Gemini 시간 초과 대체, 브리핑 분리 생성(PR #10) 후 종합 생성으로 복구(PR #11) |
 
-수출입은행 키는 증권 계좌가 필요 없으므로 KIS보다 먼저 발급해서 5단계를 나눠 진행할 수 있습니다.
+### 아직 하지 않은 것
 
-### v2 이후
-
-가상자산, 증권사별 CSV 자동 변환, 세후 수익 계산, 위험 지표(변동성·MDD), 벤치마크 비교, 목표 비중과 리밸런싱, 유동 순자산, 외화 예수금, TOTP 2FA, 변경 이력(audit log), Spring Session JDBC.
+가상자산, 증권사별 CSV 자동 변환, 포트폴리오 전체의 세후 수익과 위험 지표(변동성·MDD), 벤치마크 대비 수익률, 목표 비중과 리밸런싱, 유동 순자산, 외화 예수금, TOTP 2FA, 변경 이력(audit log), Spring Session JDBC.
 
 ---
 
 ## 9. 소유자가 준비할 것
 
-### 9.1 계정·키 (5단계 전까지만 준비하면 됨)
+### 9.1 계정·키
 
 1. 한국투자증권 비대면 계좌 개설 → KIS Developers에서 Open API 신청 → 실전투자 앱키·시크릿 발급
 2. 한국수출입은행 환율 API 인증키 신청 (계좌 불필요)
-3. 키는 채팅이나 저장소에 넣지 않고 **GitHub Secrets에 직접 등록**합니다.
+3. 선택: Toss Open API, Gemini API 키, Discord 웹훅 (환경변수 이름은 5.1)
+4. 키는 채팅이나 저장소에 넣지 않고 **GitHub Secrets에 직접 등록**합니다.
 
 ### 9.2 기초 데이터 (기준일 1회)
 
@@ -653,3 +662,42 @@ quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적
 | 대출 | 잔액, 금리, 상환방식, 월상환액, 만기일 |
 
 이후에는 매수·매도·분배금·입출금을 거래 입력 폼이나 CSV 양식으로 기록합니다.
+
+---
+
+## 10. AI 리포트와 알림
+
+### 10.1 브리핑·리포트
+
+| 유형 | 생성 | 중심 내용 |
+|---|---|---|
+| `MORNING_BRIEF` | 평일 07:45 | 밤사이 미국 시장과 보유·관심종목 |
+| `DAILY_BRIEF` | 평일 16:05 | 국내 장 마감과 오늘의 손익 |
+| `WEEKLY` | 토 10:00 | 한 주 정리 |
+| `ON_DEMAND` | 화면에서 요청 | 현재 포트폴리오 점검 |
+
+- 국장·미장 브리핑은 각 시장의 종합 프롬프트를 **한 번** 실행해 시장 요약과 종목 분석을 한 보고서로 저장합니다. Discord만 호재·악재로 메시지를 나눕니다. PR #10에서 저장된 방향별 보고서도 읽을 수 있습니다. 분리 생성 설계는 [기록](briefing-prompt-split-design.md)으로 남겨 둡니다.
+- 생성은 백그라운드에서 한 건씩 처리합니다. 서버가 도중에 재시작되면 시작할 때 `GENERATING`에 멈춘 항목을 정리합니다.
+- 뉴스는 공개 RSS에서 가져옵니다. 최근 브리핑에서 다룬 주제는 새 소식과 구분해 전달합니다.
+- 모델 응답이 시간을 넘기면 같은 모델을 다시 기다리지 않고 Flash Lite를 시도하고, 남은 시간이 있으면 사용 가능한 다른 모델을 찾습니다. 전체 제한은 180초입니다. 로그에는 브리핑 ID, 모델, 상태, 소요 시간만 남깁니다.
+
+### 10.2 투자 코치
+
+투자 성향과 현재 포트폴리오를 바탕으로 여러 번 이어서 질문할 수 있습니다. 최근 메시지 8개를 문맥으로 보냅니다. IRP는 위험자산 비중을 계산해 68% 이상이면 한도(70%)에 가깝다고 알립니다.
+
+### 10.3 외부로 보내는 데이터
+
+| 대상 | 보내는 것 | 보내지 않는 것 |
+|---|---|---|
+| Gemini | 종목·수량·평단·평가금액·손익, 순자산, 계좌 **유형별** 금액, 투자 성향과 목표, 관심종목 메모, 코치에게 쓴 질문 | 계좌명, 기관명, 계좌번호, API 키 |
+| Discord | 평일 브리핑의 호재·악재와 종목 설명, 주간·종합 리포트의 요약과 **순자산**, 알림 종목과 조건, 공유를 누른 코치 답변 | API 키 |
+| KIS · Toss | 조회할 종목코드 | 보유 수량, 금액 |
+
+투자 목표, 관심종목 메모, 코치 질문은 **입력한 문장 그대로** Gemini로 전송됩니다. 계좌번호 같은 개인정보를 적지 않습니다.
+
+### 10.4 Discord 알림
+
+- 규칙: 가격 이상·이하, 하루 등락률, 수익률 이상·이하. 종목을 지정하지 않으면 전체 종목에 적용합니다.
+- 같은 규칙은 기본 240분 동안 다시 울리지 않으며, 전체 종목 규칙은 종목마다 따로 셉니다. 한 번만 울리는 규칙도 만들 수 있습니다.
+- 대기 시간은 발송에 성공했을 때만 시작합니다.
+- 방해금지 시간은 22:00~07:00 KST입니다. 화면에서 직접 요청한 종합 리포트는 이 시간에도 보냅니다. 웹훅 주소는 오류 기록에서 가립니다.
