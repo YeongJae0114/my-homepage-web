@@ -16,7 +16,6 @@ import static org.hamcrest.Matchers.startsWith;
 
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
-import com.myhome.backend.domain.portfolio.dto.AiReportDtos.BriefingDirection;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
@@ -431,31 +430,6 @@ class TossGeminiDiscordClientsTest {
 				builder.build(), new IntegrationStatus(), 0L);
 		assertThat(client.generateReportWithMeta(ReportType.MORNING_BRIEF, "{}").modelUsed())
 				.isEqualTo("gemini-flash-lite-latest");
-		server.verify();
-	}
-
-	@Test
-	void sendsSeparateDirectionalPromptsWithTheSameStockEvidence() {
-		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
-		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-		String endpoint = "https://gemini.test/v1beta/models/gemini-flash-latest:generateContent";
-		String emptyItems = """
-				{"candidates":[{"content":{"parts":[{"text":"{\\"items\\":[]}"}]}}]}""";
-		server.expect(once(), requestTo(endpoint))
-				.andExpect(content().string(containsString("상승 브리핑이다")))
-				.andExpect(content().string(containsString("NASDAQ/EXMP")))
-				.andRespond(withSuccess(emptyItems, MediaType.APPLICATION_JSON));
-		server.expect(once(), requestTo(endpoint))
-				.andExpect(content().string(containsString("하락 브리핑이다")))
-				.andExpect(content().string(containsString("NASDAQ/EXMP")))
-				.andRespond(withSuccess(emptyItems, MediaType.APPLICATION_JSON));
-		GeminiReportClient client = new GeminiReportClient(
-				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
-				builder.build(), new IntegrationStatus());
-		String snapshot = """
-				{"stockEvidence":"NASDAQ/EXMP"}""";
-		assertThat(client.generateDirection(ReportType.MORNING_BRIEF, BriefingDirection.BULLISH, snapshot).items()).isEmpty();
-		assertThat(client.generateDirection(ReportType.MORNING_BRIEF, BriefingDirection.BEARISH, snapshot).items()).isEmpty();
 		server.verify();
 	}
 
