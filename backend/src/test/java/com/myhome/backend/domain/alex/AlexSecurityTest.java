@@ -3,6 +3,7 @@ package com.myhome.backend.domain.alex;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -37,6 +38,14 @@ class AlexSecurityTest {
 	@Test
 	void onlyTheDeviceTokenOpensAlex() throws Exception {
 		mockMvc.perform(get("/api/alex/market")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/alex/briefing")).andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/api/alex/ask")).andExpect(status().isUnauthorized());
+		mockMvc.perform(post("/api/alex/speech")).andExpect(status().isUnauthorized());
+		// Without a Google key the phone is told to use its own voice; without a question there is nothing to answer.
+		mockMvc.perform(post("/api/alex/speech").header("Authorization", TOKEN).contentType("application/json").content("{\"text\":\"안녕\"}"))
+				.andExpect(status().isNoContent());
+		mockMvc.perform(post("/api/alex/ask").header("Authorization", TOKEN).contentType("application/json").content("{\"question\":\" \"}"))
+				.andExpect(status().isBadRequest());
 		mockMvc.perform(get("/api/alex/market").header("Authorization", "Bearer wrong")).andExpect(status().isUnauthorized());
 		mockMvc.perform(get("/api/alex/market").header("Authorization", TOKEN))
 				.andExpect(status().isOk())
@@ -62,7 +71,7 @@ class AlexSecurityTest {
 
 	@Test
 	void withoutAHashNothingIsAccepted() {
-		assertThat(new AlexProperties("").accepts("Bearer ")).isFalse();
-		assertThat(new AlexProperties(null).accepts(TOKEN)).isFalse();
+		assertThat(new AlexProperties("", null).accepts("Bearer ")).isFalse();
+		assertThat(new AlexProperties(null, null).accepts(TOKEN)).isFalse();
 	}
 }

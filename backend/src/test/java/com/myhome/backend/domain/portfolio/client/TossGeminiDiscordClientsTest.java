@@ -2,9 +2,11 @@ package com.myhome.backend.domain.portfolio.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.ExpectedCount.once;
+import static org.springframework.test.web.client.ExpectedCount.times;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -21,6 +23,7 @@ import com.myhome.backend.domain.portfolio.entity.NotificationLog;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.repository.NotificationLogRepository;
+import com.myhome.backend.domain.portfolio.service.AiUsageService;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.DailyCandle;
 import java.io.IOException;
 import java.net.http.HttpTimeoutException;
@@ -170,6 +173,26 @@ class TossGeminiDiscordClientsTest {
 
 		assertThat(client.generateReport(ReportType.MORNING_BRIEF, "{}").headline()).isEqualTo("제목");
 		client.generateReport(ReportType.DAILY_BRIEF, "{}");
+		server.verify();
+	}
+
+	@Test
+	void alexWritesWithTheFreeKeyFirstAndThenWithinItsOwnBudget() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		String url = "https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent";
+		server.expect(times(2), requestTo(url)).andExpect(header("x-goog-api-key", "free-key"))
+				.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		AiUsageService usage = mock(AiUsageService.class);
+		doThrow(new IllegalStateException("예산")).when(usage).requireBudget(AiUsageService.ALEX);
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "paid-key", "free-key", "gemini-flash-latest", "", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), usage, 0L);
+
+		// Two calls, both stopped before the paid key.
+		for (int i = 0; i < 2; i++) {
+			org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.writeForAlex("", "{}", false)).hasMessage("예산");
+		}
 		server.verify();
 	}
 

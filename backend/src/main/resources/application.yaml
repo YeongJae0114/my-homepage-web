@@ -25,6 +25,8 @@ owner:
 # Alex, the bedside phone app. SHA-256 of its device token in hex; empty = every request is refused.
 alex:
   device-token-hash: ${ALEX_DEVICE_TOKEN_HASH:}
+  # Google Cloud key for Alex's voice only; empty = the phone's own voice.
+  tts-api-key: ${ALEX_TTS_API_KEY:}
 
 management:
   endpoints:

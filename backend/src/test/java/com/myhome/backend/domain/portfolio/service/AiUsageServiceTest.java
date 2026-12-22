@@ -64,5 +64,10 @@ class AiUsageServiceTest {
 		verify(discord).send(argThat(message -> message.title().contains("GPT 이번 달 예산을 모두")), eq(true));
 		assertThatThrownBy(() -> service.requireBudget("OPENAI")).hasMessageContaining("GPT").hasMessageContaining("$0.65");
 		service.requireBudget("GEMINI");
+
+		// Alex's $2.00 is its own: spending it stops only Alex.
+		service.record(AiUsageService.ALEX, "gemini-3.5-flash-lite", 0, 0, 800_000);
+		assertThat(service.isExhausted(AiUsageService.ALEX)).isTrue();
+		service.requireBudget("GEMINI");
 	}
 }

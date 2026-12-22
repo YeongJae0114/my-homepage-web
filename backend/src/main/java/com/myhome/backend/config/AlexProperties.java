@@ -11,9 +11,11 @@ import org.springframework.util.StringUtils;
 /**
  * The phone's token is random and long, so a plain SHA-256 is enough to store it.
  * Replacing the hash locks a lost phone out.
+ *
+ * @param ttsApiKey Google Cloud key that may only use Text-to-Speech; without it the phone speaks with its own voice
  */
 @ConfigurationProperties(prefix = "alex")
-public record AlexProperties(String deviceTokenHash) {
+public record AlexProperties(String deviceTokenHash, String ttsApiKey) {
 
 	private static final String BEARER = "Bearer ";
 

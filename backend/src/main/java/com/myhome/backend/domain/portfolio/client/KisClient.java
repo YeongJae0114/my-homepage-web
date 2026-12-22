@@ -118,7 +118,11 @@ public class KisClient {
 	public record KisQuote(BigDecimal price, BigDecimal dailyChangePct) {
 	}
 
-	public record KisDailyPrice(LocalDate date, BigDecimal closePrice) {
+	/** Open, high and low are null when KIS leaves them out. */
+	public record KisDailyPrice(LocalDate date, BigDecimal closePrice, BigDecimal open, BigDecimal high, BigDecimal low) {
+		public KisDailyPrice(LocalDate date, BigDecimal closePrice) {
+			this(date, closePrice, null, null, null);
+		}
 	}
 
 	public record KisRankedStock(
@@ -669,7 +673,11 @@ public class KisClient {
 				}
 				BigDecimal close = new BigDecimal(closeText);
 				if (close.signum() > 0) {
-					result.add(new KisDailyPrice(date, close));
+					boolean domestic = row.containsKey("stck_clpr");
+					result.add(new KisDailyPrice(date, close,
+							decField(row, domestic ? "stck_oprc" : "open"),
+							decField(row, domestic ? "stck_hgpr" : "high"),
+							decField(row, domestic ? "stck_lwpr" : "low")));
 				}
 			} catch (DateTimeParseException | NumberFormatException ignored) {
 				// skip malformed candle row

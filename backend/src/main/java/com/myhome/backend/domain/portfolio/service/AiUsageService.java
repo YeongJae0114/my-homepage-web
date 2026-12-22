@@ -29,6 +29,11 @@ public class AiUsageService {
 	/** Calls made with the unbilled Google project: counted, but they cost nothing. */
 	public static final String GEMINI_FREE = "GEMINI_FREE";
 
+	/** Gemini calls for Alex, the bedside app: billed to the same key, but with a budget of their own. */
+	public static final String ALEX = "ALEX";
+
+	/** About 3,000 won. */
+	private static final BigDecimal ALEX_BUDGET_USD = new BigDecimal("2.00");
 	private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
 	private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
 	private static final BigDecimal NEAR_LIMIT = new BigDecimal("0.8");
@@ -117,7 +122,8 @@ public class AiUsageService {
 				stopped ? "⛔ %s 이번 달 예산을 모두 썼습니다".formatted(name) : "⚠️ %s 사용량이 곧 부족해집니다".formatted(name),
 				"이번 달 추정 사용액: $%s / $%s\n%s".formatted(
 						spentThisMonth(provider).setScale(2, RoundingMode.HALF_UP), budgetOf(provider).toPlainString(),
-						stopped ? "다음 달 1일까지 유료 호출을 멈춥니다." : "남은 기간에는 저렴한 모델로 답변합니다."),
+						stopped ? "다음 달 1일까지 유료 호출을 멈춥니다."
+								: ALEX.equals(provider) ? "다 쓰면 다음 달 1일까지 질문에 답하지 못합니다." : "남은 기간에는 저렴한 모델로 답변합니다."),
 				DiscordNotificationSender.COLOR_WARNING_AMBER, List.of()), true);
 	}
 
@@ -129,11 +135,19 @@ public class AiUsageService {
 	}
 
 	private BigDecimal budgetOf(String provider) {
-		return IntegrationStatus.OPENAI.equals(provider) ? openAiBudgetUsd : geminiBudgetUsd;
+		return switch (provider) {
+			case ALEX -> ALEX_BUDGET_USD;
+			case IntegrationStatus.OPENAI -> openAiBudgetUsd;
+			default -> geminiBudgetUsd;
+		};
 	}
 
 	private static String displayName(String provider) {
-		return IntegrationStatus.OPENAI.equals(provider) ? "GPT" : "Gemini";
+		return switch (provider) {
+			case ALEX -> "Alex";
+			case IntegrationStatus.OPENAI -> "GPT";
+			default -> "Gemini";
+		};
 	}
 
 	public AiState state(String provider) {

@@ -311,6 +311,36 @@ public class GeminiReportClient {
 		return new GeneratedReport(raw.modelUsed(), parsed);
 	}
 
+	public boolean canWriteForAlex() {
+		return hasFreeKey() || isConfigured();
+	}
+
+	/**
+	 * Short JSON texts for Alex, without personal figures: the free key first, then the paid one within Alex's own budget.
+	 *
+	 * @param personal holds the owner's own words, which must not go to the free key: Google may learn from what it gets there
+	 */
+	public String writeForAlex(String instruction, String inputJson, boolean personal) {
+		Map<String, Object> body = Map.of(
+				"systemInstruction", Map.of("parts", List.of(Map.of("text", instruction))),
+				"contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", inputJson)))),
+				"generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0.25));
+		if (hasFreeKey() && !personal) {
+			try {
+				return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
+			} catch (RuntimeException exception) {
+				log.info("Free Gemini key failed for Alex ({}).", describeCause(exception));
+			}
+		}
+		if (!isConfigured()) {
+			throw new IllegalStateException("Gemini 유료 키가 없습니다");
+		}
+		if (usageService != null) {
+			usageService.requireBudget(AiUsageService.ALEX);
+		}
+		return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.apiKey(), AiUsageService.ALEX));
+	}
+
 	public GeneratedAdvice generateAdvisorAdvice(String contextJson, List<ChatTurn> recentTurns, String userQuestion) {
 		List<Map<String, Object>> contents = new ArrayList<>();
 		contents.add(Map.of(

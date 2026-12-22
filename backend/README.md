@@ -33,6 +33,12 @@ Paste the printed `$2y$12$...` value as `OWNER_PASSWORD_HASH`; a `{bcrypt}` pref
 
 `GET /api/alex/market` returns KOSPI, NASDAQ Composite, USD/KRW and NVDA as read from KIS. A price that cannot be read keeps its last real value and time; before the first successful read it is null. `/api/alex/**` accepts only the phone's device token (`Authorization: Bearer ...`), and that token opens nothing else.
 
+`GET /api/alex/briefing` returns the morning briefing (greeting, market, own stocks with daily candles, news, closing). It is made at 06:15 KST, after New York has closed, and stored in `alex_briefings`. The server writes every number from KIS prices; Gemini only picks the news and gives reasons, and a sentence with an unknown number is dropped. Without the AI the briefing is shorter.
+
+`POST /api/alex/ask` answers `{"question": "...", "previous": [{"question": "...", "answer": "..."}]}` from live prices and news, at most 50 times a day. Questions only go to the paid Gemini key. Alex has its own budget of $2.00 a month, apart from the portfolio's. Quantities, average prices and amounts are never sent to the AI or to the phone.
+
+`POST /api/alex/speech` turns `{"text": "..."}` into MP3 with Google Cloud Text-to-Speech (Chirp 3 HD). It stops at 900,000 characters a month, before the free million is used up. Without the GitHub Secret `ALEX_TTS_API_KEY` it answers 204 and the phone uses its own voice. Restrict that key to the Cloud Text-to-Speech API.
+
 Create a token and its hash in PowerShell:
 
 ```powershell

@@ -2,6 +2,7 @@ package com.myhome.backend.domain.portfolio.service;
 
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -22,6 +23,13 @@ public final class PortfolioMarketHours {
 		return PortfolioMarketCalendar.isTradingDay(market, local.toLocalDate())
 				&& !local.toLocalTime().isBefore(open(market))
 				&& local.toLocalTime().isBefore(close(market));
+	}
+
+	/** The trading day that is running or was the last to run, in the market's own date. */
+	public static LocalDate lastSession(Market market, ZonedDateTime now) {
+		ZonedDateTime local = now.withZoneSameInstant(zone(market));
+		LocalDate day = local.toLocalTime().isBefore(open(market)) ? local.toLocalDate().minusDays(1) : local.toLocalDate();
+		return PortfolioMarketCalendar.clampToTradingDay(market, day);
 	}
 
 	public static boolean collectionDue(Market market, ZonedDateTime now) {

@@ -119,7 +119,7 @@ class MarketDataClientsTest {
 				.andExpect(header("tr_id", "FHKST03010100"))
 				.andRespond(withSuccess("""
 						{"rt_cd":"0","msg1":"정상","output2":[
-						  {"stck_bsop_date":"20261216","stck_clpr":"23215"},
+						  {"stck_bsop_date":"20261216","stck_clpr":"23215","stck_oprc":"23110","stck_hgpr":"23300","stck_lwpr":"23090"},
 						  {"stck_bsop_date":"20261215","stck_clpr":"23100"}
 						]}""", MediaType.APPLICATION_JSON));
 		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/dailyprice")))
@@ -128,7 +128,7 @@ class MarketDataClientsTest {
 				.andExpect(header("tr_id", "HHDFS76240000"))
 				.andRespond(withSuccess("""
 						{"rt_cd":"0","msg1":"정상","output2":[
-						  {"xymd":"20261216","clos":"520.50"},
+						  {"xymd":"20261216","clos":"520.50","open":"515.00","high":"522.10","low":"514.30"},
 						  {"xymd":"20261210","clos":"510.00"}
 						]}""", MediaType.APPLICATION_JSON));
 
@@ -137,9 +137,11 @@ class MarketDataClientsTest {
 		assertThat(client.fetchDomesticDailyPrices("360750", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)))
 				.containsExactly(
 						new KisDailyPrice(LocalDate.of(2026, 12, 15), new BigDecimal("23100")),
-						new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("23215")));
+						new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("23215"),
+								new BigDecimal("23110"), new BigDecimal("23300"), new BigDecimal("23090")));
 		assertThat(client.fetchOverseasDailyPrices(Market.NASDAQ, "QQQ", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 16)))
-				.containsExactly(new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("520.50")));
+				.containsExactly(new KisDailyPrice(LocalDate.of(2026, 12, 16), new BigDecimal("520.50"),
+						new BigDecimal("515.00"), new BigDecimal("522.10"), new BigDecimal("514.30")));
 		server.verify();
 	}
 
