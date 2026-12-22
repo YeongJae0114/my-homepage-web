@@ -1,6 +1,6 @@
 # 투자 포트폴리오(Owner 전용 자산 대시보드) 설계
 
-> 상태: **운영 코드 기준 (main, 마이그레이션 V20까지)** · 갱신일 2026-12-22
+> 상태: **운영 코드 기준 (main, 마이그레이션 V21까지)** · 갱신일 2026-12-22
 > 대상 저장소: `my-homepage-web` (backend: Spring Boot 4.0.6 / Java 17, frontend: React 19 + Vite + TS + Tailwind)
 
 ---
@@ -18,12 +18,12 @@
 | 환율 | **한국수출입은행 환율 API** (영업일 1회) |
 | API 키 | 모든 외부 연동은 선택 사항이며 키는 환경변수로만 주입. 키가 없으면 해당 기능만 건너뛰고 시세는 수동 입력으로 운영 |
 | 자산 추적 | 추정 순자산, 오늘·이번 달 증감, 투자 계좌 순입금과 입출금 제외 증감. XIRR·TWR은 상세 보기 |
-| 거래 입력 | 첫 등록·일괄 입력용 CSV, 평소 매매·입출금은 거래 화면에서 한 건씩 기록 |
+| 거래 입력 | 증권사 앱 잔고 캡처를 읽어 원장과 다른 부분만 기록(6.1 아래 설명), 첫 등록·일괄 입력용 CSV, 단건 입력 |
 | 스냅샷 | **평일 18:00 KST** 자동 저장 + 수동 저장 버튼 |
 | 금액 | 전부 `BigDecimal` / `numeric`, 기준 통화 KRW, 계산은 서버에서만 |
 | 화면 | 기존 다크 테마, 손익 색 **한국식(상승 빨강·하락 파랑)**, 금액 숨김 토글, Recharts |
 | 세금 | 평가손익·수익률은 **세전** 표시. 배당·이자의 원천징수와 ISA 비과세 한도는 별도로 추적 |
-| AI·알림 | Gemini 브리핑·주간 리포트·투자 코치, Discord 알림. 계좌명·기관명·계좌번호는 AI에 보내지 않음 (10장) |
+| AI·알림 | Gemini 브리핑·주간 리포트·캡처 읽기, GPT 투자 코치, AI별 월 예산, Discord 알림. 계좌명·기관명·계좌번호는 AI에 보내지 않음. 예외: 소유자가 올린 잔고 캡처는 사진 그대로 전송 (10장) |
 
 ---
 
@@ -294,7 +294,7 @@ unique `(account_id, valuation_date)`. 평가 시점에는 해당 일자 이전�
   - **TWR 보정 (`V13`):** 스냅샷마다 그때까지의 누적 투자금(`scope_cumulative_flow`)을 저장하고, 구간 순입금 = 이번 누적 − 직전 누적으로 계산합니다. 나중에 과거 날짜로 넣은 입금이 수익으로 잡히지 않습니다.
   - 시세·환율 수동 정정은 언제든 가능하며, 이미 찍힌 스냅샷은 바꾸지 않습니다.
 
-### 3.9 추가 테이블 (V14~V20)
+### 3.9 추가 테이블 (V14~V21)
 
 | 마이그레이션 | 테이블·컬럼 | 용도 |
 |---|---|---|
@@ -305,6 +305,7 @@ unique `(account_id, valuation_date)`. 평가 시점에는 해당 일자 이전�
 | V18 | `portfolio_accounts.isa_benefit_type` | ISA 비과세 유형 |
 | V19 | `portfolio_instruments.watched`, `watch_memo` | 관심종목 |
 | V20 | `portfolio_alert_rule_triggers` | 전체 종목 규칙의 종목별 재알림 대기 시간 |
+| V21 | `portfolio_ai_usage` | AI 호출별 모델, 토큰 수, 추정 비용. 질문과 답변 내용은 저장하지 않음 |
 
 ---
 
@@ -438,7 +439,8 @@ TWR = Π (1 + r_i) − 1
 | KIS 시세 | `KIS_APP_KEY`, `KIS_APP_SECRET` | 수동 시세 입력 |
 | 수출입은행 환율 | `KEXIM_API_KEY` | 수동 환율 입력 |
 | Toss 종목 분석 | `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET` | 저장된 시세 이력으로 지표 계산 |
-| Gemini | `GEMINI_API_KEY` (선택: `GEMINI_MODEL`, `GEMINI_PRO_MODEL`) | AI 기능 비활성 |
+| Gemini | `GEMINI_API_KEY` (선택: `GEMINI_FREE_API_KEY`, `GEMINI_MODEL`, `GEMINI_PRO_MODEL`) | 브리핑·리포트·캡처 읽기 비활성 |
+| OpenAI GPT | `OPENAI_API_KEY` | 투자 코치를 Gemini가 답변 |
 | Discord | `DISCORD_WEBHOOK_URL` (선택: `PORTFOLIO_PUBLIC_URL`) | 알림 미발송 |
 
 기본값과 나머지 설정은 `application.yaml`의 `portfolio:` 항목에 있습니다.
@@ -525,6 +527,8 @@ TWR = Π (1 + r_i) − 1
 | POST | `/api/portfolio/transfers` | 내 계좌 간 이체 (TRANSFER_OUT / TRANSFER_IN 쌍 생성) |
 | GET | `/api/portfolio/transactions/csv/{template,export}` | 거래 CSV 양식 또는 전체 원장 다운로드용 파일 (`filename`, `content`) |
 | POST | `/api/portfolio/transactions/csv/{preview,import}` | 거래 CSV 미리보기 또는 일괄 저장 (`content`) |
+| POST | `/api/portfolio/holdings-import/parse` | 잔고 캡처 1장(JPEG base64)에서 종목·수량·평단·현재가·예수금 읽기. 저장하지 않음 |
+| POST | `/api/portfolio/holdings-import/{preview,apply}` | 원장과 비교한 추정 거래 목록, 확인한 거래 일괄 저장 |
 | GET | `/api/portfolio/holdings` | 원가 기준 보유 현황 (수량·평단·원가·실현손익·분배금, 계좌별 현금·대출 잔액) |
 | PUT | `/api/portfolio/prices` | 시세 일괄 수동 입력 `{date, items:[{instrumentId, closePrice}]}` |
 | PUT | `/api/portfolio/fx-rates` | 환율 수동 입력 `{date, items:[{currency, rateToKrw}]}` |
@@ -532,7 +536,7 @@ TWR = Π (1 + r_i) − 1
 | POST | `/api/portfolio/prices/backfill?days=30` | 빠진 과거 종가 보충 |
 | GET / POST | `/api/portfolio/accounts/{id}/valuations` | 수동 평가 (보험) |
 | POST | `/api/portfolio/snapshots` | 오늘 스냅샷 저장/덮어쓰기 |
-| GET | `/api/portfolio/integrations` | 외부 연동 설정 여부와 최근 결과 (키 값은 절대 반환하지 않음) |
+| GET | `/api/portfolio/integrations` | 외부 연동 설정 여부와 최근 결과, AI별 상태(`OK`·`LOW`·`STOPPED`) (키 값은 절대 반환하지 않음) |
 | GET | `/api/portfolio/instruments/{id}/insight` | 종목 일봉 지표·유의 사항·수급 |
 | PATCH | `/api/portfolio/instruments/{id}/watch` | 관심종목 설정 |
 | GET / POST | `/api/portfolio/watchlist` · `/watchlist/quick-add` | 관심종목 목록 / 등록과 시세 수집 (최대 30개) |
@@ -551,6 +555,25 @@ TWR = Π (1 + r_i) − 1
 - 서버가 원장 검증을 통과한 파일을 한 트랜잭션으로 저장합니다. 기존 원장과 내용이 같은 행은 기존 건수만큼 건너뜁니다. 같은 조건의 체결이 여러 건인 파일은 행 수를 보존합니다. 정산금액·수수료·세금은 원 단위로 입력합니다.
 - 내보내기에는 전체 거래 원장이 포함됩니다. 등록 계좌·종목, 시세·환율, 보험 평가, 스냅샷은 별도 데이터입니다.
 
+### 잔고 캡처로 맞추기
+
+- 흐름은 사진 선택 → 읽은 값 확인·수정 → 원장과의 차이 확인 → 저장입니다. `apply` 전에는 거래를 저장하지 않습니다. 목록에 있지만 미등록인 종목은 비교할 때 등록합니다.
+- 브라우저가 사진을 JPEG로 줄이고 가린 부분을 검게 칠한 뒤 한 장씩 보냅니다. 요청은 1MB보다 작고, 서버는 모델 두 개를 26초씩만 시도합니다(프록시 기본 제한 1MB·60초). 사진은 저장하거나 로그에 남기지 않습니다.
+- AI가 읽은 이름은 등록 종목·내장 목록과 **전체가 같을 때만** 연결하고, 아니면 소유자가 고릅니다. 사진의 통화가 종목 통화와 다르면 가격을 버리고 다시 입력받습니다.
+- 비교는 `HoldingsReconciler`가 합니다. 입력이 캡처인지 계좌 API인지 구분하지 않습니다.
+
+| 차이 | 제안 |
+|---|---|
+| 거래가 없는 계좌 | `OPENING` (평단) |
+| 새 종목 | `BUY` (평단) |
+| 수량 증가 | `BUY`. 가격 = (화면 수량 × 화면 평단 − 원장 원가) ÷ 늘어난 수량. 음수이거나 현재가와 30% 넘게 다르면 현재가 |
+| 수량 감소 | `SELL` (현재가로 채우고 확인 요청) |
+| 캡처에 없음 | 소유자가 '모두 들어 있음'을 선택했을 때만 전량 `SELL` 후보, 기본은 선택 안 함 |
+
+- 예수금 차이는 입금·이자·분배금·출금 중 무엇인지 소유자가 고릅니다. 캡처만으로는 구분할 수 없습니다.
+- `apply`는 비교 때 받은 `ledgerVersion`이 달라졌으면 409로 거절하고(두 번 저장 방지), 한 건이라도 잘못되면 전부 저장하지 않습니다.
+- 한계: 거래일과 매도가는 추정값이고, 두 캡처 사이에 사고판 거래는 보이지 않습니다.
+
 ### 6.2 응답 규칙
 
 - 필드 정의는 코드가 기준입니다: `DashboardDtos`, `CashflowDtos`, `TransactionDtos` 등 `domain/portfolio/dto`. 프론트 타입은 `services/portfolioApi.ts`에서 맞춥니다.
@@ -565,7 +588,7 @@ domain/auth/   AuthController, LoginAttemptGuard
 domain/portfolio/
   controller/  dto/  entity/  repository/
   service/     컨트롤러용 Service 인터페이스 + Impl, SnapshotService, 순수 계산 클래스(4장)
-  client/      Kis, KeximFx, TossInvest, GeminiReport, MarketNewsRss, DiscordNotificationSender
+  client/      Kis, KeximFx, TossInvest, GeminiReport, OpenAi, MarketNewsRss, DiscordNotificationSender
   scheduler/   PortfolioCollectScheduler
   config/      PortfolioProperties
 ```
@@ -590,9 +613,9 @@ domain/portfolio/
 | 탭 | 내용 |
 |---|---|
 | 대시보드 | 순자산·증감, 손익 원인, 비중·추이 차트, 보유 종목, 관심종목·시장 레이더, 배당·ISA |
-| 거래 기록 | 단건 입력, 내역, CSV |
+| 거래 기록 | 잔고 캡처로 맞추기, 단건 입력, 내역, CSV |
 | 브리핑 보관함 | AI 브리핑·리포트 목록과 상세 |
-| 알림 · 설정 | Discord 알림, 계좌, 종목, 시세·환율·연동 상태 |
+| 알림 · 설정 | Discord 알림, 계좌, 종목, 시세·환율·연동, AI 상태 |
 
 모바일은 하단 탭과 카드형 목록, 바텀시트를 쓰고 데스크톱은 상단 탭과 표를 씁니다. AI 코치는 모든 탭에서 팝업으로 엽니다.
 
@@ -610,6 +633,7 @@ domain/portfolio/
 | 비중 도넛 | Recharts `PieChart`. 탭으로 자산군/지역/통화/기초자산 전환 | `allocation`, `exposure` |
 | 순자산 추이 | Recharts `ComposedChart` (`Line` + `Area`) | `history` |
 | 보유 종목 | 테이블, 계좌별 그룹 토글, 시세 오래됨 배지 | `holdings` |
+| 잔고 캡처 시트 | 모바일은 하단 시트, PC는 모달. 3단계 진행 표시와 하단 고정 버튼 | `HoldingsImportDtos` |
 | 거래 기록 탭 | 거래 유형별 단건 입력과 내역 수정·삭제, 초기 일괄 등록용 CSV | `TransactionRequest` |
 | 설정 > 시세·환율 | 등록 종목의 날짜·가격과 환율 입력. 기초잔고 등록 전에도 입력 가능 | `PUT /prices`, `PUT /fx-rates` |
 | 계좌·종목 관리 | 간단한 목록 + 폼 모달 | CRUD API |
@@ -634,6 +658,7 @@ quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적
 | 2026-11 | 소유자 인증, 거래 원장, 시세·스냅샷·수익률, 대시보드, 거래 CSV, 장중 시세 수집 |
 | 2026-12-16~18 | KIS 토큰 보관과 수동 동기화, Toss 분석, Gemini 리포트·코치, Discord 알림, 4개 탭과 모바일 화면, 손익 원인, 휴장일 달력과 종가 보충, 배당·ISA, 관심종목·시장 레이더 |
 | 2026-12-21~22 | 종목별 알림 대기 시간, 홈 화면 설치, 종목 검색, Gemini 시간 초과 대체, 브리핑 분리 생성(PR #10) 후 종합 생성으로 복구(PR #11) |
+| 2026-12-22 | 증권사 잔고 캡처로 원장 맞추기, GPT 투자 코치, AI 사용액 기록과 월 예산, 리포트 근거 표시·수치 검증·지난 의견 점검 |
 
 ### 아직 하지 않은 것
 
@@ -661,7 +686,7 @@ quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적
 | 연금 | 납입 누계 (통합연금포털에서 확인 가능) |
 | 대출 | 잔액, 금리, 상환방식, 월상환액, 만기일 |
 
-이후에는 매수·매도·분배금·입출금을 거래 입력 폼이나 CSV 양식으로 기록합니다.
+이후에는 매수·매도·분배금·입출금을 잔고 캡처, 거래 입력 폼, CSV 양식으로 기록합니다.
 
 ---
 
@@ -681,19 +706,45 @@ quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적
 - 뉴스는 공개 RSS에서 가져옵니다. 최근 브리핑에서 다룬 주제는 새 소식과 구분해 전달합니다.
 - 모델 응답이 시간을 넘기면 같은 모델을 다시 기다리지 않고 Flash Lite를 시도하고, 남은 시간이 있으면 사용 가능한 다른 모델을 찾습니다. 전체 제한은 180초입니다. 로그에는 브리핑 ID, 모델, 상태, 소요 시간만 남깁니다.
 
+**리포트 자료와 검증**
+
+- 주간 리포트는 최근 7일 브리핑에 저장된 뉴스(`weeklyHeadlines`)와 지수의 한 주 등락률(`weeklyBenchmarks`, KIS 일봉)을 씁니다. 즉시 리포트는 그 시점의 한국·미국 뉴스와 지수를 씁니다.
+- 뉴스마다 `N1` 같은 번호를 붙여 보내고, AI는 근거 번호를 답에 적습니다. 서버(`ReportFactChecker`)가 번호를 기사 링크로 바꿉니다.
+- 근거가 없는 호재·악재, 입력에 없는 종목, 입력에 없는 퍼센트가 든 문장은 뺍니다. 뺀 개수는 리포트 아래에 표시합니다. 주목 종목의 등락률은 AI 답이 아니라 시세로 채우고, 이유를 뉴스로 확인하지 못하면 "확인된 이유 없음"으로 씁니다.
+- 검증하지 않는 것: 원화 금액과 가격, 기사 내용을 AI가 올바르게 해석했는지 여부.
+- 주간 리포트의 "지난 의견은 맞았을까"는 최근 13주의 긍정(양호·긍정·매수검토)과 주의 의견을 1주·4주 뒤 시세와 비교해 서버(`OpinionReviewer`)가 계산합니다. 같은 종목의 같은 의견은 한 주에 한 번만 셉니다. 시장 전체 등락과 액면분할은 보정하지 않습니다.
+- 직전 미국 거래일이 휴장이면 아침 예약 브리핑을 건너뜁니다. 버튼으로는 만들 수 있습니다.
+
 ### 10.2 투자 코치
 
 투자 성향과 현재 포트폴리오를 바탕으로 여러 번 이어서 질문할 수 있습니다. 최근 메시지 8개를 문맥으로 보냅니다. IRP는 위험자산 비중을 계산해 68% 이상이면 한도(70%)에 가깝다고 알립니다.
+
+코치 답변은 GPT(`gpt-6.2-sol`)가 맡고, 나머지 AI 기능은 Gemini가 맡습니다. `OPENAI_API_KEY`가 없으면 Gemini가 답변합니다. 키가 있는데 GPT 호출이 실패하면 Gemini로 넘기지 않고 실패 이유를 보여 줍니다.
+
+**Gemini 무료·유료 구분**
+
+- `GEMINI_FREE_API_KEY`(결제를 연결하지 않은 Google 프로젝트의 키)가 있으면 아침 미국 증시 브리핑을 무료 키로 먼저 만들고, 실패하면 유료 키로 다시 만듭니다.
+- 무료 등급에 보낸 내용은 Google 제품 개선에 쓰입니다. 그래서 이때는 평단·수익률·비중, 투자 성향, 퇴직연금 위험 비중, 관심종목 메모, 다른 브리핑의 내용을 빼고 종목명과 시장 데이터만 보냅니다.
+- 오후 브리핑, 주간·종합 리포트, 잔고 캡처는 항상 유료 키(`GEMINI_API_KEY`)를 씁니다.
+
+**AI별 월 예산** (Gemini $1.60, GPT $0.65. 선불 크레딧 약 $5와 $2를 3개월로 나눈 값. `GEMINI_MONTHLY_BUDGET_USD`, `OPENAI_MONTHLY_BUDGET_USD`로 변경)
+
+- 호출이 끝날 때마다 토큰 수와 추정 비용을 `portfolio_ai_usage`에 기록합니다. 기준은 KST 월 1일입니다.
+- 80%와 100%에 닿을 때 Discord로 한 번씩 알립니다. 화면에는 설정 > AI 상태에 금액 없이 상태만 표시합니다.
+- 80%를 넘으면 저렴한 모델(`gpt-6-luna`, Gemini Flash Lite)로 바꾸고, 100%가 되면 다음 달까지 그 AI의 유료 호출을 멈춥니다. 무료 키 호출은 계속됩니다.
+- 단가는 `AiUsageService.rateOf`에 있으며 가격이 바뀌면 직접 고칩니다. 모르는 모델은 비싼 단가로 계산합니다.
+- 시간 초과로 끊긴 호출은 기록되지 않지만 청구될 수 있습니다. 실제 상한은 자동 충전을 끈 선불 크레딧입니다.
 
 ### 10.3 외부로 보내는 데이터
 
 | 대상 | 보내는 것 | 보내지 않는 것 |
 |---|---|---|
-| Gemini | 종목·수량·평단·평가금액·손익, 순자산, 계좌 **유형별** 금액, 투자 성향과 목표, 관심종목 메모, 코치에게 쓴 질문 | 계좌명, 기관명, 계좌번호, API 키 |
-| Discord | 평일 브리핑의 호재·악재와 종목 설명, 주간·종합 리포트의 요약과 **순자산**, 알림 종목과 조건, 공유를 누른 코치 답변 | API 키 |
+| Gemini | 종목·수량·평단·평가금액·손익, 순자산, 계좌 **유형별** 금액, 투자 성향과 목표, 관심종목 메모, 소유자가 올린 잔고 캡처. GPT 키가 없을 때는 코치 질문도 | 계좌명, 기관명, 계좌번호, API 키 (캡처에 보이는 내용은 예외) |
+| OpenAI | 코치 질문과 최근 대화, 종목·수량·평단·평가금액·손익, 순자산, 계좌 **유형별** 금액, 투자 성향과 목표. `store: false`로 요청하며, OpenAI의 악용 감시 기록은 최대 30일 남을 수 있음 | 계좌명, 기관명, 계좌번호, API 키, 잔고 캡처 |
+| Discord | 평일 브리핑의 호재·악재와 종목 설명, 3줄 요약, 보유·관심 종목 진단, 추천 행동, 주간·종합 리포트의 요약과 **순자산**, 알림 종목과 조건, 공유를 누른 코치 답변 | API 키 |
 | KIS · Toss | 조회할 종목코드 | 보유 수량, 금액 |
 
-투자 목표, 관심종목 메모, 코치 질문은 **입력한 문장 그대로** Gemini로 전송됩니다. 계좌번호 같은 개인정보를 적지 않습니다.
+투자 목표, 관심종목 메모, 코치 질문은 **입력한 문장 그대로** Gemini나 OpenAI로 전송됩니다. 계좌번호 같은 개인정보를 적지 않습니다. 잔고 캡처도 가리지 않은 부분은 그대로 전송되므로 이름과 계좌번호를 가리거나 잘라낸 뒤 올립니다.
 
 ### 10.4 Discord 알림
 

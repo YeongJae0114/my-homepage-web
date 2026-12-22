@@ -62,12 +62,17 @@ public final class MarketDataDtos {
 			SourceStatus kexim,
 			SourceStatus toss,
 			SourceStatus gemini,
-			SourceStatus discord
+			SourceStatus openai,
+			SourceStatus discord,
+			AiStatus aiStatus
 	) {
-		public IntegrationsResponse(SourceStatus kis, SourceStatus kexim) {
-			this(kis, kexim, null, null, null);
-		}
 	}
+
+	/** Where each AI stands against its monthly budget. LOW: cheap model in use. STOPPED: no paid calls until next month. */
+	public record AiStatus(AiState gemini, AiState openai) {
+	}
+
+	public enum AiState { OK, LOW, STOPPED }
 
 	public record SourceStatus(boolean configured, OffsetDateTime lastRunAt, String lastResult) {
 	}

@@ -1,6 +1,7 @@
 package com.myhome.backend.domain.portfolio.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -11,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
@@ -74,6 +76,22 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class AiReportQualityAndDeduplicationTest {
+
+	@Test
+	void freeTierInputKeepsMarketDataButDropsPersonalFigures() {
+		Map<String, Object> safe = AiReportServiceImpl.withoutPersonalFigures(Map.of(
+				"usBenchmarks", List.of("market"),
+				"investorProfile", Map.of("goal", "private"),
+				"dcRiskSummary", Map.of("ratio", 70),
+				"myHoldings", List.of(Map.of("symbol", "AAA", "avgPriceLocal", 1, "returnRatePct", 2, "weightPct", 3)),
+				"myWatchlist", List.of(Map.of("symbol", "BBB", "watchMemo", "private")),
+				"alreadyCoveredBriefings", List.of(
+						Map.of("reportType", "DAILY_BRIEF", "headline", "private"),
+						Map.of("reportType", "MORNING_BRIEF", "headline", "market", "previousActions", List.of("private")))));
+
+		assertThat(safe.toString()).doesNotContain("private", "Price", "Pct").contains("AAA", "BBB", "market");
+		assertThat(safe).doesNotContainKeys("investorProfile", "dcRiskSummary");
+	}
 
 	@Test
 	void classifiesBrandNewVsCrossLingualOngoingTopicsAndDropsSameRunDuplicates() {
@@ -304,7 +322,7 @@ class AiReportQualityAndDeduplicationTest {
 		};
 
 		AiReportServiceImpl service = new AiReportServiceImpl(
-				reportRepo, profileRepo, instrumentRepo, dashboardService, insightService, radarService,
+				reportRepo, profileRepo, instrumentRepo, dashboardService, insightService, radarService, null,
 				geminiClient, kisClient, tossClient, rssClient, discordSender,
 				new IntegrationStatus(), passThroughTx, fixedClock, false);
 
@@ -346,10 +364,10 @@ class AiReportQualityAndDeduplicationTest {
 		when(gemini.isConfigured()).thenReturn(true);
 		when(gemini.modelName()).thenReturn("flash");
 		StructuredReportContent combined = new StructuredReportContent("가상 시장 브리핑", "시장 흐름 종합", "시장 맥락",
-				"후속", "세 줄 요약", List.of(new RiskAlert("MEDIUM", "BULLISH", "호재 제목", "호재 근거"),
-						new RiskAlert("HIGH", "BEARISH", "악재 제목", "악재 근거")), List.of(), List.of(),
-				List.of(new MarketSpotlight("AAA", "가상 상승주", "시험", "BULLISH", "+3%", "전망 상향", "계좌 영향"),
-						new MarketSpotlight("BBB", "가상 하락주", "시험", "BEARISH", "-2%", "전망 하향", "계좌 영향")),
+				"후속", "세 줄 요약", List.of(new RiskAlert("MEDIUM", "BULLISH", "호재 제목", "호재 근거", List.of("N1"), null),
+						new RiskAlert("HIGH", "BEARISH", "악재 제목", "악재 근거", List.of("N1"), null)), List.of(), List.of(),
+				List.of(new MarketSpotlight("AAA", "가상 상승주", "시험", "BULLISH", "+3%", "전망 상향", "계좌 영향", List.of("N1"), null),
+						new MarketSpotlight("BBB", "가상 하락주", "시험", "BEARISH", "-2%", "전망 하향", "계좌 영향", List.of("N1"), null)),
 				List.of("추가 확인"));
 		when(gemini.generateReportWithMeta(eq(type), anyString())).thenReturn(new GeneratedReport("flash", combined));
 		DiscordNotificationSender discord = mock(DiscordNotificationSender.class);
@@ -367,30 +385,91 @@ class AiReportQualityAndDeduplicationTest {
 				return action.doInTransaction(mock(TransactionStatus.class));
 			}
 		};
+		MarketNewsRssClient news = mock(MarketNewsRssClient.class);
+		List<NewsHeadline> headlines = List.of(new NewsHeadline("시험 신문", "가상 뉴스", "", now, "https://news.test/1"));
+		when(news.fetchUsMarketHeadlines(any())).thenReturn(headlines);
+		when(news.fetchKrMarketHeadlines(any())).thenReturn(headlines);
+		MarketRadarService radar = mock(MarketRadarService.class);
+		List<RadarQuoteItem> movers = List.of(
+				new RadarQuoteItem("AAA", "가상 상승주", "시험", Market.KRX, "KRW", BigDecimal.TEN, new BigDecimal("3"), null, false, false, null),
+				new RadarQuoteItem("BBB", "가상 하락주", "시험", Market.KRX, "KRW", BigDecimal.TEN, new BigDecimal("-2"), null, false, false, null));
+		when(radar.getMarketRadar(anyBoolean())).thenReturn(new MarketRadarResponse(
+				true, List.of(), movers, List.of(), List.of(), movers, List.of(), List.of(), OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
 		AiReportServiceImpl service = new AiReportServiceImpl(reports, mock(InvestorProfileRepository.class),
-				mock(InstrumentRepository.class), dashboard, mock(InstrumentInsightService.class), gemini,
-				mock(KisClient.class), mock(TossInvestClient.class), mock(MarketNewsRssClient.class), discord,
+				mock(InstrumentRepository.class), dashboard, mock(InstrumentInsightService.class), radar, null, gemini,
+				mock(KisClient.class), mock(TossInvestClient.class), news, discord,
 				new IntegrationStatus(), tx, Clock.fixed(now, ZoneOffset.UTC), false);
 
 		var result = service.startReportGeneration(type, true);
 
 		assertThat(result.status()).isEqualTo(ReportStatus.READY);
-		assertThat(result.content()).isEqualTo(combined);
+		assertThat(result.content().removedCount()).isZero();
+		assertThat(result.content().riskAlerts()).hasSize(2);
 		ArgumentCaptor<String> input = ArgumentCaptor.forClass(String.class);
 		verify(gemini).generateReportWithMeta(eq(type), input.capture());
 		assertThat(input.getValue()).doesNotContain("stockEvidence");
 		ArgumentCaptor<DiscordEmbedMessage> deliveries = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
-		verify(discord, times(2)).send(deliveries.capture(), eq(false));
+		verify(discord, times(3)).send(deliveries.capture(), eq(false));
 		var bullish = deliveries.getAllValues().get(0);
 		var bearish = deliveries.getAllValues().get(1);
 		String market = type == ReportType.MORNING_BRIEF ? "미장" : "국장";
 		assertThat(bullish.title()).contains(market + " · 호재");
 		assertThat(bearish.title()).contains(market + " · 악재");
+		var account = deliveries.getAllValues().get(2);
+		assertThat(account.title()).contains(market + " · 내 계좌");
+		assertThat(account.description()).isEqualTo("세 줄 요약");
+		assertThat(bullish.fields().get(0).value()).contains("근거: 시험 신문", "https://news.test/1");
 		assertThat(bullish.reportId()).isEqualTo(result.id());
 		assertThat(bearish.reportId()).isEqualTo(result.id());
 		assertThat(bullish.fields()).extracting(field -> field.value()).anyMatch(value -> value.contains("전망 상향"))
 				.noneMatch(value -> value.contains("악재 근거") || value.contains("전망 하향"));
 		assertThat(bearish.fields()).extracting(field -> field.value()).anyMatch(value -> value.contains("전망 하향"))
 				.noneMatch(value -> value.contains("호재 근거") || value.contains("전망 상향"));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void weeklyReportRebuildsTheWeeksNewsAndIndexChangesAndHolidayMorningsAreSkipped() {
+		// Tuesday 2026-09-08 07:45 KST: the previous US session was Labor Day.
+		Instant now = Instant.parse("2026-09-07T22:45:00Z");
+		AiReportRepository reports = mock(AiReportRepository.class);
+		AiReport stored = mock(AiReport.class);
+		when(stored.getReportType()).thenReturn(ReportType.DAILY_BRIEF);
+		when(stored.getReportDate()).thenReturn(LocalDate.of(2026, 9, 4));
+		when(stored.getInputSnapshotJson()).thenReturn("""
+				{"brandNewKrHeadlines":[{"id":"N1","source":"시험 신문","title":"지난주 반도체 수출 증가","summary":""}]}""");
+		when(reports.findByStatusAndReportDateGreaterThanEqualOrderByCreatedAtAsc(any(), any())).thenReturn(List.of(stored));
+		DashboardService dashboard = mock(DashboardService.class);
+		when(dashboard.getDashboard(anyString(), anyString())).thenReturn(new DashboardResponse(
+				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
+				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
+				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
+				new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
+		KisClient kis = mock(KisClient.class);
+		when(kis.isConfigured()).thenReturn(true);
+		when(kis.fetchDomesticDailyPrices(eq("069500"), any(), any())).thenReturn(List.of(
+				new KisDailyPrice(LocalDate.of(2026, 9, 7), new BigDecimal("102")),
+				new KisDailyPrice(LocalDate.of(2026, 8, 31), new BigDecimal("100"))));
+		GeminiReportClient gemini = mock(GeminiReportClient.class);
+		when(gemini.isConfigured()).thenReturn(true);
+		TransactionTemplate tx = new TransactionTemplate() {
+			@Override
+			public <T> T execute(TransactionCallback<T> action) {
+				return action.doInTransaction(mock(TransactionStatus.class));
+			}
+		};
+		AiReportServiceImpl service = new AiReportServiceImpl(reports, mock(InvestorProfileRepository.class),
+				mock(InstrumentRepository.class), dashboard, mock(InstrumentInsightService.class), gemini, kis,
+				mock(TossInvestClient.class), mock(MarketNewsRssClient.class), mock(DiscordNotificationSender.class),
+				new IntegrationStatus(), tx, Clock.fixed(now, ZoneOffset.UTC), false);
+
+		service.generateScheduledMorningBrief();
+		verify(reports, never()).save(any());
+
+		Map<String, Object> weekly = service.buildAnonymizedPortfolioSnapshot(ReportType.WEEKLY).payload();
+		assertThat((List<Map<String, Object>>) weekly.get("weeklyHeadlines")).singleElement()
+				.satisfies(row -> assertThat(row).containsEntry("title", "지난주 반도체 수출 증가").containsEntry("reportDate", "2026-09-04"));
+		assertThat((List<Map<String, Object>>) weekly.get("weeklyBenchmarks")).singleElement()
+				.satisfies(row -> assertThat(row.get("weeklyChangePct")).isEqualTo(new BigDecimal("2.00")));
 	}
 }

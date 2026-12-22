@@ -18,6 +18,8 @@ public interface AiReportRepository extends JpaRepository<AiReport, Long> {
 
 	List<AiReport> findByStatus(ReportStatus status);
 
+	List<AiReport> findByStatusAndReportDateGreaterThanEqualOrderByCreatedAtAsc(ReportStatus status, LocalDate fromDate);
+
 	Page<AiReport> findByReportTypeInAndReportDateBetweenOrderByCreatedAtDesc(
 			Collection<ReportType> reportTypes,
 			LocalDate fromDate,

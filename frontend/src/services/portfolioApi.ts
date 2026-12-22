@@ -97,6 +97,32 @@ export type Transaction = TransactionInput & {
   transferGroupId: string | null;
   editable: boolean;
 };
+/** What the AI read from one broker-app screenshot; unread values are null. */
+export type ParsedHolding = {
+  name: string;
+  code: string | null;
+  quantity: number | null;
+  avgPrice: number | null;
+  currentPrice: number | null;
+  currency: "KRW" | "USD";
+};
+export type HoldingsPreviewLine = {
+  instrumentId: number;
+  change: "NEW" | "INCREASED" | "DECREASED" | "MISSING" | "SAME";
+  ledgerQuantity: number;
+  screenQuantity: number;
+  type: "OPENING" | "BUY" | "SELL" | null;
+  quantity: number | null;
+  price: number | null;
+  fxRate: number | null;
+  note: string | null;
+};
+export type HoldingsPreview = {
+  ledgerVersion: string;
+  firstImport: boolean;
+  ledgerCash: number;
+  lines: HoldingsPreviewLine[];
+};
 export type TransactionPage = { items: Transaction[]; page: number; size: number; totalElements: number };
 export type TransactionCsvFile = { filename: string; content: string };
 export type TransactionCsvImport = {
@@ -307,8 +333,11 @@ export type Integrations = {
   kexim: SourceStatus;
   toss?: SourceStatus | null;
   gemini?: SourceStatus | null;
+  openai?: SourceStatus | null;
   discord?: SourceStatus | null;
+  aiStatus?: { gemini: AiState; openai: AiState } | null;
 };
+export type AiState = "OK" | "LOW" | "STOPPED";
 export type PriceSyncScope = "ALL" | "KR" | "US";
 export type SyncFailure = { instrumentId: number; symbol: string; name: string; reason: string };
 export type PriceSyncResult = {
@@ -443,18 +472,25 @@ export type MarketSpotlight = {
   changeSummary: string;
   whyHot: string;
   relationToMe?: string | null;
+  sources?: ReportSource[] | null;
 };
+/** url is null for market quotes used as evidence. */
+export type ReportSource = { publisher: string; title: string; url: string | null; publishedAt: string | null };
+/** How prices moved some weeks after the coach's opinions. */
+export type OpinionResult = { positive: boolean; weeks: number; count: number; matched: number; averageChangePct: number };
 export type StructuredReportContent = {
   headline: string;
   overallSummary: string;
   marketContext: string;
   ongoingContextSummary?: string | null;
   finalEasySummary?: string | null;
-  riskAlerts: { severity: string; sentiment?: string | null; title: string; detail: string }[];
+  riskAlerts: { severity: string; sentiment?: string | null; title: string; detail: string; sources?: ReportSource[] | null }[];
   holdingAnalyses: { symbol: string; name: string; stance: string; summary: string; watchPoint: string }[];
   watchlistSignals?: WatchlistSignal[];
   marketSpotlights?: MarketSpotlight[];
   actionChecklist: string[];
+  removedCount?: number | null;
+  opinionResults?: OpinionResult[] | null;
   directionalBriefings?: {
     tradingDate: string;
     bullish: BriefingSide;
@@ -631,6 +667,15 @@ export const portfolioApi = {
     fetchJson<TransactionCsvImport>("/portfolio/transactions/csv/preview", json("POST", { content })),
   importTransactionsCsv: (content: string) =>
     fetchJson<TransactionCsvImport>("/portfolio/transactions/csv/import", json("POST", { content })),
+  parseHoldingsImage: (jpegBase64: string) =>
+    fetchJson<{ rows: ParsedHolding[]; cash: number | null }>("/portfolio/holdings-import/parse", json("POST", { jpegBase64 })),
+  previewHoldingsImport: (input: {
+    accountId: number;
+    rows: { instrumentId: number; quantity: number; avgPrice: number; currentPrice: number | null }[];
+    complete: boolean;
+  }) => fetchJson<HoldingsPreview>("/portfolio/holdings-import/preview", json("POST", input)),
+  applyHoldingsImport: (input: { accountId: number; ledgerVersion: string; transactions: TransactionInput[] }) =>
+    fetchJson<{ saved: number }>("/portfolio/holdings-import/apply", json("POST", input)),
   createTransaction: (input: TransactionInput) => fetchJson<Transaction>("/portfolio/transactions", json("POST", input)),
   updateTransaction: (id: number, input: TransactionInput) =>
     fetchJson<Transaction>(`/portfolio/transactions/${id}`, json("PUT", input)),

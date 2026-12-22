@@ -15,6 +15,7 @@ public class IntegrationStatus {
 	public static final String KEXIM = "KEXIM";
 	public static final String TOSS = "TOSS";
 	public static final String GEMINI = "GEMINI";
+	public static final String OPENAI = "OPENAI";
 	public static final String DISCORD = "DISCORD";
 
 	private final Map<String, SourceStatus> latest = new ConcurrentHashMap<>();

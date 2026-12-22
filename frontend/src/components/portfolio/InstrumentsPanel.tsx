@@ -39,14 +39,19 @@ function defaultTaxType(market: Market, type: InstrumentType, region: Region, as
   return region === "KR" && assetClass === "EQUITY" ? "DOMESTIC_EQUITY_ETF" : "OTHER_ETF";
 }
 
-export function InstrumentsPanel({ onCreated, onCancel }: {
+export function InstrumentsPanel({ initial, onCreated, onCancel }: {
+  /** Prefills the form when adding one instrument for another screen (with onCreated). */
+  initial?: Partial<InstrumentInput>;
   onCreated?: (instrument: Instrument) => Promise<void>;
   onCancel?: () => void;
 } = {}) {
   const { data: instruments, error: loadError, reload } = usePortfolioResource(loadInstruments);
   const handleError = usePortfolioErrorHandler();
   const [editing, setEditing] = useState<Instrument | "new" | null>(onCreated ? "new" : null);
-  const [form, setForm] = useState<InstrumentInput>(emptyInstrument);
+  const [form, setForm] = useState<InstrumentInput>(() => {
+    const next = { ...emptyInstrument, ...initial };
+    return { ...next, taxType: defaultTaxType(next.market, next.instrumentType, next.exposureRegion, next.underlyingAssetClass) };
+  });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
   const [saving, setSaving] = useState(false);

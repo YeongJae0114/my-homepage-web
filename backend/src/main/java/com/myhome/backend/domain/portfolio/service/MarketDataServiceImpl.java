@@ -8,6 +8,7 @@ import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxInputRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxItem;
+import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.AiStatus;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.IntegrationsResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.OpeningBasis;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceInputRequest;
@@ -58,6 +59,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 	private final TossInvestClient tossClient;
 	private final DiscordNotificationSender discordSender;
 	private final PortfolioProperties portfolioProperties;
+	private final AiUsageService aiUsageService;
 	private final IntegrationStatus integrationStatus;
 
 	@Override
@@ -107,7 +109,9 @@ public class MarketDataServiceImpl implements MarketDataService {
 				integrationStatus.get(IntegrationStatus.KEXIM, keximFxClient.isConfigured()),
 				integrationStatus.get(IntegrationStatus.TOSS, tossClient.isConfigured()),
 				integrationStatus.get(IntegrationStatus.GEMINI, portfolioProperties.effectiveGemini().configured()),
-				integrationStatus.get(IntegrationStatus.DISCORD, discordSender.isConfigured()));
+				integrationStatus.get(IntegrationStatus.OPENAI, portfolioProperties.effectiveOpenAi().configured()),
+				integrationStatus.get(IntegrationStatus.DISCORD, discordSender.isConfigured()),
+				new AiStatus(aiUsageService.state(IntegrationStatus.GEMINI), aiUsageService.state(IntegrationStatus.OPENAI)));
 	}
 
 	@Override

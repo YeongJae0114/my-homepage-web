@@ -83,9 +83,21 @@ portfolio:
   gemini:
     base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
     api-key: ${GEMINI_API_KEY:}
+    # Key of a Google project without billing. Only the morning market briefing uses it, without personal figures.
+    free-api-key: ${GEMINI_FREE_API_KEY:}
     model: ${GEMINI_MODEL:gemini-flash-latest}
     pro-model: ${GEMINI_PRO_MODEL:}
     request-timeout: ${GEMINI_REQUEST_TIMEOUT:75s}
+  # GPT answers only the investment coach; Gemini does the rest.
+  openai:
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+    api-key: ${OPENAI_API_KEY:}
+    model: ${OPENAI_MODEL:gpt-6.2-sol}
+    light-model: ${OPENAI_LIGHT_MODEL:gpt-6-luna}
+    request-timeout: ${OPENAI_REQUEST_TIMEOUT:150s}
+  # Estimated from token counts. Prepaid credit spread over three months: about $5 for Gemini and $2 for GPT.
+  gemini-monthly-budget-usd: ${GEMINI_MONTHLY_BUDGET_USD:1.60}
+  openai-monthly-budget-usd: ${OPENAI_MONTHLY_BUDGET_USD:0.65}
   discord:
     webhook-url: ${DISCORD_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}

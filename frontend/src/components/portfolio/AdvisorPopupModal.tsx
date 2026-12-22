@@ -266,7 +266,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const autoPromptSentRef = useRef<string | null>(null);
 
-  const geminiConfigured = !!integrations?.gemini?.configured;
+  const coachConfigured = !!(integrations?.openai?.configured || integrations?.gemini?.configured);
   const discordConfigured = !!integrations?.discord?.configured;
   const hasGenerating = activeThread?.messages.some((m) => m.status === "GENERATING") ?? false;
 
@@ -312,13 +312,13 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
     autoPromptSentRef.current = initialPrompt;
     onConsumeInitialPrompt?.();
     setSubpanel("none");
-    if (geminiConfigured) {
+    if (coachConfigured) {
       void sendQuestion(initialPrompt, null);
     } else {
       setQuestion(initialPrompt);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialPrompt, geminiConfigured]);
+  }, [open, initialPrompt, coachConfigured]);
 
   useEffect(() => {
     if (!open) {
@@ -711,9 +711,9 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
           <div className="grid gap-3.5">
             <FormMessage error={feedback.error} success={feedback.success} />
 
-            {!geminiConfigured ? (
+            {!coachConfigured ? (
               <div className="rounded-2xl border border-amber-300/25 bg-amber-400/10 p-3.5 text-xs leading-relaxed text-amber-200">
-                `GEMINI_API_KEY`가 설정되어 있지 않아 AI 코치 응답을 생성할 수 없습니다. 키를 등록한 뒤 이용해 주세요.
+                `OPENAI_API_KEY`나 `GEMINI_API_KEY`가 설정되어 있지 않아 AI 코치 응답을 생성할 수 없습니다. 키를 등록한 뒤 이용해 주세요.
               </div>
             ) : null}
 
@@ -730,7 +730,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
                     <button
                       key={preset.title}
                       type="button"
-                      disabled={!geminiConfigured || submitting}
+                      disabled={!coachConfigured || submitting}
                       onClick={() => void sendQuestion(preset.question, null)}
                       className="group flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3.5 py-2.5 text-left transition hover:border-emerald-300/35 hover:bg-emerald-300/[0.06] disabled:opacity-50"
                     >
@@ -771,7 +771,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
                       <>
                         <CoachMarkdown text={msg.contentMarkdown} />
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
-                          <span className="font-mono text-[10px] text-zinc-500">{msg.modelName ?? "Gemini Coach"}</span>
+                          <span className="font-mono text-[10px] text-zinc-500">{msg.modelName ?? "AI Coach"}</span>
                           {discordConfigured ? (
                             <button
                               type="button"
@@ -807,13 +807,13 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
               ref={textareaRef}
               rows={1}
               maxLength={1500}
-              disabled={!geminiConfigured || submitting || hasGenerating}
+              disabled={!coachConfigured || submitting || hasGenerating}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  if (question.trim() && !submitting && !hasGenerating && geminiConfigured) {
+                  if (question.trim() && !submitting && !hasGenerating && coachConfigured) {
                     void sendQuestion(question, activeThread?.id ?? null);
                   }
                 }
@@ -828,7 +828,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
             <button
               type="submit"
               aria-label="질문 보내기"
-              disabled={!geminiConfigured || submitting || hasGenerating || !question.trim()}
+              disabled={!coachConfigured || submitting || hasGenerating || !question.trim()}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-300 text-surface-950 shadow-sm transition hover:bg-emerald-200 active:scale-95 disabled:bg-white/10 disabled:text-zinc-500"
             >
               <SendIcon className="h-4 w-4" />

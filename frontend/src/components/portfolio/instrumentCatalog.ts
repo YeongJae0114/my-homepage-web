@@ -1,4 +1,5 @@
-import type { Instrument, InstrumentInput, InstrumentType, Market } from "../../services/portfolioApi";
+import { ApiError } from "../../services/apiClient";
+import { portfolioApi, type Instrument, type InstrumentInput, type InstrumentType, type Market } from "../../services/portfolioApi";
 
 type PresetStock = {
   symbol: string;
@@ -60,7 +61,7 @@ export function catalogInput(stock: PresetStock): InstrumentInput {
 }
 
 export type SearchStock = InstrumentInput & { id?: number; aliases: string[] };
-const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s/g, "");
+export const normalize = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s/g, "");
 
 export function searchStocks(query: string, registered: Instrument[]): SearchStock[] {
   const key = normalize(query);
@@ -83,4 +84,24 @@ export function searchStocks(query: string, registered: Instrument[]): SearchSto
   return [...entries.values()].map(stock => ({ stock, score: rank(stock) }))
     .filter(item => item.score < 4).sort((a, b) => a.score - b.score)
     .slice(0, 12).map(item => item.stock);
+}
+
+/** Whole-name (or symbol) match only: a similar name may be a different fund. */
+export function findExactStock(query: string, registered: Instrument[]): SearchStock | null {
+  const key = normalize(query);
+  return searchStocks(query, registered).find(stock => [stock.symbol, stock.name, ...stock.aliases].some(term => normalize(term) === key)) ?? null;
+}
+
+/** Id of the stock, registering it first when it only exists in the catalog. */
+export async function ensureRegistered(stock: SearchStock): Promise<number> {
+  if (stock.id) return stock.id;
+  const { name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource } = stock;
+  try {
+    return (await portfolioApi.createInstrument({ name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource })).id;
+  } catch (error) {
+    if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error;
+    const existing = (await portfolioApi.getInstruments()).find(item => item.active && marketKey(item) === marketKey(stock));
+    if (!existing) throw error;
+    return existing.id;
+  }
 }

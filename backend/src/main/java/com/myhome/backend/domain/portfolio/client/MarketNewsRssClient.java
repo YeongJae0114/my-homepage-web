@@ -276,13 +276,19 @@ public class MarketNewsRssClient {
 					continue;
 				}
 				String summary = cleanText(childText(element, "description"), 200);
-				results.add(new NewsHeadline(sourceName, title, summary, pubInstant));
+				results.add(new NewsHeadline(sourceName, title, summary, pubInstant, webLink(childText(element, "link"))));
 			}
 			return results;
 		} catch (Exception exception) {
 			log.debug("RSS XML parse failed for {}: {}", sourceName, exception.getMessage());
 			return List.of();
 		}
+	}
+
+	/** The link is shown to the owner as a clickable source, so only web addresses pass. */
+	private static String webLink(String raw) {
+		String link = raw == null ? "" : raw.trim();
+		return link.matches("https?://\\S{1,500}") ? link : null;
 	}
 
 	private static String childText(Element parent, String tagName) {
@@ -390,7 +396,11 @@ public class MarketNewsRssClient {
 		}
 	}
 
-	public record NewsHeadline(String source, String title, String summary, Instant publishedAt) {
+	public record NewsHeadline(String source, String title, String summary, Instant publishedAt, String url) {
+		public NewsHeadline(String source, String title, String summary, Instant publishedAt) {
+			this(source, title, summary, publishedAt, null);
+		}
+
 	}
 
 	private record FeedFuture(FeedSource feed, CompletableFuture<List<NewsHeadline>> future) {
