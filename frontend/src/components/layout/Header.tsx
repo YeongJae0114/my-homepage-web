@@ -20,7 +20,7 @@ export function Header() {
   );
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/10 bg-surface-950/[0.78] backdrop-blur-xl">
+    <header className="sticky top-0 z-50 border-b border-white/10 bg-surface-950/[0.78] pt-[env(safe-area-inset-top)] backdrop-blur-xl">
       <Container>
         <nav className="flex min-h-16 min-w-0 items-center justify-between gap-3" aria-label="Primary navigation">
           <AppLink href="/" className="flex min-w-0 items-center gap-3 font-semibold text-zinc-50" aria-label="Go to home">

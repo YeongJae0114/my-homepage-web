@@ -22,7 +22,7 @@ function AppShell() {
   useOwnerShortcut();
 
   return (
-    <div className="min-h-screen bg-surface-950 text-zinc-50">
+    <div className="min-h-[100svh] bg-surface-950 text-zinc-50">
       <Header />
       <main>
         <Routes>

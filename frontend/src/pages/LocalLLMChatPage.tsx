@@ -171,7 +171,8 @@ export function LocalLLMChatPage() {
   };
 
   const handlePromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey) {
+    // keyCode 229: Safari's only sign that Enter is finishing a Korean syllable.
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) {
       return;
     }
 
@@ -180,7 +181,7 @@ export function LocalLLMChatPage() {
   };
 
   return (
-    <section className="relative min-h-[calc(100vh-4rem)] overflow-hidden bg-surface-950">
+    <section className="relative min-h-[calc(100svh-4rem)] overflow-hidden bg-surface-950">
       <div className="absolute inset-x-0 top-0 h-80 bg-[radial-gradient(circle_at_50%_0%,rgba(103,232,249,0.14),transparent_64%)]" aria-hidden="true" />
       <Container className="relative py-8 sm:py-10">
         <div className={cn("transition duration-300", !isAuthenticated && "pointer-events-none select-none blur-sm")}>

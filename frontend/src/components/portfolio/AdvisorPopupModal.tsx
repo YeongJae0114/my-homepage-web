@@ -346,7 +346,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
 
   useEffect(() => {
     if (open && activeThread?.messages.length) {
-      scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [open, activeThread?.messages.length, hasGenerating]);
 
@@ -437,7 +437,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
 
   return (
     <div
-      className="animate-coach-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-end sm:justify-end sm:bg-black/30 sm:p-5 sm:backdrop-blur-[2px]"
+      className="animate-coach-backdrop sheet-viewport fixed inset-0 z-[60] flex items-end justify-center bg-black/55 backdrop-blur-[3px] sm:items-end sm:justify-end sm:bg-black/30 sm:p-5 sm:backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="전담 AI 투자 코치"
@@ -445,7 +445,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
     >
       <div
         className={cn(
-          "animate-coach-panel relative flex w-full flex-col overflow-hidden border border-white/[0.12] bg-surface-950/95 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9),0_0_0_1px_rgba(52,211,153,0.08)] backdrop-blur-2xl transition-[width,height] duration-300 ease-out",
+          "animate-coach-panel relative flex w-full flex-col overflow-hidden border border-white/[0.12] bg-surface-950 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9),0_0_0_1px_rgba(52,211,153,0.08)] transition-[width,height] duration-300 ease-out",
           "h-[88dvh] rounded-t-3xl sm:rounded-2xl",
           expanded
             ? "sm:h-[min(780px,calc(100dvh-2.5rem))] sm:w-[min(680px,calc(100vw-2.5rem))]"
@@ -620,7 +620,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
                       key={t.id}
                       className={cn(
                         "group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition",
-                        selected ? "bg-emerald-300/12 text-emerald-100" : "text-zinc-300 hover:bg-white/[0.05]",
+                        selected ? "bg-emerald-300/[0.12] text-emerald-100" : "text-zinc-300 hover:bg-white/[0.05]",
                       )}
                     >
                       <button
@@ -707,7 +707,7 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
         ) : null}
 
         {/* Scrollable Conversation Area */}
-        <div className="coach-scroll flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="coach-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
           <div className="grid gap-3.5">
             <FormMessage error={feedback.error} success={feedback.success} />
 
@@ -811,6 +811,8 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
+                // Enter that finishes a Korean syllable is not a send. Safari reports it only as keyCode 229.
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   if (question.trim() && !submitting && !hasGenerating && coachConfigured) {

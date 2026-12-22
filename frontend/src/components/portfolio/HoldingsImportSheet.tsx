@@ -314,8 +314,8 @@ export function HoldingsImportSheet({ accounts, instruments, initialAccountId, o
   }
 
   return (
-    <div className="animate-coach-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-[3px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="holdings-import-title">
-      <div className="animate-sheet-or-modal flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-surface-950 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] sm:h-auto sm:max-h-[90vh] sm:max-w-2xl sm:rounded-2xl">
+    <div className="animate-coach-backdrop sheet-viewport fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-[3px] sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="holdings-import-title">
+      <div className="animate-sheet-or-modal flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-surface-950 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] sm:h-auto sm:max-h-[min(90dvh,100%)] sm:max-w-2xl sm:rounded-2xl">
         <header className="shrink-0 border-b border-white/10 px-4 pb-3 pt-4 sm:px-6">
           <div className="flex items-center justify-between gap-3">
             <h2 id="holdings-import-title" className="text-base font-semibold text-zinc-50 sm:text-lg">캡처로 잔고 맞추기</h2>

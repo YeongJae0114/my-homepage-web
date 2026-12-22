@@ -5,6 +5,7 @@ import { TabPanelSkeleton } from "../components/portfolio/PortfolioSkeleton";
 import type { SettingsSection } from "../components/portfolio/SettingsHubPanel";
 import { SummaryPanel } from "../components/portfolio/SummaryPanel";
 import { useOwner } from "../hooks/useOwner";
+import { useVisibleViewport } from "../hooks/useVisibleViewport";
 import { logoutOwner } from "../services/authApi";
 import { cn } from "../utils/cn";
 
@@ -75,6 +76,7 @@ const tabs: { id: TabId; label: string; shortLabel: string; icon: (cls: string) 
 ];
 
 export function PortfolioPage() {
+  useVisibleViewport();
   const { refresh } = useOwner();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -253,7 +255,7 @@ export function PortfolioPage() {
       {/* Mobile Thumb-Zone Fixed Bottom Tab Bar (< md) */}
       <nav
         aria-label="모바일 포트폴리오 하단 탭"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.1] bg-surface-950/92 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-2xl md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.1] bg-surface-950/[0.92] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-2xl md:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-5 items-end gap-1">
           {tabs.slice(0, 2).map((item) => {

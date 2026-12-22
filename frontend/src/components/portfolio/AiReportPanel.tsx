@@ -899,7 +899,7 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
           }}
         >
           <div
-            className="w-full max-w-md rounded-t-2xl border border-white/15 bg-surface-900 p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+            className="w-full max-w-md rounded-t-2xl border border-white/15 bg-surface-900 p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/20 sm:hidden" aria-hidden="true" />
