@@ -22,6 +22,10 @@ owner:
   username: ${OWNER_USERNAME:}
   password-hash: ${OWNER_PASSWORD_HASH:}
 
+# Alex, the bedside phone app. SHA-256 of its device token in hex; empty = every request is refused.
+alex:
+  device-token-hash: ${ALEX_DEVICE_TOKEN_HASH:}
+
 management:
   endpoints:
     web:
@@ -44,7 +48,7 @@ springdoc:
     path: /swagger-ui.html
     operations-sorter: method
     tags-sorter: alpha
-  paths-to-exclude: /api/auth/**,/api/portfolio/**
+  paths-to-exclude: /api/auth/**,/api/portfolio/**,/api/alex/**
 
 app:
   cors:

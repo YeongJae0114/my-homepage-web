@@ -17,6 +17,13 @@ public final class PortfolioMarketHours {
 		return ZoneId.of(market == Market.KRX ? "Asia/Seoul" : "America/New_York");
 	}
 
+	public static boolean isOpen(Market market, ZonedDateTime now) {
+		ZonedDateTime local = now.withZoneSameInstant(zone(market));
+		return PortfolioMarketCalendar.isTradingDay(market, local.toLocalDate())
+				&& !local.toLocalTime().isBefore(open(market))
+				&& local.toLocalTime().isBefore(close(market));
+	}
+
 	public static boolean collectionDue(Market market, ZonedDateTime now) {
 		ZonedDateTime local = now.withZoneSameInstant(zone(market));
 		LocalTime minute = local.toLocalTime().truncatedTo(ChronoUnit.MINUTES);

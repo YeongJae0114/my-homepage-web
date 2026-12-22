@@ -70,6 +70,43 @@ class MarketDataClientsTest {
 		server.verify(); // the second quote reused the cached token
 	}
 
+	/** Paths, ids and fields as in the official samples (koreainvestment/open-trading-api). */
+	@Test
+	void kisReadsRealIndexLevelsAndTheDollar() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"token-index","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-index-price")))
+				.andExpect(queryParam("FID_COND_MRKT_DIV_CODE", "U"))
+				.andExpect(queryParam("FID_INPUT_ISCD", "0001"))
+				.andExpect(header("tr_id", "FHPUP02100000"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"bstp_nmix_prpr":"4120.35","bstp_nmix_prdy_ctrt":"0.80"}}""",
+						MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")))
+				.andExpect(queryParam("FID_COND_MRKT_DIV_CODE", "N"))
+				.andExpect(queryParam("FID_INPUT_ISCD", "COMP"))
+				.andExpect(header("tr_id", "FHKST03030100"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output1":{"ovrs_nmix_prpr":"23840.12","prdy_ctrt":"-0.40"},
+						 "output2":[{"stck_bsop_date":"20261222","ovrs_nmix_prpr":"23840.12"}]}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")))
+				.andExpect(queryParam("FID_COND_MRKT_DIV_CODE", "X"))
+				.andExpect(queryParam("FID_INPUT_ISCD", "FX@KRW"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output1":{"ovrs_nmix_prpr":"1452.30","prdy_ctrt":"0.30"},"output2":[]}""",
+						MediaType.APPLICATION_JSON));
+
+		KisClient client = new KisClient(new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"), builder.build());
+
+		assertThat(client.fetchDomesticIndex("0001").price()).isEqualByComparingTo("4120.35");
+		assertThat(client.fetchOverseasIndex("COMP").dailyChangePct()).isEqualByComparingTo("-0.40");
+		assertThat(client.fetchWonPerDollar().price()).isEqualByComparingTo("1452.30");
+		server.verify();
+	}
+
 	@Test
 	void kisParsesDomesticAndOverseasDailyChartsForBackfill() {
 		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");

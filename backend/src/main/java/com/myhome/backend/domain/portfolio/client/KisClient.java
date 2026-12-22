@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.client;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
@@ -13,6 +14,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -162,6 +164,44 @@ public class KisClient {
 						.queryParam("SYMB", symbol)
 						.build())
 				.headers(headers -> authorize(headers, "HHDFS00000300"))
+				.retrieve()
+				.body(QuoteResponse.class));
+	}
+
+	/** Current level of a Korean index itself, not of an ETF that follows it: 0001 is KOSPI, 1001 KOSDAQ. */
+	public KisQuote fetchDomesticIndex(String code) {
+		return executeWithTokenRetry(code, "bstp_nmix_prpr", "bstp_nmix_prdy_ctrt", () -> restClient.get()
+				.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/inquire-index-price")
+						.queryParam("FID_COND_MRKT_DIV_CODE", "U")
+						.queryParam("FID_INPUT_ISCD", code)
+						.build())
+				.headers(headers -> authorize(headers, "FHPUP02100000"))
+				.retrieve()
+				.body(QuoteResponse.class));
+	}
+
+	/** Current level of an overseas index: COMP is NASDAQ Composite, SPX S&P 500, .DJI Dow Jones. */
+	public KisQuote fetchOverseasIndex(String code) {
+		return fetchIndexOrFx("N", code);
+	}
+
+	/** Won per US dollar. */
+	public KisQuote fetchWonPerDollar() {
+		return fetchIndexOrFx("X", "FX@KRW");
+	}
+
+	private KisQuote fetchIndexOrFx(String division, String code) {
+		// The dates only choose the daily rows, which are not read; the current value comes with any range.
+		LocalDate today = LocalDate.ofInstant(clock.instant(), ZoneId.of("Asia/Seoul"));
+		return executeWithTokenRetry(code, "ovrs_nmix_prpr", "prdy_ctrt", () -> restClient.get()
+				.uri(uri -> uri.path("/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")
+						.queryParam("FID_COND_MRKT_DIV_CODE", division)
+						.queryParam("FID_INPUT_ISCD", code)
+						.queryParam("FID_INPUT_DATE_1", today.minusDays(7).format(KIS_DATE))
+						.queryParam("FID_INPUT_DATE_2", today.format(KIS_DATE))
+						.queryParam("FID_PERIOD_DIV_CODE", "D")
+						.build())
+				.headers(headers -> authorize(headers, "FHKST03030100"))
 				.retrieve()
 				.body(QuoteResponse.class));
 	}
@@ -780,7 +820,7 @@ public class KisClient {
 			@JsonProperty("rt_cd") String rtCd,
 			@JsonProperty("msg_cd") String msgCd,
 			@JsonProperty("msg1") String msg1,
-			Map<String, Object> output
+			@JsonAlias("output1") Map<String, Object> output
 	) {
 		QuoteResponse(String rtCd, String msg1, Map<String, Object> output) {
 			this(rtCd, null, msg1, output);

@@ -102,6 +102,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           PORTFOLIO_PUBLIC_URL: ${{ secrets.PORTFOLIO_PUBLIC_URL }}
+          ALEX_DEVICE_TOKEN_HASH: ${{ secrets.ALEX_DEVICE_TOKEN_HASH }}
         run: |
           cat > deploy.env <<EOF
           BACKEND_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
@@ -122,6 +123,7 @@ jobs:
           printf "GEMINI_FREE_API_KEY='%s'\nOPENAI_API_KEY='%s'\n" "$GEMINI_FREE_API_KEY" "$OPENAI_API_KEY" >> deploy.env
           printf "DISCORD_WEBHOOK_URL='%s'\nPORTFOLIO_PUBLIC_URL='%s'\n" \
             "$DISCORD_WEBHOOK_URL" "$PORTFOLIO_PUBLIC_URL" >> deploy.env
+          printf "ALEX_DEVICE_TOKEN_HASH='%s'\n" "$ALEX_DEVICE_TOKEN_HASH" >> deploy.env
 
       - name: Sync compose and env to server
         run: |
