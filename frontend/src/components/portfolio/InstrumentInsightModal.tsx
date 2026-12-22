@@ -62,14 +62,14 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
 
   return (
     <div
-      className="animate-coach-backdrop fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-[3px] sm:items-center sm:p-4"
+      className="animate-coach-backdrop sheet-viewport fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-[3px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="종목 상세 인사이트"
       onClick={onClose}
     >
       <div
-        className="animate-sheet-or-modal flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-surface-950/95 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] backdrop-blur-2xl sm:h-auto sm:max-h-[90vh] sm:max-w-3xl sm:rounded-2xl"
+        className="animate-sheet-or-modal flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-white/[0.12] bg-surface-950 shadow-[0_24px_80px_-16px_rgba(0,0,0,0.9)] sm:h-auto sm:max-h-[90dvh] sm:max-w-3xl sm:rounded-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
@@ -124,7 +124,7 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
           </button>
         </div>
 
-        <div className="coach-scroll flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="coach-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5">
           <div className="grid gap-4 sm:gap-5">
           {loading && !data ? <p className="py-8 text-center text-sm text-zinc-500">종목 데이터를 불러오는 중…</p> : null}
           <FormMessage error={error} />

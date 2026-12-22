@@ -15,7 +15,7 @@ export function MenuModal({ isOpen, onClose }: MenuModalProps) {
   const links = navigationItems.filter((item) => item.enabled).sort((a, b) => a.order - b.order);
 
   return (
-    <div className="fixed inset-0 z-[60] grid place-items-center bg-surface-950/82 px-5 backdrop-blur">
+    <div className="fixed inset-0 z-[60] grid place-items-center bg-surface-950/[0.82] px-5 backdrop-blur">
       <Card className="w-full max-w-lg p-6">
         <div className="flex items-center justify-between gap-4">
           <div>

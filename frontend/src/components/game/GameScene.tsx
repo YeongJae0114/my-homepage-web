@@ -383,7 +383,7 @@ export function GameScene() {
           {selectedMap.zones.map((zone) => (
             <div
               key={zone.id}
-              className="absolute z-10 grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-emerald-200/45 bg-emerald-300/18 px-2 py-1 text-[10px] font-semibold text-emerald-50 shadow-[0_0_24px_rgba(110,231,183,.35)] animate-pulse sm:px-3 sm:text-xs"
+              className="absolute z-10 grid -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-emerald-200/45 bg-emerald-300/[0.18] px-2 py-1 text-[10px] font-semibold text-emerald-50 shadow-[0_0_24px_rgba(110,231,183,.35)] animate-pulse sm:px-3 sm:text-xs"
               style={{
                 left: `${(zone.x + 0.5) * (100 / MAP_COLUMNS)}%`,
                 top: `${(zone.y + 0.5) * (100 / MAP_ROWS)}%`,
