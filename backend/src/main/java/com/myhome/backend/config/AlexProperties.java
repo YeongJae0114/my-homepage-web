@@ -13,9 +13,10 @@ import org.springframework.util.StringUtils;
  * Replacing the hash locks a lost phone out.
  *
  * @param ttsApiKey Google Cloud key that may only use Text-to-Speech; without it the phone speaks with its own voice
+ * @param weatherPlace "name,latitude,longitude"; without it Alex leaves the weather out
  */
 @ConfigurationProperties(prefix = "alex")
-public record AlexProperties(String deviceTokenHash, String ttsApiKey) {
+public record AlexProperties(String deviceTokenHash, String ttsApiKey, String weatherPlace) {
 
 	private static final String BEARER = "Bearer ";
 

@@ -27,6 +27,8 @@ alex:
   device-token-hash: ${ALEX_DEVICE_TOKEN_HASH:}
   # Google Cloud key for Alex's voice only; empty = the phone's own voice.
   tts-api-key: ${ALEX_TTS_API_KEY:}
+  # name,latitude,longitude; empty = no weather.
+  weather-place: "서울,37.57,126.98"
 
 management:
   endpoints:

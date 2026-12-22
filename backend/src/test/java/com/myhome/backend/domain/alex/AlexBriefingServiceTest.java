@@ -11,7 +11,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.myhome.backend.domain.alex.AlexBriefingService.BriefingResponse;
+import com.myhome.backend.domain.alex.AlexBriefingService.Focus;
 import com.myhome.backend.domain.alex.AlexBriefingService.Part;
+import com.myhome.backend.domain.alex.AlexBriefingService.Row;
+import com.myhome.backend.domain.alex.AlexMarketService.QuoteResponse;
+import com.myhome.backend.domain.alex.AlexWeatherService.Weather;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
@@ -29,6 +33,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -40,15 +46,20 @@ import tools.jackson.databind.json.JsonMapper;
 class AlexBriefingServiceTest {
 
 	private static final String ANSWER = """
-			{"marketReason":"반도체 기대가 커졌기 때문입니다.","stockReason":"목표가가 999달러로 올랐습니다.",
-			 "news":{"id":"n0","title":"새 칩 주문 증가","body":"주문이 12% 늘었습니다.","caption":"새 칩 주문이 늘었습니다",
-			 "speech":"새 칩 주문이 12% 늘었습니다."}}""";
+			{"us":"간밤 미국 증시는 분위기가 좋았어요. S&P 500은 0.3%, 나스닥은 0.4% 올랐습니다. 원달러 환율은 1,452원입니다.",
+			 "korea":"코스피는 0.8% 올랐지만 코스닥은 0.5% 내렸습니다.",
+			 "stocks":"엔비디아가 3.2% 올랐고 현대차도 1.1% 올랐습니다.",
+			 "news":[{"id":"n0","title":"새 칩 주문 증가","body":"주문이 12% 늘었습니다.","caption":"새 칩 주문이 늘었습니다","speech":"먼저 새 칩 주문이 12% 늘었습니다."},
+			  {"id":"n0","title":"새 칩 주문 증가","body":"","caption":"","speech":"같은 소식입니다."},
+			  {"id":"n1","title":"코스피 새 기록","body":"","caption":"기록을 새로 썼습니다","speech":"코스피가 새 기록을 썼습니다."},
+			  {"id":"n9","title":"없는 뉴스","body":"","caption":"","speech":"없는 뉴스입니다."}]}""";
 
 	private final KisClient kis = mock(KisClient.class);
 	private final MarketNewsRssClient news = mock(MarketNewsRssClient.class);
 	private final GeminiReportClient gemini = mock(GeminiReportClient.class);
 	private final DashboardService dashboard = mock(DashboardService.class);
 	private final InstrumentRepository instruments = mock(InstrumentRepository.class);
+	private final AlexWeatherService weather = mock(AlexWeatherService.class);
 	private final Clock clock = mock(Clock.class);
 	private AlexBriefingService service;
 
@@ -58,12 +69,14 @@ class AlexBriefingServiceTest {
 				"jdbc:h2:mem:alex_" + System.nanoTime() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
 		new ResourceDatabasePopulator(new ClassPathResource("db/migration/V22__create_alex_briefings.sql")).execute(dataSource);
 		service = new AlexBriefingService(kis, news, gemini, dashboard, instruments, JdbcClient.create(dataSource),
-				JsonMapper.builder().build(), clock);
+				weather, JsonMapper.builder().build(), clock);
 
 		when(kis.isConfigured()).thenReturn(true);
 		when(kis.fetchOverseasIndex("SPX")).thenReturn(quote("6892.10", "0.31"));
 		when(kis.fetchOverseasIndex("COMP")).thenReturn(quote("23840.12", "0.42"));
 		when(kis.fetchOverseasIndex(".DJI")).thenThrow(new IllegalStateException("down"));
+		when(kis.fetchDomesticIndex("0001")).thenReturn(quote("3120.55", "0.80"));
+		when(kis.fetchDomesticIndex("1001")).thenReturn(quote("912.04", "-0.52"));
 		when(kis.fetchWonPerDollar()).thenReturn(quote("1452.30", "-0.30"));
 		DashboardResponse empty = mock(DashboardResponse.class);
 		when(empty.holdings()).thenReturn(List.of());
@@ -92,22 +105,27 @@ class AlexBriefingServiceTest {
 		verify(gemini, times(1)).writeForAlex(anyString(), anyString(), eq(false));
 
 		assertThat(briefing.date()).isEqualTo(LocalDate.of(2026, 12, 23));
-		assertThat(briefing.parts()).extracting(Part::step).containsExactly(0, 1, 2, 3, 4);
+		assertThat(briefing.parts()).extracting(Part::step).containsExactly(0, 1, 1, 2, 3, 3, 4);
 		Part market = briefing.parts().get(1);
-		assertThat(market.speech()).isEqualTo("간밤 미국 증시는 올랐습니다. S&P 500 0.3% 상승, 나스닥 0.4% 상승했습니다."
-				+ " 반도체 기대가 커졌기 때문입니다. 원달러 환율은 1,452원입니다.");
+		assertThat(market.speech()).startsWith("간밤 미국 증시는 분위기가 좋았어요.");
 		assertThat(market.focus().basis()).isEqualTo("미국 장 마감 · 12월 22일 기준");
 		assertThat(market.focus().quotes().get(2).price()).isNull();
 
-		Part stock = briefing.parts().get(2);
+		Part korea = briefing.parts().get(2);
+		assertThat(korea.caption()).isEqualTo("어제 한국 증시는\n엇갈렸습니다");
+		assertThat(korea.speech()).isEqualTo("코스피는 0.8% 올랐지만 코스닥은 0.5% 내렸습니다.");
+		assertThat(korea.focus().basis()).isEqualTo("한국 장 마감 · 12월 22일 기준");
+
+		Part stock = briefing.parts().get(3);
 		assertThat(stock.caption()).isEqualTo("엔비디아\n3.2% 하락했습니다");
-		// "999" is in no price and no headline.
+		// The AI said it had risen.
 		assertThat(stock.speech()).isEqualTo("내 종목 중에서는 엔비디아 3.2% 하락, 현대차 1.1% 상승했습니다.");
 		assertThat(stock.focus().candles()).singleElement()
 				.satisfies(candle -> assertThat(candle.date()).isEqualTo(LocalDate.of(2026, 12, 22)));
 
-		assertThat(briefing.parts().get(3).speech()).isEqualTo("새 칩 주문이 12% 늘었습니다.");
-		assertThat(briefing.parts().get(4).speech()).startsWith("오늘 한국 증시는 열립니다");
+		assertThat(briefing.parts().get(4).speech()).isEqualTo("먼저 새 칩 주문이 12% 늘었습니다.");
+		assertThat(briefing.parts().get(5).speech()).isEqualTo("코스피가 새 기록을 썼습니다.");
+		assertThat(briefing.parts().get(6).speech()).startsWith("오늘 한국 증시는 열립니다");
 	}
 
 	@Test
@@ -115,14 +133,17 @@ class AlexBriefingServiceTest {
 		when(gemini.writeForAlex(anyString(), anyString(), eq(false))).thenThrow(new IllegalStateException("down")).thenReturn(ANSWER);
 		at("2026-12-23T06:15");
 		service.prepare();
-		Part news = service.today().parts().get(3);
+		assertThat(service.today().parts().get(1).speech()).isEqualTo(
+				"간밤 미국 증시는 올랐습니다. S&P 500 0.3% 상승, 나스닥 0.4% 상승했습니다. 원달러 환율은 1,452원입니다.");
+		assertThat(service.today().parts().get(2).speech()).isEqualTo("어제 한국 증시는 엇갈렸습니다. 코스피 0.8% 상승, 코스닥 0.5% 하락했습니다.");
+		Part news = service.today().parts().get(4);
 		assertThat(news.focus().title()).isEqualTo("코스피 새 기록");
 		assertThat(news.speech()).isEqualTo("오늘의 소식입니다. 코스피 새 기록");
 		verify(gemini, times(1)).writeForAlex(anyString(), anyString(), eq(false));
 
 		at("2026-12-23T06:20");
 		service.prepare();
-		assertThat(service.today().parts().get(3).focus().title()).isEqualTo("새 칩 주문 증가");
+		assertThat(service.today().parts().get(4).focus().title()).isEqualTo("새 칩 주문 증가");
 		at("2026-12-23T06:25");
 		service.prepare();
 		verify(gemini, times(2)).writeForAlex(anyString(), anyString(), eq(false));
@@ -132,18 +153,34 @@ class AlexBriefingServiceTest {
 	void aBriefingMadeInTheNightIsMadeAgainOnceNewYorkHasClosed() {
 		at("2026-12-23T05:30");
 		assertThat(service.today().parts().get(1).focus().basis()).isEqualTo("미국 장 마감 전 · 오늘 05:30 기준");
-		assertThat(service.today().parts().get(1).speech()).contains("오르고 있습니다", "상승하고 있습니다");
+		assertThat(service.today().parts().get(1).caption()).isEqualTo("간밤 미국 증시는\n오르고 있습니다");
 		at("2026-12-23T06:15");
 		service.prepare();
 		assertThat(service.today().parts().get(1).focus().basis()).isEqualTo("미국 장 마감 · 12월 22일 기준");
 	}
 
 	@Test
-	void onASundayThereIsOnlyNews() {
+	void onASundayThereIsNewsAndWeather() {
+		Focus table = new Focus("weather", "수원 · 07:00 기준", null, null, null, null, "Open-Meteo · CAMS", null, List.of(new Row("지금", "2°")));
+		when(weather.weather()).thenReturn(Optional.of(new Weather(null, "지금 2도", "오늘 날씨입니다.", table, Map.of())));
 		at("2026-12-27T07:00");
-		assertThat(service.today().parts()).extracting(Part::step).containsExactly(0, 3, 4);
-		assertThat(service.today().parts().get(2).speech()).startsWith("오늘 한국 증시는 쉽니다");
+		assertThat(service.today().parts()).extracting(Part::step).containsExactly(0, 0, 3, 3, 4);
+		assertThat(service.today().parts().get(1).focus()).isEqualTo(table);
+		assertThat(service.today().parts().get(4).speech()).startsWith("오늘 한국 증시는 쉽니다");
 		verify(kis, never()).fetchOverseasIndex(anyString());
+	}
+
+	@Test
+	void acceptsOnlyWordsThatMatchThePrices() {
+		List<QuoteResponse> quotes = List.of(new QuoteResponse("NASDAQ", null, null, new BigDecimal("0.42"), null),
+				new QuoteResponse("DOW", null, null, new BigDecimal("-0.18"), null));
+		for (String good : List.of("나스닥은 0.4% 오르고 다우는 0.2% 내렸습니다.", "다우는 0.2퍼센트 하락했지만, 나스닥은 0.4퍼센트 상승했습니다.")) {
+			assertThat(AlexBriefingService.saysTheMoves(good, quotes, "")).as(good).isTrue();
+		}
+		for (String bad : List.of("나스닥은 0.2% 오르고 다우는 0.4% 내렸습니다.", "나스닥은 0.4%, 다우는 0.2% 올랐습니다.", "나스닥은 0.4% 올랐습니다.",
+				"나스닥은 0.4% 오르고 다우는 0.2% 내려 3주 만에 가장 낮았습니다.", "나스닥은 0.4%입니다. 다우는 0.2% 내렸습니다.")) {
+			assertThat(AlexBriefingService.saysTheMoves(bad, quotes, "")).as(bad).isFalse();
+		}
 	}
 
 	private void at(String seoul) {

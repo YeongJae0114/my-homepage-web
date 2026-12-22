@@ -71,7 +71,7 @@ class AlexSecurityTest {
 
 	@Test
 	void withoutAHashNothingIsAccepted() {
-		assertThat(new AlexProperties("", null).accepts("Bearer ")).isFalse();
-		assertThat(new AlexProperties(null, null).accepts(TOKEN)).isFalse();
+		assertThat(new AlexProperties("", null, null).accepts("Bearer ")).isFalse();
+		assertThat(new AlexProperties(null, null, null).accepts(TOKEN)).isFalse();
 	}
 }
