@@ -34,7 +34,6 @@ class MarketNewsRssClientTest {
 				  <item>
 				    <title><![CDATA[나스닥 1.2% 상승…AI 반도체 강세]]></title>
 				    <description><![CDATA[<p>엔비디아 &amp; 브로드컴 상승</p>]]></description>
-				    <link>https://example.test/market-brief</link>
 				    <pubDate>Wed, 16 Dec 2026 21:30:00 GMT</pubDate>
 				  </item>
 				  <item>
@@ -89,7 +88,6 @@ class MarketNewsRssClientTest {
 		assertThat(headlines.get(1).title()).contains("코스피");
 		assertThat(headlines.get(2).title()).contains("나스닥");
 		assertThat(headlines.get(2).summary()).isEqualTo("엔비디아 & 브로드컴 상승");
-		assertThat(headlines.get(2).url()).isEqualTo("https://example.test/market-brief");
 		server.verify();
 	}
 

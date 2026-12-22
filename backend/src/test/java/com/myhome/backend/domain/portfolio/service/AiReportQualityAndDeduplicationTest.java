@@ -5,8 +5,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doReturn;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -16,9 +14,10 @@ import static org.mockito.Mockito.when;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
-import com.myhome.backend.domain.portfolio.client.GeminiReportClient.DirectionItem;
-import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedDirection;
-import com.myhome.backend.domain.portfolio.dto.AiReportDtos.BriefingDirection;
+import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedReport;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.MarketSpotlight;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.RiskAlert;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
@@ -67,7 +66,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
@@ -307,7 +306,7 @@ class AiReportQualityAndDeduplicationTest {
 		AiReportServiceImpl service = new AiReportServiceImpl(
 				reportRepo, profileRepo, instrumentRepo, dashboardService, insightService, radarService,
 				geminiClient, kisClient, tossClient, rssClient, discordSender,
-				new IntegrationStatus(), passThroughTx, fixedClock, false, null);
+				new IntegrationStatus(), passThroughTx, fixedClock, false);
 
 		SnapshotPayload morning = service.buildMorningCommuteSnapshot();
 		List<Map<String, Object>> usBench = (List<Map<String, Object>>) morning.payload().get("usBenchmarks");
@@ -325,12 +324,9 @@ class AiReportQualityAndDeduplicationTest {
 		verify(kisClient, never()).fetchDomesticQuote(anyString());
 	}
 	@ParameterizedTest
-	@ValueSource(booleans = {true, false})
-	void savesAndSendsOnlySuccessfulDirectionWhenOtherDirectionFails(boolean us) {
+	@EnumSource(value = ReportType.class, names = {"MORNING_BRIEF", "DAILY_BRIEF"})
+	void savesOneCombinedReportAndAttemptsBothDirectionalDiscordMessages(ReportType type) {
 		Instant now = Instant.parse("2026-12-18T07:05:00Z");
-		ReportType type = us ? ReportType.MORNING_BRIEF : ReportType.DAILY_BRIEF;
-		BriefingDirection successful = us ? BriefingDirection.BEARISH : BriefingDirection.BULLISH;
-		BriefingDirection failed = us ? BriefingDirection.BULLISH : BriefingDirection.BEARISH;
 		AiReportRepository reports = mock(AiReportRepository.class);
 		when(reports.save(any())).thenAnswer(call -> {
 			AiReport report = call.getArgument(0);
@@ -349,58 +345,15 @@ class AiReportQualityAndDeduplicationTest {
 		GeminiReportClient gemini = mock(GeminiReportClient.class);
 		when(gemini.isConfigured()).thenReturn(true);
 		when(gemini.modelName()).thenReturn("flash");
-		when(gemini.generateDirection(eq(type), eq(failed), anyString())).thenThrow(new IllegalStateException("timeout"));
-		String quoteId = us ? "NASDAQ/EXMP" : "KRX/001234";
-		when(gemini.generateDirection(eq(type), eq(successful), anyString())).thenReturn(new GeneratedDirection(
-				"flash-lite", List.of(new DirectionItem(quoteId, "N1", us ? "가상종목 전망 하향" : "가상종목 전망 상향",
-						"전망 변경은 예상 이익에 영향을 줄 수 있습니다.", "다음 실적 발표")), null));
-		MarketRadarService radar = mock(MarketRadarService.class);
-		RadarQuoteItem quote = new RadarQuoteItem(us ? "EXMP" : "001234", "가상종목", "테스트",
-				us ? Market.NASDAQ : Market.KRX, us ? "USD" : "KRW", BigDecimal.TEN,
-				new BigDecimal(us ? "-5.2" : "4.2"), null, false, false, null);
-		when(radar.getMarketRadar(false)).thenReturn(new MarketRadarResponse(true,
-				List.of(), us ? List.of(quote) : List.of(), List.of(), List.of(), us ? List.of() : List.of(quote),
-				List.of(), List.of(), OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
-		MarketNewsRssClient news = mock(MarketNewsRssClient.class);
-		NewsHeadline article = new NewsHeadline("가상 출처", "가상종목 분기 전망 발표", "가상종목 전망 변경",
-				Instant.parse(us ? "2026-12-17T18:00:00Z" : "2026-12-18T04:00:00Z"), "https://example.test/report");
-		when(news.fetchUsMarketHeadlines(any())).thenReturn(List.of(article));
-		when(news.fetchKrMarketHeadlines(any())).thenReturn(List.of(article));
+		StructuredReportContent combined = new StructuredReportContent("가상 시장 브리핑", "시장 흐름 종합", "시장 맥락",
+				"후속", "세 줄 요약", List.of(new RiskAlert("MEDIUM", "BULLISH", "호재 제목", "호재 근거"),
+						new RiskAlert("HIGH", "BEARISH", "악재 제목", "악재 근거")), List.of(), List.of(),
+				List.of(new MarketSpotlight("AAA", "가상 상승주", "시험", "BULLISH", "+3%", "전망 상향", "계좌 영향"),
+						new MarketSpotlight("BBB", "가상 하락주", "시험", "BEARISH", "-2%", "전망 하향", "계좌 영향")),
+				List.of("추가 확인"));
+		when(gemini.generateReportWithMeta(eq(type), anyString())).thenReturn(new GeneratedReport("flash", combined));
 		DiscordNotificationSender discord = mock(DiscordNotificationSender.class);
 		when(discord.isConfigured()).thenReturn(true);
-		TransactionTemplate tx = new TransactionTemplate() {
-			@Override
-			public <T> T execute(TransactionCallback<T> action) {
-				return action.doInTransaction(mock(TransactionStatus.class));
-			}
-		};
-		AiReportServiceImpl service = new AiReportServiceImpl(reports, mock(InvestorProfileRepository.class),
-				mock(InstrumentRepository.class), dashboard, mock(InstrumentInsightService.class), radar, gemini,
-				mock(KisClient.class), mock(TossInvestClient.class), news, discord,
-				new IntegrationStatus(), tx, Clock.fixed(now, ZoneOffset.UTC), false, null);
-
-		var result = service.startReportGeneration(type, true);
-		assertThat(result.status()).isEqualTo(ReportStatus.READY);
-		var sides = result.content().directionalBriefings();
-		var ready = us ? sides.bearish() : sides.bullish();
-		var unsuccessful = us ? sides.bullish() : sides.bearish();
-		assertThat(unsuccessful.errorMessage()).isNotBlank();
-		assertThat(ready.errorMessage()).isNull();
-		assertThat(ready.model()).isEqualTo("flash-lite");
-		assertThat(ready.items()).singleElement().satisfies(item -> {
-			assertThat(item.symbol()).isEqualTo(quote.symbol());
-			assertThat(item.sources()).singleElement().satisfies(source -> assertThat(source.url()).isEqualTo(article.url()));
-		});
-		ArgumentCaptor<String> inputs = ArgumentCaptor.forClass(String.class);
-		verify(gemini, times(2)).generateDirection(eq(type), any(), inputs.capture());
-		assertThat(inputs.getAllValues()).allMatch(inputs.getValue()::equals);
-		ArgumentCaptor<DiscordEmbedMessage> deliveries = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
-		verify(discord).send(deliveries.capture(), eq(false));
-		assertThat(deliveries.getValue().title()).contains(us ? "미장 · 악재" : "국장 · 호재");
-		assertThat(deliveries.getValue().fields()).anyMatch(field -> field.value().contains(article.url()));
-
-		// The same report can still be stored when Discord fails on the first of two deliveries.
-		doReturn(new GeneratedDirection("flash", List.of(), null)).when(gemini).generateDirection(eq(type), eq(failed), anyString());
 		doAnswer(call -> {
 			DiscordEmbedMessage message = call.getArgument(0);
 			if (message.title().contains("호재")) {
@@ -408,13 +361,36 @@ class AiReportQualityAndDeduplicationTest {
 			}
 			return null;
 		}).when(discord).send(any(), eq(false));
-		var both = service.startReportGeneration(type, true);
-		assertThat(both.status()).isEqualTo(ReportStatus.READY);
-		verify(discord, times(3)).send(any(), eq(false));
+		TransactionTemplate tx = new TransactionTemplate() {
+			@Override
+			public <T> T execute(TransactionCallback<T> action) {
+				return action.doInTransaction(mock(TransactionStatus.class));
+			}
+		};
+		AiReportServiceImpl service = new AiReportServiceImpl(reports, mock(InvestorProfileRepository.class),
+				mock(InstrumentRepository.class), dashboard, mock(InstrumentInsightService.class), gemini,
+				mock(KisClient.class), mock(TossInvestClient.class), mock(MarketNewsRssClient.class), discord,
+				new IntegrationStatus(), tx, Clock.fixed(now, ZoneOffset.UTC), false);
 
-		doThrow(new IllegalStateException("timeout")).when(gemini).generateDirection(eq(type), any(), anyString());
-		var neither = service.startReportGeneration(type, true);
-		assertThat(neither.status()).isEqualTo(ReportStatus.FAILED);
-		verify(discord, times(3)).send(any(), eq(false));
+		var result = service.startReportGeneration(type, true);
+
+		assertThat(result.status()).isEqualTo(ReportStatus.READY);
+		assertThat(result.content()).isEqualTo(combined);
+		ArgumentCaptor<String> input = ArgumentCaptor.forClass(String.class);
+		verify(gemini).generateReportWithMeta(eq(type), input.capture());
+		assertThat(input.getValue()).doesNotContain("stockEvidence");
+		ArgumentCaptor<DiscordEmbedMessage> deliveries = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
+		verify(discord, times(2)).send(deliveries.capture(), eq(false));
+		var bullish = deliveries.getAllValues().get(0);
+		var bearish = deliveries.getAllValues().get(1);
+		String market = type == ReportType.MORNING_BRIEF ? "미장" : "국장";
+		assertThat(bullish.title()).contains(market + " · 호재");
+		assertThat(bearish.title()).contains(market + " · 악재");
+		assertThat(bullish.reportId()).isEqualTo(result.id());
+		assertThat(bearish.reportId()).isEqualTo(result.id());
+		assertThat(bullish.fields()).extracting(field -> field.value()).anyMatch(value -> value.contains("전망 상향"))
+				.noneMatch(value -> value.contains("악재 근거") || value.contains("전망 하향"));
+		assertThat(bearish.fields()).extracting(field -> field.value()).anyMatch(value -> value.contains("전망 하향"))
+				.noneMatch(value -> value.contains("호재 근거") || value.contains("전망 상향"));
 	}
 }

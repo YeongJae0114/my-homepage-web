@@ -276,7 +276,7 @@ public class MarketNewsRssClient {
 					continue;
 				}
 				String summary = cleanText(childText(element, "description"), 200);
-				results.add(new NewsHeadline(sourceName, title, summary, pubInstant, childText(element, "link")));
+				results.add(new NewsHeadline(sourceName, title, summary, pubInstant));
 			}
 			return results;
 		} catch (Exception exception) {
@@ -390,10 +390,7 @@ public class MarketNewsRssClient {
 		}
 	}
 
-	public record NewsHeadline(String source, String title, String summary, Instant publishedAt, String url) {
-		public NewsHeadline(String source, String title, String summary, Instant publishedAt) {
-			this(source, title, summary, publishedAt, null);
-		}
+	public record NewsHeadline(String source, String title, String summary, Instant publishedAt) {
 	}
 
 	private record FeedFuture(FeedSource feed, CompletableFuture<List<NewsHeadline>> future) {
