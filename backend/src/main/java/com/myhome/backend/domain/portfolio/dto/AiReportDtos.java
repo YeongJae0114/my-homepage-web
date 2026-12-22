@@ -31,15 +31,23 @@ public final class AiReportDtos {
 			List<WatchlistSignal> watchlistSignals,
 			List<MarketSpotlight> marketSpotlights,
 			List<String> actionChecklist,
-			DirectionalBriefings directionalBriefings
+			DirectionalBriefings directionalBriefings,
+			/** Statements the server dropped because the input did not support them. Null on older reports. */
+			Integer removedCount,
+			/** Weekly report only. Calculated by the server, not by the AI. */
+			List<OpinionResult> opinionResults
 	) {
 		public StructuredReportContent(String headline, String overallSummary, String marketContext,
 				String ongoingContextSummary, String finalEasySummary, List<RiskAlert> riskAlerts,
 				List<HoldingAnalysis> holdingAnalyses, List<WatchlistSignal> watchlistSignals,
 				List<MarketSpotlight> marketSpotlights, List<String> actionChecklist) {
 			this(headline, overallSummary, marketContext, ongoingContextSummary, finalEasySummary,
-					riskAlerts, holdingAnalyses, watchlistSignals, marketSpotlights, actionChecklist, null);
+					riskAlerts, holdingAnalyses, watchlistSignals, marketSpotlights, actionChecklist, null, null, null);
 		}
+	}
+
+	/** How prices moved some weeks after the coach called a stock positive or risky. matched = moved the way it said. */
+	public record OpinionResult(boolean positive, int weeks, int count, int matched, BigDecimal averageChangePct) {
 	}
 
 	public enum BriefingDirection { BULLISH, BEARISH }
@@ -59,9 +67,14 @@ public final class AiReportDtos {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public record RiskAlert(String severity, String sentiment, String title, String detail) {
+	public record RiskAlert(String severity, String sentiment, String title, String detail,
+			List<String> evidenceIds, List<BriefingSource> sources) {
 		public RiskAlert(String severity, String title, String detail) {
 			this(severity, null, title, detail);
+		}
+
+		public RiskAlert(String severity, String sentiment, String title, String detail) {
+			this(severity, sentiment, title, detail, null, null);
 		}
 	}
 
@@ -81,8 +94,14 @@ public final class AiReportDtos {
 			String sentiment,
 			String changeSummary,
 			String whyHot,
-			String relationToMe
+			String relationToMe,
+			List<String> evidenceIds,
+			List<BriefingSource> sources
 	) {
+		public MarketSpotlight(String symbol, String name, String sector, String sentiment, String changeSummary,
+				String whyHot, String relationToMe) {
+			this(symbol, name, sector, sentiment, changeSummary, whyHot, relationToMe, null, null);
+		}
 	}
 
 	public record AiReportSummaryResponse(

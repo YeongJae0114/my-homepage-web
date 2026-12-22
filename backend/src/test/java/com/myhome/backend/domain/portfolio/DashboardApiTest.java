@@ -155,7 +155,9 @@ class DashboardApiTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.kis.configured").value(false))
 				.andExpect(jsonPath("$.kis.lastResult").value("키 미설정: 수집 건너뜀"))
-				.andExpect(jsonPath("$.kexim.configured").value(false));
+				.andExpect(jsonPath("$.kexim.configured").value(false))
+				.andExpect(jsonPath("$.openai.configured").value(false))
+				.andExpect(jsonPath("$.aiStatus.gemini").value("OK"));
 
 		mockMvc.perform(post("/api/portfolio/prices/sync").with(csrf()))
 				.andExpect(status().isBadRequest())

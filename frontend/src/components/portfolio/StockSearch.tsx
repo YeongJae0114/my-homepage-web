@@ -7,15 +7,16 @@ import { ActionButton, TextInput } from "./fields";
 type Props = {
   instruments: Instrument[];
   action: string;
+  initialQuery?: string;
   disabled?: boolean;
   unavailable?: (stock: SearchStock) => string | undefined;
   onPick: (stock: SearchStock) => void;
   onManual?: () => void;
 };
 
-export function StockSearch({ instruments, action, disabled, unavailable, onPick, onManual }: Props) {
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
+export function StockSearch({ instruments, action, initialQuery = "", disabled, unavailable, onPick, onManual }: Props) {
+  const [query, setQuery] = useState(initialQuery);
+  const [open, setOpen] = useState(initialQuery !== "");
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState<SearchStock>();
   const listId = useId();
@@ -53,7 +54,7 @@ export function StockSearch({ instruments, action, disabled, unavailable, onPick
       </li>)}
     </ul>
     {open && query && !matches.length && <p>검색 결과가 없습니다. {onManual
-      ? <button type="button" onClick={onManual} className="underline">종목 직접 등록</button>
+      ? <button type="button" onClick={onManual} className="inline-flex min-h-11 items-center px-1 font-semibold text-cyan-200 underline">종목 직접 등록</button>
       : "아래에서 직접 입력하세요."}</p>}
     {selected && <>
       <small>{marketKey(selected)} · {regionLabels[selected.exposureRegion]} {assetClassLabels[selected.underlyingAssetClass]} · {taxTypeLabels[selected.taxType]}</small>

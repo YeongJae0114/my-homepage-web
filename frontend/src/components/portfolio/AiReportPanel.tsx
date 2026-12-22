@@ -6,6 +6,8 @@ import {
   type AiReportDetail,
   type AiReportSummary,
   type BriefingSide,
+  type OpinionResult,
+  type ReportSource,
   type ReportType,
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
@@ -114,6 +116,40 @@ type AiReportPanelProps = {
 };
 
 const sourceTime = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" });
+
+function SourceList({ sources }: { sources?: ReportSource[] | null }) {
+  if (!sources?.length) return null;
+  return (
+    <ul className="mt-2 grid gap-1 text-[11px] text-zinc-400 [overflow-wrap:anywhere]">
+      {sources.map((source) => (
+        <li key={source.url ?? source.title}>
+          근거 · {source.publisher} ·{" "}
+          {source.url && /^https?:\/\//i.test(source.url)
+            ? <a href={source.url} target="_blank" rel="noopener noreferrer" className="inline-block py-1 text-cyan-200 underline">{source.title}</a>
+            : source.title}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function OpinionResults({ results }: { results: OpinionResult[] }) {
+  return (
+    <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+      <h4 className="text-xs font-semibold text-zinc-200">🔎 지난 의견은 맞았을까</h4>
+      <ul className="mt-2 grid gap-1.5 text-xs text-zinc-300 sm:grid-cols-2">
+        {results.map((result) => (
+          <li key={`${result.positive}-${result.weeks}`}>
+            <strong className="font-medium text-zinc-100">{result.positive ? "긍정" : "주의"} 의견 {result.weeks}주 뒤</strong>
+            {" · "}{result.count}건 중 {result.matched}건 맞음 · 평균 {formatPercent(result.averageChangePct, true)}
+            {result.count < 10 ? <span className="text-zinc-500"> (표본 적음)</span> : null}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[11px] text-zinc-500">최근 13주 의견 기준. 긍정은 오르면, 주의는 내리면 맞은 것으로 봅니다. 시장 전체 등락은 반영하지 않았습니다.</p>
+    </div>
+  );
+}
 
 function DirectionCard({ bullish, side }: { bullish: boolean; side: BriefingSide }) {
   const direction = bullish ? "호재" : "악재";
@@ -495,9 +531,6 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
           </div>
 
           <div className="flex flex-wrap gap-2 text-xs">
-            <span className={cn("rounded border px-2.5 py-1", geminiConfigured ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-200" : "border-white/10 text-zinc-500")}>
-              Gemini AI: {geminiConfigured ? "연결됨" : "키 미설정"}
-            </span>
             <span className="rounded border border-cyan-300/25 bg-cyan-300/10 px-2.5 py-1 text-cyan-200">
               뉴스 소스: 월스트리트저널 · 한경 (100% 한국어)
             </span>
@@ -622,6 +655,7 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
                               <div key={`bull-${idx}`} className="rounded-md border border-emerald-300/25 bg-emerald-300/[0.06] p-3 text-xs text-emerald-100">
                                 <p className="font-semibold">📈 {item.title}</p>
                                 <p className="mt-1 text-zinc-200/90">{item.detail}</p>
+                                <SourceList sources={item.sources} />
                               </div>
                             ))
                           )}
@@ -640,6 +674,7 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
                               <div key={`bear-${idx}`} className="rounded-md border border-rose-300/30 bg-rose-400/10 p-3 text-xs text-rose-100">
                                 <p className="font-semibold">🚨 {item.title}</p>
                                 <p className="mt-1 text-rose-100/90">{item.detail}</p>
+                                <SourceList sources={item.sources} />
                               </div>
                             ))
                           )}
@@ -687,6 +722,7 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
                                 </span>
                               </div>
                               <p className="mt-2 leading-relaxed text-zinc-200">{spot.whyHot}</p>
+                              <SourceList sources={spot.sources} />
                               {spot.relationToMe ? (
                                 <p className="mt-1.5 text-[11px] text-zinc-400">내 계좌 시각: {spot.relationToMe}</p>
                               ) : null}
@@ -767,6 +803,8 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
                     </div>
                   ) : null}
 
+                  {detail.content.opinionResults?.length ? <OpinionResults results={detail.content.opinionResults} /> : null}
+
                   {detail.content.actionChecklist.length > 0 ? (
                     <div className="rounded-md border border-emerald-300/20 bg-emerald-300/[0.04] p-3.5">
                       <h4 className="text-xs font-semibold text-emerald-200">
@@ -787,6 +825,12 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
                         {detail.content.finalEasySummary}
                       </p>
                     </div>
+                  ) : null}
+
+                  {detail.content.removedCount ? (
+                    <p className="text-xs text-zinc-500">
+                      근거나 수치가 원본 자료와 맞지 않는 내용 {detail.content.removedCount}곳을 뺐습니다.
+                    </p>
                   ) : null}
                 </div>
               ) : null}

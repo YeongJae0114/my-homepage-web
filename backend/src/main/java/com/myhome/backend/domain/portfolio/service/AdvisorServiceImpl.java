@@ -5,6 +5,8 @@ import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.Disc
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient.ChatTurn;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedAdvice;
+import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
+import com.myhome.backend.domain.portfolio.client.OpenAiClient;
 import com.myhome.backend.domain.portfolio.dto.AdvisorDtos.AdvisorAskRequest;
 import com.myhome.backend.domain.portfolio.dto.AdvisorDtos.AdvisorContextSummary;
 import com.myhome.backend.domain.portfolio.dto.AdvisorDtos.AdvisorThreadDetailResponse;
@@ -78,6 +80,8 @@ public class AdvisorServiceImpl implements AdvisorService {
 	private final DashboardService dashboardService;
 	private final InstrumentInsightService insightService;
 	private final GeminiReportClient geminiClient;
+	private final OpenAiClient openAiClient;
+	private final AiUsageService usageService;
 	private final DiscordNotificationSender discordSender;
 	private final TransactionTemplate txTemplate;
 	private final Clock clock;
@@ -98,11 +102,13 @@ public class AdvisorServiceImpl implements AdvisorService {
 			DashboardService dashboardService,
 			InstrumentInsightService insightService,
 			GeminiReportClient geminiClient,
+			OpenAiClient openAiClient,
+			AiUsageService usageService,
 			DiscordNotificationSender discordSender,
 			PlatformTransactionManager transactionManager
 	) {
 		this(profileRepository, threadRepository, messageRepository, instrumentRepository,
-				dashboardService, insightService, geminiClient, discordSender,
+				dashboardService, insightService, geminiClient, openAiClient, usageService, discordSender,
 				new TransactionTemplate(transactionManager), Clock.systemUTC(), true);
 	}
 
@@ -114,6 +120,8 @@ public class AdvisorServiceImpl implements AdvisorService {
 			DashboardService dashboardService,
 			InstrumentInsightService insightService,
 			GeminiReportClient geminiClient,
+			OpenAiClient openAiClient,
+			AiUsageService usageService,
 			DiscordNotificationSender discordSender,
 			TransactionTemplate txTemplate,
 			Clock clock,
@@ -126,6 +134,8 @@ public class AdvisorServiceImpl implements AdvisorService {
 		this.dashboardService = dashboardService;
 		this.insightService = insightService;
 		this.geminiClient = geminiClient;
+		this.openAiClient = openAiClient;
+		this.usageService = usageService;
 		this.discordSender = discordSender;
 		this.txTemplate = txTemplate;
 		this.clock = clock;
@@ -205,8 +215,12 @@ public class AdvisorServiceImpl implements AdvisorService {
 
 	@Override
 	public AdvisorThreadDetailResponse ask(AdvisorAskRequest request) {
-		if (!geminiClient.isConfigured()) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "GEMINI_API_KEY가 설정되지 않았습니다");
+		if (!openAiClient.isConfigured() && !geminiClient.isConfigured()) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "OPENAI_API_KEY 또는 GEMINI_API_KEY가 설정되지 않았습니다");
+		}
+		String provider = openAiClient.isConfigured() ? IntegrationStatus.OPENAI : IntegrationStatus.GEMINI;
+		if (usageService.isExhausted(provider)) {
+			throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, usageService.exhaustedMessage(provider));
 		}
 		if (!asking.compareAndSet(false, true)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "코치가 이전 질문에 답변을 작성 중입니다. 잠시만 기다려 주세요.");
@@ -234,7 +248,8 @@ public class AdvisorServiceImpl implements AdvisorService {
 
 				messageRepository.save(AdvisorMessage.userMessage(thread.getId(), request.question(), now));
 				AdvisorMessage assistantMsg = messageRepository.save(
-						AdvisorMessage.pendingAssistant(thread.getId(), geminiClient.modelName(), now));
+						AdvisorMessage.pendingAssistant(thread.getId(),
+								openAiClient.isConfigured() ? openAiClient.modelName() : geminiClient.modelName(), now));
 				List<AdvisorMessage> allMessages = messageRepository.findByThreadIdOrderByIdAsc(thread.getId());
 				return new PendingTurn(thread.getId(), assistantMsg.getId(), history,
 						AdvisorThreadDetailResponse.from(thread, allMessages));
@@ -293,7 +308,10 @@ public class AdvisorServiceImpl implements AdvisorService {
 			InvestorProfile profile = loadOrDefaultProfile();
 			CoachContextBundle context = buildCoachContext(profile, true);
 			String contextJson = JSON.writeValueAsString(context.payload());
-			GeneratedAdvice advice = geminiClient.generateAdvisorAdvice(contextJson, history, question);
+			// The coach is GPT's job. Gemini answers only until a GPT key is registered; it is not a silent fallback.
+			GeneratedAdvice advice = openAiClient.isConfigured()
+					? openAiClient.generateAdvisorAdvice(contextJson, history, question)
+					: geminiClient.generateAdvisorAdvice(contextJson, history, question);
 			Instant now = clock.instant();
 			txTemplate.executeWithoutResult(status -> {
 				messageRepository.findById(assistantMessageId)

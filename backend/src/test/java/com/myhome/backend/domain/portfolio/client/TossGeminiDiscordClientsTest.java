@@ -132,6 +132,48 @@ class TossGeminiDiscordClientsTest {
 	}
 
 	@Test
+	void geminiReadsHoldingsImageAndFallsBackToFlashLite() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-latest:generateContent"))
+				.andExpect(content().string(containsString("\"inlineData\"")))
+				.andExpect(content().string(containsString("/9j/AA==")))
+				.andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[{"text":"{\\"holdings\\":[]}"}]}}]}""", MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus());
+
+		assertThat(client.readHoldingsImage("/9j/AA==")).isEqualTo("{\"holdings\":[]}");
+		server.verify();
+	}
+
+	@Test
+	void morningBriefTriesTheFreeKeyFirstThenThePaidKeyWhileOtherReportsStayPaid() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		String url = "https://gemini.test/v1beta/models/gemini-flash-latest:generateContent";
+		String answer = """
+				{"candidates":[{"content":{"parts":[{"text":"{\\"headline\\":\\"제목\\"}"}]}}]}""";
+		server.expect(once(), requestTo(url)).andExpect(header("x-goog-api-key", "free-key"))
+				.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		server.expect(once(), requestTo(url)).andExpect(header("x-goog-api-key", "paid-key"))
+				.andRespond(withSuccess(answer, MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo(url)).andExpect(header("x-goog-api-key", "paid-key"))
+				.andRespond(withSuccess(answer, MediaType.APPLICATION_JSON));
+		GeminiReportClient client = new GeminiReportClient(
+				new PortfolioProperties.Gemini("https://gemini.test", "paid-key", "free-key", "gemini-flash-latest", "", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus());
+
+		assertThat(client.generateReport(ReportType.MORNING_BRIEF, "{}").headline()).isEqualTo("제목");
+		client.generateReport(ReportType.DAILY_BRIEF, "{}");
+		server.verify();
+	}
+
+	@Test
 	void geminiSelfHeals404ByDiscoveringAvailableFlashModelViaListModels() {
 		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
 		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
@@ -349,7 +391,7 @@ class TossGeminiDiscordClientsTest {
 						MediaType.APPLICATION_JSON));
 
 		GeminiReportClient client = new GeminiReportClient(
-				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", "gemini-2.5-pro", Duration.ofSeconds(10)),
+				new PortfolioProperties.Gemini("https://gemini.test", "gemini-secret-key", "", "gemini-flash-latest", "gemini-2.5-pro", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus(), 0L);
 
 		GeminiReportClient.GeneratedAdvice advice = client.generateAdvisorAdvice("{}", List.of(), "리밸런싱 조언해줘");

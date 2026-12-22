@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.config;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
@@ -13,16 +14,22 @@ public record PortfolioProperties(
 		Kexim kexim,
 		Toss toss,
 		Gemini gemini,
+		OpenAi openai,
+		BigDecimal geminiMonthlyBudgetUsd,
+		BigDecimal openaiMonthlyBudgetUsd,
 		Discord discord
 ) {
 
 	public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(5);
 	public static final Duration DEFAULT_SYNC_DEADLINE = Duration.ofSeconds(15);
 	public static final Duration DEFAULT_GEMINI_TIMEOUT = Duration.ofSeconds(75);
+	/** Prepaid credit spread over three months: about $5 for Gemini and $2 for GPT. */
+	public static final BigDecimal DEFAULT_GEMINI_MONTHLY_BUDGET_USD = new BigDecimal("1.60");
+	public static final BigDecimal DEFAULT_OPENAI_MONTHLY_BUDGET_USD = new BigDecimal("0.65");
 	public static final String DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
 
 	public static PortfolioProperties of(Duration requestTimeout, Duration syncDeadline, Kis kis, Kexim kexim) {
-		return new PortfolioProperties(requestTimeout, syncDeadline, kis, kexim, null, null, null);
+		return new PortfolioProperties(requestTimeout, syncDeadline, kis, kexim, null, null, null, null, null, null);
 	}
 
 	public Duration effectiveRequestTimeout() {
@@ -39,8 +46,20 @@ public record PortfolioProperties(
 
 	public Gemini effectiveGemini() {
 		return gemini == null
-				? new Gemini("https://generativelanguage.googleapis.com", "", DEFAULT_GEMINI_MODEL, "", DEFAULT_GEMINI_TIMEOUT)
+				? new Gemini("https://generativelanguage.googleapis.com", "", "", DEFAULT_GEMINI_MODEL, "", DEFAULT_GEMINI_TIMEOUT)
 				: gemini;
+	}
+
+	public OpenAi effectiveOpenAi() {
+		return openai == null ? new OpenAi("", "", "", "", null) : openai;
+	}
+
+	public BigDecimal effectiveGeminiMonthlyBudgetUsd() {
+		return geminiMonthlyBudgetUsd == null ? DEFAULT_GEMINI_MONTHLY_BUDGET_USD : geminiMonthlyBudgetUsd;
+	}
+
+	public BigDecimal effectiveOpenaiMonthlyBudgetUsd() {
+		return openaiMonthlyBudgetUsd == null ? DEFAULT_OPENAI_MONTHLY_BUDGET_USD : openaiMonthlyBudgetUsd;
 	}
 
 	public Discord effectiveDiscord() {
@@ -72,10 +91,11 @@ public record PortfolioProperties(
 		}
 	}
 
-	public record Gemini(String baseUrl, String apiKey, String model, String proModel, Duration requestTimeout) {
+	/** freeApiKey belongs to a Google project without billing. Google may use what it receives to improve its products. */
+	public record Gemini(String baseUrl, String apiKey, String freeApiKey, String model, String proModel, Duration requestTimeout) {
 
 		public static Gemini of(String baseUrl, String apiKey, String model, Duration requestTimeout) {
-			return new Gemini(baseUrl, apiKey, model, "", requestTimeout);
+			return new Gemini(baseUrl, apiKey, "", model, "", requestTimeout);
 		}
 
 		public String effectiveBaseUrl() {
@@ -109,6 +129,30 @@ public record PortfolioProperties(
 
 		public Duration effectiveTimeout() {
 			return requestTimeout == null ? DEFAULT_GEMINI_TIMEOUT : requestTimeout;
+		}
+
+		public boolean configured() {
+			return StringUtils.hasText(apiKey);
+		}
+	}
+
+	public record OpenAi(String baseUrl, String apiKey, String model, String lightModel, Duration requestTimeout) {
+
+		public String effectiveBaseUrl() {
+			return StringUtils.hasText(baseUrl) ? baseUrl : "https://api.openai.com";
+		}
+
+		public String effectiveModel() {
+			return StringUtils.hasText(model) ? model.trim() : "gpt-6.2-sol";
+		}
+
+		/** Used when the monthly budget is nearly spent. */
+		public String effectiveLightModel() {
+			return StringUtils.hasText(lightModel) ? lightModel.trim() : "gpt-6-luna";
+		}
+
+		public Duration effectiveTimeout() {
+			return requestTimeout == null ? Duration.ofSeconds(150) : requestTimeout;
 		}
 
 		public boolean configured() {

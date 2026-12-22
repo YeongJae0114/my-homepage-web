@@ -14,8 +14,9 @@ import {
 import { ActionButton, EmptyState, Field, FormMessage, NumberInput, Panel, SelectInput, TextInput } from "./fields";
 import { StockSearch } from "./StockSearch";
 import { InstrumentsPanel } from "./InstrumentsPanel";
-import { marketKey, type SearchStock } from "./instrumentCatalog";
+import { ensureRegistered, type SearchStock } from "./instrumentCatalog";
 import { TransactionCsvPanel } from "./TransactionCsvPanel";
+import { HoldingsImportSheet } from "./HoldingsImportSheet";
 
 const loadAccounts = () => portfolioApi.getAccounts();
 const loadInstruments = () => portfolioApi.getInstruments();
@@ -93,23 +94,13 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
 
   const [manualInstrument, setManualInstrument] = useState(false);
   const [addingInstrument, setAddingInstrument] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   async function pickInstrument(stock: SearchStock) {
     setAddingInstrument(true);
     try {
-      let id = stock.id;
-      if (!id) {
-        const { name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource } = stock;
-        try {
-          id = (await portfolioApi.createInstrument({ name, symbol, market, instrumentType, underlyingAssetClass, exposureRegion, taxType, fxHedged, active, priceSource })).id;
-        } catch (error) {
-          if (!(error instanceof ApiError) || ![400, 409].includes(error.status)) throw error;
-          const existing = (await portfolioApi.getInstruments()).find(item => item.active && marketKey(item) === marketKey(stock));
-          if (!existing) throw error;
-          id = existing.id;
-        }
-        await reloadInstruments();
-      }
+      const id = await ensureRegistered(stock);
+      if (!stock.id) await reloadInstruments();
       update("instrumentId", String(id));
       setMessage({ success: stock.name + " 선택" });
     } catch (error) {
@@ -242,6 +233,30 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
 
   return (
     <div className="grid gap-4 sm:gap-6">
+      <button
+        type="button"
+        onClick={() => setImportOpen(true)}
+        className="flex min-h-16 items-center gap-3 rounded-xl border border-cyan-200/25 bg-cyan-200/[0.07] px-4 py-3 text-left transition hover:bg-cyan-200/[0.12] active:scale-[0.99]"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-6 w-6 shrink-0 text-cyan-200" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V6a2 2 0 0 1 2-2h2m8 0h2a2 2 0 0 1 2 2v2m0 8v2a2 2 0 0 1-2 2h-2m-8 0H6a2 2 0 0 1-2-2v-2M8 10h8M8 14h5" />
+        </svg>
+        <span className="min-w-0">
+          <span className="block text-sm font-semibold text-zinc-50">증권사 캡처로 잔고 맞추기</span>
+          <span className="block text-xs text-zinc-400">잔고 화면을 올리면 달라진 종목만 골라 거래로 기록합니다</span>
+        </span>
+      </button>
+      {importOpen ? (
+        <HoldingsImportSheet
+          accounts={accounts ?? []}
+          instruments={instruments ?? []}
+          initialAccountId={filterAccountId}
+          onInstrumentsChanged={reloadInstruments}
+          onSaved={reload}
+          onClose={() => setImportOpen(false)}
+        />
+      ) : null}
+
       {/* Mobile Quick Toggle Button (< md) so Transaction History is reachable immediately */}
       <div className="flex items-center gap-2 md:hidden">
         <button
