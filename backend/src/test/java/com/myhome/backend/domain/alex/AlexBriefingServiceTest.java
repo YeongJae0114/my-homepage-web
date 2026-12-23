@@ -112,9 +112,9 @@ class AlexBriefingServiceTest {
 		assertThat(market.focus().quotes().get(2).price()).isNull();
 
 		Part korea = briefing.parts().get(2);
-		assertThat(korea.caption()).isEqualTo("어제 한국 증시는\n엇갈렸습니다");
+		assertThat(korea.caption()).isEqualTo("어제 한국장 복기\n엇갈렸습니다");
 		assertThat(korea.speech()).isEqualTo("코스피는 0.8% 올랐지만 코스닥은 0.5% 내렸습니다.");
-		assertThat(korea.focus().basis()).isEqualTo("한국 장 마감 · 12월 22일 기준");
+		assertThat(korea.focus().basis()).isEqualTo("어제 한국장 복기 · 12월 22일 마감 기준");
 
 		Part stock = briefing.parts().get(3);
 		assertThat(stock.caption()).isEqualTo("엔비디아\n3.2% 하락했습니다");
@@ -125,7 +125,7 @@ class AlexBriefingServiceTest {
 
 		assertThat(briefing.parts().get(4).speech()).isEqualTo("먼저 새 칩 주문이 12% 늘었습니다.");
 		assertThat(briefing.parts().get(5).speech()).isEqualTo("코스피가 새 기록을 썼습니다.");
-		assertThat(briefing.parts().get(6).speech()).startsWith("오늘 한국 증시는 열립니다");
+		assertThat(briefing.parts().get(6).speech()).isEqualTo("좋은 하루 보내세요.");
 	}
 
 	@Test
@@ -135,7 +135,7 @@ class AlexBriefingServiceTest {
 		service.prepare();
 		assertThat(service.today().parts().get(1).speech()).isEqualTo(
 				"간밤 미국 증시는 올랐습니다. S&P 500 0.3% 상승, 나스닥 0.4% 상승했습니다. 원달러 환율은 1,452원입니다.");
-		assertThat(service.today().parts().get(2).speech()).isEqualTo("어제 한국 증시는 엇갈렸습니다. 코스피 0.8% 상승, 코스닥 0.5% 하락했습니다.");
+		assertThat(service.today().parts().get(2).speech()).isEqualTo("어제 마감한 한국 증시 복기입니다. 어제 한국 증시는 엇갈렸습니다. 코스피 0.8% 상승, 코스닥 0.5% 하락했습니다.");
 		Part news = service.today().parts().get(4);
 		assertThat(news.focus().title()).isEqualTo("코스피 새 기록");
 		assertThat(news.speech()).isEqualTo("오늘의 소식입니다. 코스피 새 기록");
@@ -166,8 +166,28 @@ class AlexBriefingServiceTest {
 		at("2026-12-27T07:00");
 		assertThat(service.today().parts()).extracting(Part::step).containsExactly(0, 0, 3, 3, 4);
 		assertThat(service.today().parts().get(1).focus()).isEqualTo(table);
-		assertThat(service.today().parts().get(4).speech()).startsWith("오늘 한국 증시는 쉽니다");
+		assertThat(service.today().parts().get(4).speech()).isEqualTo("좋은 하루 보내세요.");
 		verify(kis, never()).fetchOverseasIndex(anyString());
+	}
+
+	@Test
+	void fetchesStockSpecificNewsAndSkipsHeadlinesSpokenYesterday() {
+		// Day 1 (Dec 22): Alex speaks about "코스피 새 기록"
+		when(gemini.canWriteForAlex()).thenReturn(false);
+		at("2026-12-22T06:15");
+		service.prepare();
+		assertThat(service.today().parts()).anyMatch(p -> p.step() == 3 && p.speech().contains("코스피 새 기록"));
+
+		// Day 2 (Dec 23): general feed still has "코스피 새 기록", while stock-specific search returns a brand-new Hyundai headline
+		when(news.fetchStockSpecificHeadlines(any(), eq(1), eq(3))).thenReturn(List.of(
+				new NewsHeadline("조선비즈", "현대차 북미 로봇 생산 확대", "생산 라인 증설", Instant.parse("2026-12-22T20:00:00Z"))));
+		at("2026-12-23T06:15");
+		service.prepare();
+		BriefingResponse day2 = service.today();
+		assertThat(day2.parts().stream().filter(p -> p.step() == 3).map(Part::speech).toList())
+				.anyMatch(s -> s.contains("현대차 북미 로봇 생산 확대"))
+				.noneMatch(s -> s.contains("코스피 새 기록"));
+		verify(news, times(2)).fetchStockSpecificHeadlines(any(), eq(1), eq(3));
 	}
 
 	@Test

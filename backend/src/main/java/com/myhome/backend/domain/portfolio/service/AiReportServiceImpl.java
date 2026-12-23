@@ -599,12 +599,14 @@ public class AiReportServiceImpl implements AiReportService {
 				Map<String, Object> row = new LinkedHashMap<>();
 				row.put("symbol", item.symbol());
 				row.put("label", item.name());
-				row.put("closeUsd", item.price());
+				boolean isIndexPoint = "PT".equals(item.tradingCurrency());
+				row.put(isIndexPoint ? "indexPoint" : "closeUsd", item.price());
 				row.put("dailyChangePct", item.dailyChangePct());
 				benchmarks.add(row);
 				String pct = item.dailyChangePct() == null ? ""
 						: " (%s%s%%)".formatted(item.dailyChangePct().signum() > 0 ? "+" : "", item.dailyChangePct().toPlainString());
-				benchmarkLines.add("• %s: %s달러%s".formatted(item.name(), item.price().stripTrailingZeros().toPlainString(), pct));
+				String unit = isIndexPoint ? "" : "달러";
+				benchmarkLines.add("• %s: %s%s%s".formatted(item.name(), item.price().stripTrailingZeros().toPlainString(), unit, pct));
 			}
 		} else if (kisClient != null && kisClient.isConfigured()) {
 			for (int i = 0; i < US_BENCHMARKS.size(); i++) {
@@ -684,6 +686,28 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 		}
 		root.put("fxRates", dashboard.freshness().fxRates());
+		if (kisClient != null && kisClient.isConfigured()) {
+			try {
+				KisQuote liveFx = kisClient.fetchWonPerDollar();
+				if (liveFx != null && liveFx.price() != null) {
+					Map<String, Object> liveUsdKrw = new LinkedHashMap<>();
+					liveUsdKrw.put("pair", "USD/KRW");
+					liveUsdKrw.put("rate", liveFx.price());
+					if (liveFx.dailyChangePct() != null) {
+						liveUsdKrw.put("dailyChangePct", liveFx.dailyChangePct());
+					}
+					liveUsdKrw.put("source", "KIS 실시간 참고");
+					root.put("liveUsdKrw", liveUsdKrw);
+					NumberFormat nf = NumberFormat.getInstance(Locale.KOREA);
+					String pct = liveFx.dailyChangePct() == null ? ""
+							: " (%s%s%%)".formatted(liveFx.dailyChangePct().signum() > 0 ? "+" : "", liveFx.dailyChangePct().toPlainString());
+					benchmarkLines.add("• 원달러 환율(실시간): %s원%s".formatted(
+							nf.format(liveFx.price().setScale(0, RoundingMode.HALF_UP)), pct));
+				}
+			} catch (RuntimeException exception) {
+				log.debug("Skipping live USD/KRW reference quote: {}", exception.getMessage());
+			}
+		}
 		root.put("brandNewHeadlines", newsResult.brandNew().stream()
 				.limit(14)
 				.map(AiReportServiceImpl::toHeadlineMap)
@@ -764,12 +788,14 @@ public class AiReportServiceImpl implements AiReportService {
 					Map<String, Object> row = new LinkedHashMap<>();
 					row.put("symbol", item.symbol());
 					row.put("label", item.name());
-					row.put("closeKrw", item.price());
+					boolean isIndexPoint = "PT".equals(item.tradingCurrency());
+					row.put(isIndexPoint ? "indexPoint" : "closeKrw", item.price());
 					row.put("dailyChangePct", item.dailyChangePct());
 					krBenchmarks.add(row);
 					String pct = item.dailyChangePct() == null ? ""
 							: " (%s%s%%)".formatted(item.dailyChangePct().signum() > 0 ? "+" : "", item.dailyChangePct().toPlainString());
-					krBenchmarkLines.add("• %s: %s원%s".formatted(item.name(), nf.format(item.price()), pct));
+					String unit = isIndexPoint ? "" : "원";
+					krBenchmarkLines.add("• %s: %s%s%s".formatted(item.name(), nf.format(item.price()), unit, pct));
 				}
 			} else if (kisClient != null && kisClient.isConfigured()) {
 				for (int i = 0; i < KR_BENCHMARKS.size(); i++) {

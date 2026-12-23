@@ -70,19 +70,21 @@ class MarketRadarServiceImplTest {
 		CountDownLatch allowSecondCallFinish = new CountDownLatch(1);
 
 		when(kisClient.isConfigured()).thenReturn(true);
-		when(kisClient.fetchOverseasQuote(any(), anyString())).thenAnswer(inv -> {
-			String symbol = inv.getArgument(1);
-			if ("SPY".equals(symbol)) {
+		when(kisClient.fetchOverseasIndex(anyString())).thenAnswer(inv -> {
+			String symbol = inv.getArgument(0);
+			if ("SPX".equals(symbol)) {
 				int call = spyCalls.incrementAndGet();
 				if (call == 1) {
-					return new KisQuote(new BigDecimal("600.00"), new BigDecimal("1.00"));
+					return new KisQuote(new BigDecimal("6000.00"), new BigDecimal("1.00"));
 				}
 				secondCallStarted.countDown();
 				allowSecondCallFinish.await(3, TimeUnit.SECONDS);
-				return new KisQuote(new BigDecimal("612.00"), new BigDecimal("2.00"));
+				return new KisQuote(new BigDecimal("6120.00"), new BigDecimal("2.00"));
 			}
-			return new KisQuote(new BigDecimal("100.00"), BigDecimal.ZERO);
+			return new KisQuote(new BigDecimal("10000.00"), BigDecimal.ZERO);
 		});
+		when(kisClient.fetchDomesticIndex(anyString())).thenReturn(new KisQuote(new BigDecimal("2600.00"), BigDecimal.ZERO));
+		when(kisClient.fetchOverseasQuote(any(), anyString())).thenReturn(new KisQuote(new BigDecimal("100.00"), BigDecimal.ZERO));
 		when(kisClient.fetchDomesticQuote(anyString())).thenReturn(new KisQuote(new BigDecimal("50000"), BigDecimal.ZERO));
 		when(kisClient.fetchDomesticTopTraded(anyInt())).thenReturn(List.of());
 		when(kisClient.fetchOverseasTopTraded(any(), anyInt())).thenReturn(List.of());
@@ -93,36 +95,36 @@ class MarketRadarServiceImplTest {
 		MarketRadarServiceImpl service = new MarketRadarServiceImpl(
 				kisClient, instrumentRepo, priceRepo, txRepo, alertRepo, marketDataService, clock, 0L, true);
 		try {
-			// Initial cold fetch populates cache with SPY=600
+			// Initial cold fetch populates cache with SPX=6000
 			MarketRadarResponse initial = service.getMarketRadar(false);
-			assertThat(initial.usBenchmarks()).anyMatch(b -> "SPY".equals(b.symbol()) && b.price().compareTo(new BigDecimal("600")) == 0);
+			assertThat(initial.usBenchmarks()).anyMatch(b -> "SPX".equals(b.symbol()) && b.price().compareTo(new BigDecimal("6000")) == 0);
 
-			// Advance 11 minutes (past 10-min TTL): stale-while-revalidate must return 600 IMMEDIATELY
+			// Advance 11 minutes (past 10-min TTL): stale-while-revalidate must return 6000 IMMEDIATELY
 			// even while the background refresh is blocked on allowSecondCallFinish!
 			nowRef.set(t0.plusSeconds(11 * 60));
 			MarketRadarResponse staleImmediate = service.getMarketRadar(false);
-			assertThat(staleImmediate.usBenchmarks()).anyMatch(b -> "SPY".equals(b.symbol()) && b.price().compareTo(new BigDecimal("600")) == 0);
+			assertThat(staleImmediate.usBenchmarks()).anyMatch(b -> "SPX".equals(b.symbol()) && b.price().compareTo(new BigDecimal("6000")) == 0);
 
 			// Confirm background refresh actually started, then let it finish
 			assertThat(secondCallStarted.await(3, TimeUnit.SECONDS)).isTrue();
 			allowSecondCallFinish.countDown();
 
-			// Poll briefly until background write swaps cachedRadar to 612
+			// Poll briefly until background write swaps cachedRadar to 6120
 			long deadline = System.currentTimeMillis() + 3000;
-			BigDecimal updatedSpy = new BigDecimal("600");
+			BigDecimal updatedSpx = new BigDecimal("6000");
 			while (System.currentTimeMillis() < deadline) {
 				MarketRadarResponse next = service.getMarketRadar(false);
-				updatedSpy = next.usBenchmarks().stream()
-						.filter(b -> "SPY".equals(b.symbol()))
+				updatedSpx = next.usBenchmarks().stream()
+						.filter(b -> "SPX".equals(b.symbol()))
 						.findFirst()
 						.map(b -> b.price())
 						.orElse(BigDecimal.ZERO);
-				if (updatedSpy.compareTo(new BigDecimal("612")) == 0) {
+				if (updatedSpx.compareTo(new BigDecimal("6120")) == 0) {
 					break;
 				}
 				Thread.sleep(25);
 			}
-			assertThat(updatedSpy).isEqualByComparingTo("612");
+			assertThat(updatedSpx).isEqualByComparingTo("6120");
 		} finally {
 			service.shutdown();
 		}

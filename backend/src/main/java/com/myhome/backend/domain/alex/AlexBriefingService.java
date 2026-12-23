@@ -7,6 +7,7 @@ import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
@@ -102,6 +103,7 @@ public class AlexBriefingService {
 	private static final int NEWS = 3;
 	private static final String WON = "USD/KRW";
 	private static final int LONGEST_PART = 350;
+	private static final long DEFAULT_CALL_INTERVAL_MS = 220L;
 	private static final Pattern NUMBER = Pattern.compile("\\d[\\d,]*(?:\\.\\d+)?");
 	private static final Pattern PERCENT = Pattern.compile("(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:%|퍼센트)");
 	private static final Pattern DIRECTION = Pattern.compile("(상승|올랐|올라|오르|오른|오름|뛰|강세)|하락|내렸|내려|내리|내린|내림|떨어|밀렸|밀려|약세");
@@ -124,7 +126,7 @@ public class AlexBriefingService {
 			다음 JSON 하나만 출력하세요. 입력에 항목이 없는 문단은 null입니다.
 			{
 			  "us": "간밤 미국 증시와 원달러 환율, 그 이유. 두세 문장",
-			  "korea": "최근 한국 증시와 그 이유. 한두 문장",
+			  "korea": "어제 마감한 한국 증시 복기임을 자연스럽게 밝히며 지수 흐름과 이유. 한두 문장",
 			  "stocks": "내 종목의 전체 분위기와 많이 움직인 종목, 그 이유. 두세 문장",
 			  "news": [
 			    {
@@ -147,18 +149,27 @@ public class AlexBriefingService {
 	private final AlexWeatherService weatherService;
 	private final JsonMapper jsonMapper;
 	private final Clock clock;
+	private final long callIntervalMs;
+	private boolean madeKisCallInRun;
 
 	@Autowired
 	public AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
 			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
 			AlexWeatherService weatherService, JsonMapper jsonMapper) {
 		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, jsonMapper,
-				Clock.systemUTC());
+				Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MS);
 	}
 
 	AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
 			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
 			AlexWeatherService weatherService, JsonMapper jsonMapper, Clock clock) {
+		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, jsonMapper,
+				clock, 0L);
+	}
+
+	AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
+			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
+			AlexWeatherService weatherService, JsonMapper jsonMapper, Clock clock, long callIntervalMs) {
 		this.kisClient = kisClient;
 		this.newsClient = newsClient;
 		this.geminiClient = geminiClient;
@@ -168,6 +179,7 @@ public class AlexBriefingService {
 		this.weatherService = weatherService;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
+		this.callIntervalMs = callIntervalMs;
 	}
 
 	/** Ready before the alarm, right after New York closes; the second and third time only when something was missing. */
@@ -200,6 +212,7 @@ public class AlexBriefingService {
 	}
 
 	private BriefingResponse make(ZonedDateTime now) {
+		madeKisCallInRun = false;
 		LocalDate today = now.toLocalDate();
 		boolean usNew = isNew(Market.NASDAQ, now);
 		boolean krNew = isNew(Market.KRX, now);
@@ -210,7 +223,7 @@ public class AlexBriefingService {
 		List<Mover> moved = moves(stocks, now);
 		List<Mover> movers = moved.subList(0, Math.min(SHOWN_STOCKS, moved.size()));
 		String mood = moved.size() == stocks.size() && moved.size() > SHOWN_STOCKS ? mood(moved) : null;
-		List<NewsHeadline> headlines = readNews(movers);
+		List<NewsHeadline> headlines = readNews(movers, today);
 		Words words = askAi(usNew ? us : List.of(), korea, movers, mood, headlines, now);
 
 		List<Part> parts = new ArrayList<>();
@@ -291,9 +304,12 @@ public class AlexBriefingService {
 
 	private QuoteResponse read(String name, String currency, Instant now, Supplier<KisQuote> source) {
 		try {
-			KisQuote quote = kisClient.isConfigured() ? source.get() : null;
-			if (quote != null) {
-				return new QuoteResponse(name, currency, quote.price(), quote.dailyChangePct(), now);
+			if (kisClient.isConfigured()) {
+				paceKisCall();
+				KisQuote quote = source.get();
+				if (quote != null) {
+					return new QuoteResponse(name, currency, quote.price(), quote.dailyChangePct(), now);
+				}
 			}
 		} catch (RuntimeException exception) {
 			log.warn("Alex briefing could not read {}: {}", name, exception.getMessage());
@@ -305,6 +321,7 @@ public class AlexBriefingService {
 		LocalDate to = PortfolioMarketHours.lastSession(instrument.getMarket(), now);
 		LocalDate from = to.minusDays(CANDLES * 2L);
 		try {
+			paceKisCall();
 			List<KisDailyPrice> days = instrument.getMarket() == Market.KRX
 					? kisClient.fetchDomesticDailyPrices(instrument.getSymbol(), from, to)
 					: kisClient.fetchOverseasDailyPrices(instrument.getMarket(), instrument.getSymbol(), from, to);
@@ -319,6 +336,17 @@ public class AlexBriefingService {
 		}
 	}
 
+	private void paceKisCall() {
+		if (madeKisCallInRun && callIntervalMs > 0) {
+			try {
+				Thread.sleep(callIntervalMs);
+			} catch (InterruptedException ie) {
+				Thread.currentThread().interrupt();
+			}
+		}
+		madeKisCallInRun = true;
+	}
+
 	/** What today's briefing said, if there is one already. */
 	List<String> spokenToday() {
 		return find(clock.instant().atZone(SEOUL).toLocalDate())
@@ -327,8 +355,77 @@ public class AlexBriefingService {
 	}
 
 	List<NewsHeadline> readNews(List<Mover> movers) {
+		return readNews(movers, clock.instant().atZone(SEOUL).toLocalDate());
+	}
+
+	List<NewsHeadline> readNews(List<Mover> movers, LocalDate today) {
 		List<String> names = movers.stream().map(mover -> mover.instrument().getName()).toList();
-		return Stream.concat(newsClient.fetchUsMarketHeadlines(names).stream(), newsClient.fetchKrMarketHeadlines(names).stream()).toList();
+		List<NewsHeadline> raw = new ArrayList<>();
+		raw.addAll(newsClient.fetchUsMarketHeadlines(names));
+		raw.addAll(newsClient.fetchKrMarketHeadlines(names));
+		List<StockNewsQuery> stockQueries = movers.stream()
+				.map(m -> new StockNewsQuery(m.instrument().getSymbol(), m.instrument().getName(), m.instrument().getMarket() == Market.KRX))
+				.toList();
+		if (!stockQueries.isEmpty()) {
+			List<NewsHeadline> stockNews = newsClient.fetchStockSpecificHeadlines(stockQueries, 1, 3);
+			if (stockNews != null) {
+				raw.addAll(stockNews);
+			}
+		}
+
+		// Deduplicate within this run and filter out headlines already spoken in yesterday's Alex briefing.
+		List<String> yesterdayNews = previousBriefingNewsTexts(today.minusDays(1));
+		List<NewsHeadline> unique = new ArrayList<>();
+		java.util.Set<String> seenKeys = new java.util.LinkedHashSet<>();
+		for (NewsHeadline headline : raw) {
+			if (headline == null || !StringUtils.hasText(headline.title())) {
+				continue;
+			}
+			String key = normalizeNewsKey(headline.title());
+			if (!seenKeys.add(key)) {
+				continue;
+			}
+			unique.add(headline);
+		}
+		if (yesterdayNews.isEmpty()) {
+			return unique;
+		}
+		List<NewsHeadline> fresh = unique.stream()
+				.filter(h -> !alreadyCoveredYesterday(h, yesterdayNews))
+				.toList();
+		return fresh.isEmpty() ? unique : fresh;
+	}
+
+	private List<String> previousBriefingNewsTexts(LocalDate yesterday) {
+		return find(yesterday)
+				.map(stored -> stored.briefing().parts().stream()
+						.filter(p -> p.step() == 3)
+						.flatMap(p -> Stream.of(
+								p.focus() == null ? null : p.focus().title(),
+								p.caption(),
+								p.speech()))
+						.filter(StringUtils::hasText)
+						.map(AlexBriefingService::normalizeNewsKey)
+						.filter(s -> s.length() >= 4)
+						.toList())
+				.orElse(List.of());
+	}
+
+	private static boolean alreadyCoveredYesterday(NewsHeadline headline, List<String> yesterdayTexts) {
+		String key = normalizeNewsKey(headline.title());
+		if (key.length() < 4) {
+			return false;
+		}
+		for (String prior : yesterdayTexts) {
+			if (prior.equals(key) || prior.contains(key) || key.contains(prior)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String normalizeNewsKey(String text) {
+		return text.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9가-힣]", "");
 	}
 
 	/** Null when there is no usable answer. Paragraphs with a wrong price are null in it. */
@@ -446,10 +543,15 @@ public class AlexBriefingService {
 	private static Part koreaPart(List<QuoteResponse> quotes, ZonedDateTime now, String words) {
 		boolean open = PortfolioMarketHours.isOpen(Market.KRX, now);
 		LocalDate session = PortfolioMarketHours.lastSession(Market.KRX, now);
+		boolean yesterdayRecap = !session.equals(now.toLocalDate());
 		List<QuoteResponse> known = quotes.stream().filter(quote -> quote.changePct() != null).toList();
-		String when = (session.equals(now.toLocalDate()) ? "오늘" : "어제") + " 한국 증시는";
-		String basis = open ? "한국 장 마감 전 · 오늘 %tR 기준".formatted(now) : "한국 장 마감 · %s 기준".formatted(DAY.format(session));
-		return new Part(1, when + "\n" + mood(known, open), words == null ? "%s %s. %s".formatted(when, mood(known, open), moves(known, open)) : words,
+		String captionTitle = yesterdayRecap ? "어제 한국장 복기" : "오늘 한국 증시는";
+		String basis = open ? "한국 장 마감 전 · 오늘 %tR 기준".formatted(now)
+				: (yesterdayRecap ? "어제 한국장 복기 · %s 마감 기준" : "한국 장 마감 · %s 기준").formatted(DAY.format(session));
+		String defaultSpeech = yesterdayRecap
+				? "어제 마감한 한국 증시 복기입니다. 어제 한국 증시는 %s. %s".formatted(mood(known, open), moves(known, open))
+				: "오늘 한국 증시는 %s. %s".formatted(mood(known, open), moves(known, open));
+		return new Part(1, captionTitle + "\n" + mood(known, open), words == null ? defaultSpeech : words,
 				new Focus("market", basis, quotes, null, null, null, null, null));
 	}
 
@@ -532,9 +634,7 @@ public class AlexBriefingService {
 	}
 
 	private static Part closing(LocalDate today) {
-		boolean trading = PortfolioMarketCalendar.isTradingDay(Market.KRX, today);
-		String market = trading ? "오늘 한국 증시는 열립니다" : "오늘 한국 증시는 쉽니다";
-		return new Part(4, "좋은 하루\n보내세요", market + ". 좋은 하루 보내세요.", null);
+		return new Part(4, "좋은 하루\n보내세요", "좋은 하루 보내세요.", null);
 	}
 
 	/** "나스닥 0.4% 상승, 다우 0.2% 하락했습니다." No particles after names, which would depend on their last letter. */

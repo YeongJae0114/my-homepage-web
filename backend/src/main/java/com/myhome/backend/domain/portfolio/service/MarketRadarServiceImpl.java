@@ -70,12 +70,22 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 	private static final int QUICK_ADD_BACKFILL_DAYS = 60;
 	private static final long DEFAULT_CALL_INTERVAL_MS = 220L;
 
-	public record RadarSpec(String symbol, String name, String sector, Market market) {
+	public enum SpecKind {
+		STOCK_OR_ETF,
+		OVERSEAS_INDEX,
+		DOMESTIC_INDEX
+	}
+
+	public record RadarSpec(String symbol, String name, String sector, Market market, SpecKind kind) {
+		public RadarSpec(String symbol, String name, String sector, Market market) {
+			this(symbol, name, sector, market, SpecKind.STOCK_OR_ETF);
+		}
 	}
 
 	public static final List<RadarSpec> US_BENCHMARKS = List.of(
-			new RadarSpec("SPY", "미국 S&P500", "지수", Market.AMEX),
-			new RadarSpec("QQQ", "미국 나스닥100", "지수", Market.NASDAQ),
+			new RadarSpec("SPX", "미국 S&P500", "지수", Market.NYSE, SpecKind.OVERSEAS_INDEX),
+			new RadarSpec("COMP", "미국 나스닥", "지수", Market.NASDAQ, SpecKind.OVERSEAS_INDEX),
+			new RadarSpec(".DJI", "미국 다우존스", "지수", Market.NYSE, SpecKind.OVERSEAS_INDEX),
 			new RadarSpec("SOXX", "미국 반도체", "반도체", Market.NASDAQ),
 			new RadarSpec("TLT", "미국 장기국채", "채권", Market.NASDAQ));
 
@@ -88,8 +98,8 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 			new RadarSpec("GLD", "금 현물(GLD)", "안전자산", Market.AMEX));
 
 	public static final List<RadarSpec> KR_BENCHMARKS = List.of(
-			new RadarSpec("069500", "코스피200", "지수", Market.KRX),
-			new RadarSpec("229200", "코스닥150", "지수", Market.KRX));
+			new RadarSpec("0001", "코스피", "지수", Market.KRX, SpecKind.DOMESTIC_INDEX),
+			new RadarSpec("1001", "코스닥", "지수", Market.KRX, SpecKind.DOMESTIC_INDEX));
 
 	public static final List<RadarSpec> KR_SECTOR_LEADERS = List.of(
 			new RadarSpec("005930", "삼성전자", "반도체", Market.KRX),
@@ -402,16 +412,23 @@ public class MarketRadarServiceImpl implements MarketRadarService {
 			}
 			RadarSpec spec = specs.get(i);
 			try {
-				KisQuote q = spec.market() == Market.KRX
-						? kisClient.fetchDomesticQuote(spec.symbol())
-						: kisClient.fetchOverseasQuote(spec.market(), spec.symbol());
+				KisQuote q = switch (spec.kind()) {
+					case OVERSEAS_INDEX -> kisClient.fetchOverseasIndex(spec.symbol());
+					case DOMESTIC_INDEX -> kisClient.fetchDomesticIndex(spec.symbol());
+					case STOCK_OR_ETF -> spec.market() == Market.KRX
+							? kisClient.fetchDomesticQuote(spec.symbol())
+							: kisClient.fetchOverseasQuote(spec.market(), spec.symbol());
+				};
 				if (q != null && q.price() != null) {
+					String currency = spec.kind() == SpecKind.STOCK_OR_ETF
+							? (spec.market() == Market.KRX ? "KRW" : "USD")
+							: "PT";
 					items.add(new RawRadarItem(
 							spec.symbol(),
 							spec.name(),
 							spec.sector(),
 							spec.market(),
-							spec.market() == Market.KRX ? "KRW" : "USD",
+							currency,
 							q.price(),
 							q.dailyChangePct(),
 							null));

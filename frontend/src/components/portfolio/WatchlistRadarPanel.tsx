@@ -173,6 +173,9 @@ export function WatchlistRadarPanel({
 
   function formatItemPrice(price: number | null, currency: string): string {
     if (price == null) return "시세 대기";
+    if (currency === "PT") {
+      return formatNumber(price, true);
+    }
     if (currency === "KRW") {
       return `${formatNumber(price, showDecimals)}원`;
     }
@@ -191,7 +194,11 @@ export function WatchlistRadarPanel({
             <span className="block text-[10px] font-medium text-zinc-400">{item.sector}</span>
             <p className="truncate text-[13px] font-semibold text-zinc-100">{item.name}</p>
           </div>
-          {item.held ? (
+          {item.tradingCurrency === "PT" ? (
+            <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+              지수
+            </span>
+          ) : item.held ? (
             <span className="shrink-0 rounded bg-emerald-300/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
               보유 중
             </span>

@@ -25,6 +25,7 @@ public class AlexMarketService {
 
 	/** A little under the five minutes at which the phone asks, so that every question gets new prices. */
 	private static final Duration FRESH_FOR = Duration.ofMinutes(4);
+	private static final long DEFAULT_CALL_INTERVAL_MS = 220L;
 
 	public enum Session { KR_OPEN, US_OPEN, CLOSED, HOLIDAY }
 
@@ -40,18 +41,24 @@ public class AlexMarketService {
 
 	private final KisClient kisClient;
 	private final Clock clock;
+	private final long callIntervalMs;
 	private final List<Source> sources;
 	private List<QuoteResponse> quotes;
 	private Instant readAt;
 
 	@Autowired
 	public AlexMarketService(KisClient kisClient) {
-		this(kisClient, Clock.systemUTC());
+		this(kisClient, Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MS);
 	}
 
 	AlexMarketService(KisClient kisClient, Clock clock) {
+		this(kisClient, clock, 0L);
+	}
+
+	AlexMarketService(KisClient kisClient, Clock clock, long callIntervalMs) {
 		this.kisClient = kisClient;
 		this.clock = clock;
+		this.callIntervalMs = callIntervalMs;
 		this.sources = List.of(
 				new Source("KOSPI", null, () -> kisClient.fetchDomesticIndex("0001")),
 				new Source("NASDAQ", null, () -> kisClient.fetchOverseasIndex("COMP")),
@@ -73,6 +80,9 @@ public class AlexMarketService {
 	private List<QuoteResponse> readAll(Instant now) {
 		List<QuoteResponse> read = new ArrayList<>();
 		for (int i = 0; i < sources.size(); i++) {
+			if (i > 0) {
+				pause();
+			}
 			Source source = sources.get(i);
 			try {
 				KisQuote quote = source.read().get();
@@ -83,6 +93,17 @@ public class AlexMarketService {
 			}
 		}
 		return List.copyOf(read);
+	}
+
+	private void pause() {
+		if (callIntervalMs <= 0) {
+			return;
+		}
+		try {
+			Thread.sleep(callIntervalMs);
+		} catch (InterruptedException ie) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	static Session session(ZonedDateTime seoul) {
