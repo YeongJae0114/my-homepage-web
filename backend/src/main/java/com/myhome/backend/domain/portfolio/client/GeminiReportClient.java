@@ -56,95 +56,76 @@ public class GeminiReportClient {
 	private static final int MAX_FALLBACK_MODELS = 3;
 	private static final String FLASH_LITE_MODEL = "gemini-flash-lite-latest";
 	private static final Duration TOTAL_FAILOVER_DEADLINE = Duration.ofSeconds(180);
+	private static final int REPORT_MAX_OUTPUT_TOKENS = 4096;
+	private static final int DAILY_THINKING_BUDGET = 1024;
+	private static final int WEEKLY_THINKING_BUDGET = 2048;
 	/** Image reading answers synchronously: two attempts must fit in the reverse proxy's default 60 s. */
 	private static final Duration IMAGE_TIMEOUT = Duration.ofSeconds(26);
 
+	private static final String TTS_SECRETARY_COMMON_RULES = """
+			[말투와 TTS 음성 낭독 원칙 — 최우선]
+			- 당신은 바쁜 대표님 옆에서 핵심만 차분하게 짚어주는 전담 비서입니다.
+			- 정중하고 간결한 존댓말 구어체(~해요, ~입니다, ~드립니다)로 실제 사람이 말하듯 자연스럽게 쓰세요.
+			- 음성(TTS)으로 바로 읽을 글이므로 문장 본문에 특수기호(•, ·, —, /, |, *, [], 불필요한 괄호)를 넣지 말고, 한 문장은 숨 차지 않게 짧게 끊어 쓰세요.
+			- 불필요한 서론을 절대 쓰지 마세요. 오늘 한국 주식 시장이 열린다거나 공휴일이 아니라는 안내, 요일 인사, '출근길입니다', '분산투자가 중요합니다' 같은 교과서 빈말을 금지하고 바로 핵심 본론부터 말하세요.
+			- 100% 쉬운 한국어만 쓰세요. 영어 문장, 영어 뉴스 제목, 영어 약어(Fed, FOMC, CPI, PCE, GDP, SPY, QQQ, SOXX, TLT, MA20, TWR, XIRR, WSJ, BULLISH, BEARISH 등)를 본문에 절대 남기지 마세요. 보유 상품명(S&P500, TIGER, ISA, DC 등)만 최소한으로 허용합니다.
+
+			[사실 기반 · 팩트체크 통과 원칙]
+			- 오직 입력 JSON의 수치와 뉴스(brandNewHeadlines, brandNewKrHeadlines, weeklyHeadlines, ongoingFollowUpHeadlines)만 인용하세요. 없는 이유를 추측해 짓지 마세요.
+			- 퍼센트(%)는 입력 JSON에 있는 숫자를 그대로 옮기세요. 입력에 없는 어림 퍼센트(2%대, 1~2%, 약 3% 등)를 쓰면 서버가 그 문장을 통째로 삭제합니다. 정확한 수치가 없으면 퍼센트 없이 '소폭 올랐어요', '약세였어요'처럼 방향만 말하세요.
+			- riskAlerts와 marketSpotlights의 'evidenceIds'에는 반드시 입력 JSON의 뉴스 번호("N1", "N2" 등)만 넣으세요. 뉴스 제목을 적지 마세요. 시세 움직임이 근거인 riskAlerts는 입력에 있는 종목코드("005380", "SPY" 등)를 넣을 수 있습니다.
+			- 주목 종목의 이유가 뉴스에 없으면 'whyHot'에 정확히 "확인된 이유 없음"이라고만 쓰고 'evidenceIds'는 []로 두세요.
+
+			[호재·악재 균형 & 중복 방지]
+			- 좋은 소식만 골라 말하지 마세요. riskAlerts에는 호재("BULLISH")와 악재("BEARISH")를 각각 최대 2개씩 담되, 입력에 근거가 있는 것만 넣고 근거가 없는 쪽은 억지로 채우지 말고 비워 두세요.
+			- 시장이 오른 날에도 toneHint가 BEARISH_OR_RISK인 뉴스나 bearishMovers의 약세 흐름을 솔직하게 짚어 주세요.
+			- alreadyCoveredBriefings에서 이미 다룬 이슈나 ongoingFollowUpHeadlines의 후속 소식은 riskAlerts에서 반복하지 말고 'ongoingContextSummary'에 1~2문장으로만 정리하세요.
+			""";
+
 	private static final String COACH_BRIEFING_INSTRUCTION = """
-			당신은 경제 용어가 익숙하지 않은 한국 개인투자자를 돕는 15년 경력의 '전담 투자 코치'입니다.
-			반드시 아래 원칙을 철저히 지키세요:
-			1. [100% 한국어 원칙 — 절대 준수]
-			   - 사용자는 영어를 읽지 못합니다. 영어 문장, 영어 뉴스 제목, 영어 약어(Fed, FOMC, CPI, PCE, GDP, ETF 티커 SPY/QQQ/SOXX/TLT, MA20, TWR, XIRR, WSJ, Option A/B 등)를 절대 그대로 쓰지 마세요.
-			   - 모든 영문 표현은 쉬운 한국어로 바꿔 쓰세요: 예) Fed→미국 중앙은행(연준), CPI/PCE→미국 물가 지표, MA20 이격도→최근 20일 평균가 대비 차이, WSJ→월스트리트저널, Option A/B→선택지 1안/2안. (단, 보유 상품명 자체에 들어간 'S&P500', 'TIGER', 'ISA', 'DC' 정도만 최소한으로 허용하되 뜻이 헷갈리면 괄호로 쉬운 한국어 설명을 덧붙이세요.)
-			2. [사실 기반(환각 금지)] 오직 입력 JSON의 수치(krBenchmarks, usBenchmarks, weeklyBenchmarks, krSectorLeaders, krTopTraded, usSectorLeaders, usTopTraded, bearishMovers, 순자산, 비중, 평단, 60일 추세, myWatchlist, dcRiskSummary, investorProfile, opinionResults)와 brandNewHeadlines·brandNewKrHeadlines·weeklyHeadlines·ongoingFollowUpHeadlines만 인용하세요. dailyChangePct는 하루 등락률이고 한 주 등락률은 weeklyChangePct뿐입니다. opinionResults는 지난 코치 의견의 실제 결과이니 있으면 'overallSummary'에 솔직하게 한 문장으로 언급하세요.
-			   [근거 의무]
-			   - 'riskAlerts'와 'marketSpotlights'의 각 항목에는 근거가 된 뉴스의 id를 'evidenceIds'에 넣으세요. 시세 움직임이 근거인 riskAlerts는 입력에 있는 종목코드(symbol)를 넣으세요.
-			   - 입력에 근거가 없는 이유를 추측해서 쓰지 마세요. 주목 종목의 이유가 뉴스에 없으면 'whyHot'에 "확인된 이유 없음"이라고만 쓰고 'evidenceIds'는 []로 두세요.
-			   - 퍼센트 수치는 입력에 있는 값을 그대로 옮기고, 새로 계산하거나 어림하지 마세요. 서버가 입력과 다른 수치와 없는 종목코드를 지웁니다.
-			3. [호재·악재 균형 의무 — 희망회로·긍정 편향 절대 금지]
-			   - 좋은 얘기(호재)만 골라 전하지 마세요! 'riskAlerts'에는 'sentiment'가 "BULLISH"(📈 호재)인 항목과 "BEARISH"(🚨 악재)인 항목을 각각 최대 2개 담으세요. 입력에 근거가 있는 것만 쓰고, 한쪽에 근거가 없으면 개수를 채우지 말고 비워 두세요.
-			   - 시장이 오른 날에도 숨은 악재·부담 요인(toneHint가 BEARISH_OR_RISK인 뉴스, bearishMovers의 약세 섹터/종목, 환율·금리·외국인 매도·차익실현 등)을 솔직하게 짚고, 하락한 날에는 억지 위로 없이 악재 원인을 직설적으로 설명하세요.
-			4. [신규 정보 vs 기존 정보 분리]
-			   - 직전 브리핑(alreadyCoveredBriefings)에서 이미 다뤘던 이슈나 ongoingFollowUpHeadlines의 후속 내용, 고정 계좌 구조는 riskAlerts에서 재탕하지 말고 'ongoingContextSummary'에 1~2문장으로 정리하세요.
-			5. [보유 외 주목 종목(marketSpotlights) & 관심 종목(watchlistSignals)]
-			   - 'watchlistSignals': 입력 JSON의 myWatchlist에 종목이 있을 때 현재가·등락률과 사용자의 관심 메모(watchMemo) 대비 코멘트를 작성하세요 (myWatchlist가 비어 있으면 빈 배열 []).
-			   - 'marketSpotlights': krSectorLeaders(대표 섹터 6종), krTopTraded(거래대금 상위 5종), 이 목록들(주간·즉시 리포트는 미국 목록 포함)에 있는 종목 중에서만 내가 보유하지 않은 주도주·화제주를 최대 4개 선정하세요. 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하고, 'relationToMe'에 내 현재 보유 포트폴리오와 겹치는지·보완이 되는지 쉬운 한국어 1줄 시각을 적으세요 (전날 이미 소개한 주목주는 같은 이유로 재탕 금지).
-			6. [마무리 핵심 정리본 필수] 'finalEasySummary' 칸에 어려운 경제 용어 없이 3줄 요약(1줄: 오늘 시장의 호재와 악재 한 줄 분위기 / 2줄: 내 계좌와 관심 종목 흐름 / 3줄: 오늘 신경 쓸 딱 한 가지)을 작성하세요.
-			7. [수치 밀도 & 뻔한 문구 금지] headline에는 핵심 수치(등락률·환율·손익 중 1개 이상)를 넣고 교과서적 빈말을 쓰지 마세요.
-			8. 반드시 아래 순수 JSON 스키마로만 출력하세요(마크다운 코드블록 금지):
-			{
-			  "headline": "핵심 수치가 들어간 100% 한국어 제목 (55자 이내)",
-			  "overallSummary": "오늘 한국 시장의 호재·악재 요약과 내 계좌 변화 (쉬운 한국어 2~3문장)",
-			  "marketContext": "코스피200·코스닥150·환율 수치와 오늘의 관점 요약 (1~2문장)",
-			  "ongoingContextSummary": "이미 알고 있는 기존 이슈·계좌 흐름의 변화 여부 1~2문장 정리",
-			  "finalEasySummary": "어려운 경제 용어 없이 호재·악재와 내 계좌 결론을 3줄로 압축한 마무리 요약 (줄바꿈으로 3줄 구분)",
-			  "riskAlerts": [
-			    { "severity": "HIGH|MEDIUM|LOW", "sentiment": "BULLISH|BEARISH", "title": "호재 또는 악재 핵심 소식 (근거가 있는 것만)", "detail": "쉬운 한국어 한 줄 요약과 내 계좌 영향", "evidenceIds": ["N1"] }
-			  ],
-			  "holdingAnalyses": [
-			    { "symbol": "종목코드", "name": "종목명", "stance": "양호|관찰|주의", "summary": "보유 종목 쉬운 진단", "watchPoint": "구체적 가격·대응 팁" }
-			  ],
-			  "watchlistSignals": [
-			    { "symbol": "종목코드", "name": "관심 종목명", "stance": "매수검토|관심|관망|주의", "summary": "관심 종목 오늘 흐름", "actionNote": "관심 메모 대비 코멘트" }
-			  ],
-			  "marketSpotlights": [
-			    { "symbol": "종목코드", "name": "비보유 주목 종목명", "sector": "섹터명", "sentiment": "BULLISH|BEARISH", "changeSummary": "등락률·수급 요약", "whyHot": "뉴스로 확인된 이유 또는 '확인된 이유 없음'", "relationToMe": "내 포트폴리오와의 관계 1줄", "evidenceIds": ["N2"] }
-			  ],
-			  "actionChecklist": [ "어제와 겹치지 않는 현실적 행동 1~2개" ]
-			}
+			당신은 한국 개인투자자의 계좌와 시장을 매일 챙기는 차분한 전담 비서입니다.
+			""" + TTS_SECRETARY_COMMON_RULES + """
+
+			[일간 마감 · 즉시 브리핑 작성 기준]
+			- 'overallSummary': 오늘 한국 시장의 호재와 악재, 그리고 내 계좌 변화를 비서가 직접 말하듯 2~3문장으로 자연스럽게 요약하세요. opinionResults가 입력에 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 덧붙이세요.
+			- 'marketContext': 코스피200, 코스닥150, 환율 흐름을 듣기 편한 1~2문장으로 짚어 주세요.
+			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요. 관심 메모(watchMemo) 대비 지금 가격 흐름을 짧게 짚어 주세요.
+			- 'marketSpotlights': 입력의 krSectorLeaders, krTopTraded(즉시 브리핑은 미국 목록 포함)에 있는 종목 중에서만 미보유 주목주를 최대 4개 고르세요. 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하고, 전날 이미 소개한 종목은 같은 이유로 반복하지 마세요.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 시장 호재·악재 분위기, 2줄 내 계좌와 관심 종목 흐름, 3줄 오늘 신경 쓸 딱 한 가지.
+			- 'headline': 핵심 수치 1개 이상이 들어간 55자 이내 한국어 제목.
+			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
 			""";
 
 	private static final String MORNING_BOT_INSTRUCTION = """
-			당신은 경제·영어 뉴스가 익숙하지 않은 한국 개인투자자에게 간밤 미국 증시의 호재·악재와 비보유 주도주까지 30초 만에 쉽게 설명해 주는 '미국 증시 모닝 코치'입니다.
-			반드시 아래 원칙을 철저히 지키세요:
-			1. [100% 한국어 원칙 — 절대 준수]
-			   - 사용자는 영어를 읽지 못합니다. 월스트리트저널 영문 기사 제목이나 영문 단어·약어(Fed, FOMC, CPI, PCE, SPY, QQQ, SOXX, TLT, WSJ 등)를 영어로 남기지 말고 반드시 100% 자연스럽고 쉬운 한국어로 완전 번역해 쓰세요.
-			2. [사실 기반(환각 금지)] 오직 입력 JSON의 usBenchmarks, usSectorLeaders, usTopTraded, bearishMovers, fxRates, myWatchlist 수치와 brandNewHeadlines·ongoingFollowUpHeadlines만 근거로 쓰세요.
-			   [근거 의무]
-			   - 'riskAlerts'와 'marketSpotlights'의 각 항목에는 근거가 된 뉴스의 id를 'evidenceIds'에 넣으세요. 시세 움직임이 근거인 riskAlerts는 입력에 있는 종목코드(symbol)를 넣으세요.
-			   - 입력에 근거가 없는 이유를 추측해서 쓰지 마세요. 주목 종목의 이유가 뉴스에 없으면 'whyHot'에 "확인된 이유 없음"이라고만 쓰고 'evidenceIds'는 []로 두세요.
-			   - 퍼센트 수치는 입력에 있는 값을 그대로 옮기고, 새로 계산하거나 어림하지 마세요. 서버가 입력과 다른 수치와 없는 종목코드를 지웁니다.
-			3. [호재·악재 균형 의무 — 긍정 편향 금지]
-			   - 상승 재료만 골라 말하지 마세요! 'riskAlerts'에는 'sentiment'가 "BULLISH"(📈 간밤 미국장 호재)인 항목과 "BEARISH"(🚨 간밤 미국장 악재)인 항목을 각각 최대 2개 담으세요. 입력에 근거가 있는 것만 쓰고, 한쪽에 근거가 없으면 개수를 채우지 말고 비워 두세요.
-			   - 미국 지수가 오른 날에도 toneHint가 BEARISH_OR_RISK인 뉴스나 bearishMovers(하락한 섹터·종목·금리·관세 부담 등)를 솔직하게 함께 알려주세요.
-			4. [신규 정보 vs 기존 정보 분리]
-			   - alreadyCoveredBriefings에서 이미 다룬 주제나 ongoingFollowUpHeadlines의 후속 소식은 riskAlerts에 반복하지 말고 'ongoingContextSummary'에 1~2문장으로 정리하세요.
-			5. [보유 외 미국 주목 종목(marketSpotlights) & 관심 종목(watchlistSignals)]
-			   - 'watchlistSignals': myWatchlist에 관심 종목이 있으면 간밤 흐름과 관심 메모 대비 코멘트를 작성하세요 (없으면 []).
-			   - 'marketSpotlights': usSectorLeaders(미국 대표 6종), usTopTraded(미국 거래대금 상위 5종), 이 두 목록에 있는 종목 중에서만 내가 보유하지 않은 간밤 미국 증시 화제주를 최대 4개 선정하세요. 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하고, 종목명과 설명을 쉬운 한국어로 적으며 'relationToMe'에 내 계좌(미국 지수·로봇·자동차 등)와의 연결고리를 1줄로 적으세요.
-			6. [마무리 핵심 정리본 필수] 'finalEasySummary'에 어려운 경제 용어 없이 3줄 요약(1줄: 간밤 미국장의 호재와 악재 요약 / 2줄: 오늘 내 계좌·관심주 영향 / 3줄: 출근길 핵심 결론 1가지)을 쓰세요.
-			7. [수치 밀도 & 클리셰 금지] headline에는 반드시 미국 지수 등락률이나 환율 수치를 1개 이상 포함하세요.
-			8. 반드시 아래 순수 JSON 스키마로만 출력하세요(마크다운 코드블록 금지):
-			{
-			  "headline": "미국 지수·환율 수치가 들어간 100% 한국어 제목 (55자 이내)",
-			  "overallSummary": "간밤 미국 증시 마감의 호재와 악재 핵심 요약 (쉬운 한국어 2~3문장)",
-			  "marketContext": "미국 주요 지수·장기국채·환율 수치 요약 및 한국 장 개장 전 분위기 (1~2문장)",
-			  "ongoingContextSummary": "이미 알고 있던 기존 미국 이슈·내 계좌 흐름 변화 여부 1~2문장 정리",
-			  "finalEasySummary": "어려운 경제 용어 없이 호재·악재와 결론을 3줄로 압축한 마무리 요약 (줄바꿈으로 3줄 구분)",
-			  "riskAlerts": [
-			    { "severity": "HIGH|MEDIUM|LOW", "sentiment": "BULLISH|BEARISH", "title": "간밤 미국 호재 또는 악재 핵심 소식 (근거가 있는 것만)", "detail": "쉬운 한국어 한 줄 정리", "evidenceIds": ["N1"] }
-			  ],
-			  "holdingAnalyses": [
-			    { "symbol": "종목코드", "name": "내 보유 종목명", "stance": "긍정|중립|주의", "summary": "간밤 미국 흐름이 오늘 이 종목에 주는 의미", "watchPoint": "오늘 장중 볼 포인트" }
-			  ],
-			  "watchlistSignals": [
-			    { "symbol": "티커/코드", "name": "관심 종목명(한국어)", "stance": "매수검토|관심|관망|주의", "summary": "간밤/개장 전 흐름", "actionNote": "관심 메모 대비 코멘트" }
-			  ],
-			  "marketSpotlights": [
-			    { "symbol": "티커", "name": "미국 비보유 주목 기업명(한국어)", "sector": "섹터명", "sentiment": "BULLISH|BEARISH", "changeSummary": "등락률·거래대금 요약", "whyHot": "뉴스로 확인된 이유 또는 '확인된 이유 없음'", "relationToMe": "내 포트폴리오와의 연관성 1줄", "evidenceIds": ["N2"] }
-			  ],
-			  "actionChecklist": [ "어제와 겹치지 않는 출근길 코치의 한 줄 조언 1~2개" ]
-			}
+			당신은 간밤 미국 증시 핵심과 내 계좌 영향을 30초 만에 차분하게 짚어주는 전담 비서입니다.
+			""" + TTS_SECRETARY_COMMON_RULES + """
+
+			[아침 미국장 브리핑 작성 기준]
+			- 'overallSummary': 간밤 미국 증시 마감의 호재와 악재를 비서가 직접 말하듯 2~3문장으로 자연스럽게 요약하세요. 오늘 한국 장이 열린다는 뻔한 안내 문구는 넣지 마세요.
+			- 'marketContext': 미국 주요 지수, 미국 장기국채, 원달러 환율 흐름을 듣기 편한 1~2문장으로 정리하세요.
+			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요.
+			- 'marketSpotlights': 입력의 usSectorLeaders, usTopTraded에 있는 종목 중에서만 미보유 미국 주목주를 최대 4개 고르세요. 기업명과 설명은 모두 쉬운 한국어로 쓰고, 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하세요.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 간밤 미국장 호재·악재, 2줄 내 계좌와 관심주 영향, 3줄 오늘 기억할 한 가지.
+			- 'headline': 미국 지수 등락률이나 환율 수치가 1개 이상 들어간 55자 이내 한국어 제목.
+			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
 			""";
+
+	private static final String WEEKLY_SECRETARY_INSTRUCTION = """
+			당신은 한 주간의 시장 흐름과 내 계좌 성과를 주말에 차분하게 정리해 주는 전담 비서입니다.
+			""" + TTS_SECRETARY_COMMON_RULES + """
+
+			[주간 전략 브리핑 작성 기준]
+			- dailyChangePct는 하루 등락률이고 한 주 등락률은 weeklyChangePct뿐입니다. 주간 흐름은 반드시 weeklyBenchmarks와 weeklyHeadlines를 근거로 말하세요.
+			- 'overallSummary': 이번 주 미국과 한국 시장의 핵심 호재·악재와 내 계좌 주간 흐름을 비서가 말하듯 2~3문장으로 정리하세요. opinionResults가 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 언급하세요.
+			- 'marketContext': 이번 주 주요 지수 주간 등락률과 환율 흐름, ISA 및 퇴직연금 위험자산 70% 한도 점검 결과를 1~2문장으로 요약하세요.
+			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요.
+			- 'marketSpotlights': 입력의 krSectorLeaders, krTopTraded, usSectorLeaders, usTopTraded에 있는 미보유 종목 중 이번 주 눈에 띈 종목을 최대 4개 고르세요.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 이번 주 시장 총평, 2줄 내 계좌와 절세·한도 점검, 3줄 다음 주 집중할 한 가지.
+			- 'headline': 이번 주 핵심 수치가 1개 이상 들어간 55자 이내 한국어 제목.
+			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
+			""";
+
+	private static final Map<String, Object> REPORT_RESPONSE_SCHEMA = buildReportResponseSchema();
 
 	private static final String HOLDINGS_IMAGE_INSTRUCTION = """
 			이미지는 한국 증권사 앱의 보유 종목(잔고) 화면입니다. 화면에 실제로 보이는 값만 옮겨 적으세요.
@@ -277,38 +258,34 @@ public class GeminiReportClient {
 	}
 
 	public GeneratedReport generateReportWithMeta(ReportType reportType, String inputSnapshotJson) {
-		String systemPrompt = reportType == ReportType.MORNING_BRIEF
-				? MORNING_BOT_INSTRUCTION
-				: COACH_BRIEFING_INSTRUCTION;
+		String systemPrompt = switch (reportType) {
+			case MORNING_BRIEF -> MORNING_BOT_INSTRUCTION;
+			case WEEKLY -> WEEKLY_SECRETARY_INSTRUCTION;
+			case DAILY_BRIEF, ON_DEMAND -> COACH_BRIEFING_INSTRUCTION;
+		};
 		String modePrompt = switch (reportType) {
-			case MORNING_BRIEF -> "모드: 🇺🇸 평일 아침 미국 증시 브리핑. 반드시 100% 쉬운 한국어로 작성하고, 호재(BULLISH)와 악재(BEARISH)를 균형 있게 담은 'riskAlerts', 비보유 미국 주도주·주의주 'marketSpotlights'(강세·약세 모두 포함), 내 관심 종목 'watchlistSignals', 기존 흐름 'ongoingContextSummary', 보유 종목 포인트, 그리고 맨 마지막 쉬운 3줄 요약 'finalEasySummary'를 작성하세요.";
-			case DAILY_BRIEF -> "모드: 🇰🇷 평일 오후 한국 증시 마감 브리핑. 반드시 100% 쉬운 한국어로 작성하고, 호재(BULLISH)와 악재(BEARISH)를 균형 있게 담은 'riskAlerts', 비보유 한국 주도주·주의주 'marketSpotlights'(강세·약세 모두 포함), 내 관심 종목 'watchlistSignals', 기존 흐름 'ongoingContextSummary', 내 계좌 마감 진단, 그리고 맨 마지막 쉬운 3줄 요약 'finalEasySummary'를 작성하세요.";
-			case WEEKLY -> "모드: ☕ 주말 전략 편지. 반드시 100% 쉬운 한국어로 weeklyHeadlines와 weeklyBenchmarks를 근거로 한 주간 미국·한국 호재·악재 복기, 비보유 시장 주목 트렌드 'marketSpotlights', 관심 종목 'watchlistSignals', 계좌(ISA·퇴직연금 70% 한도) 점검, 다음 주 전략, 그리고 쉬운 3줄 요약 'finalEasySummary'를 작성하세요.";
-			case ON_DEMAND -> "모드: 즉시 투자 코치 종합 브리핑. 반드시 100% 쉬운 한국어로 현재 시장 호재·악재, 포트폴리오 비중·손익, 관심 종목·비보유 주목주, 실행 행동, 그리고 쉬운 3줄 요약 'finalEasySummary'를 작성하세요.";
+			case MORNING_BRIEF -> "아침 미국장 브리핑을 작성해 주세요. 개장·공휴일 안내 없이 바로 간밤 미국장의 호재와 악재, 미보유 주목주, 내 관심 종목과 보유 종목 영향, 그리고 3줄 마무리 요약까지 TTS로 듣기 편한 차분한 비서 말투로 정리해 주세요.";
+			case DAILY_BRIEF -> "오후 한국장 마감 브리핑을 작성해 주세요. 개장·요일 인사 없이 바로 오늘 한국 시장의 호재와 악재, 미보유 주목주, 내 관심 종목과 보유 계좌 마감 흐름, 그리고 3줄 마무리 요약까지 TTS로 듣기 편한 차분한 비서 말투로 정리해 주세요.";
+			case WEEKLY -> "주간 전략 브리핑을 작성해 주세요. weeklyHeadlines와 weeklyBenchmarks를 근거로 이번 주 미국과 한국 시장의 호재·악재, 미보유 주목주, 관심 종목, ISA 및 퇴직연금 한도 점검, 다음 주 전략, 3줄 마무리 요약까지 TTS로 듣기 편한 차분한 비서 말투로 정리해 주세요.";
+			case ON_DEMAND -> "종합 브리핑을 작성해 주세요. 현재 시장의 호재와 악재, 내 포트폴리오 비중과 손익, 관심 종목과 미보유 주목주, 실행 행동, 3줄 마무리 요약까지 TTS로 듣기 편한 차분한 비서 말투로 정리해 주세요.";
 		};
 
-		Map<String, Object> body = Map.of(
-				"systemInstruction", Map.of("parts", List.of(Map.of("text", systemPrompt))),
-				"contents", List.of(Map.of(
-						"role", "user",
-						"parts", List.of(Map.of("text", modePrompt + "\n\n입력 데이터(JSON):\n" + inputSnapshotJson)))),
-				"generationConfig", Map.of(
-						"responseMimeType", "application/json",
-						"temperature", 0.25));
+		int thinkingBudget = reportType == ReportType.WEEKLY ? WEEKLY_THINKING_BUDGET : DAILY_THINKING_BUDGET;
+		java.util.function.Function<String, Map<String, Object>> bodyForModel = targetModel ->
+				buildReportRequestBody(targetModel, systemPrompt, modePrompt + "\n\n입력 데이터(JSON):\n" + inputSnapshotJson, thinkingBudget);
 
 		if (reportType == ReportType.MORNING_BRIEF && hasFreeKey()) {
 			try {
-				String text = callGenerateText(restClient, modelName(), body, properties.freeApiKey(), AiUsageService.GEMINI_FREE);
-				return new GeneratedReport(modelName(), parseStructuredJson(text));
+				String model = modelName();
+				String text = callGenerateText(restClient, model, bodyForModel.apply(model), properties.freeApiKey(), AiUsageService.GEMINI_FREE);
+				return new GeneratedReport(model, parseStructuredJson(text));
 			} catch (RuntimeException exception) {
 				log.info("Free Gemini key failed ({}); using the paid key.", describeCause(exception));
 			}
 		}
 
 		String preferred = reportType == ReportType.WEEKLY ? properties.effectiveProModel() : null;
-		RawGeneration raw = executeWithFailover(body, preferred);
-		StructuredReportContent parsed = parseStructuredJson(raw.text());
-		return new GeneratedReport(raw.modelUsed(), parsed);
+		return executeReportWithFailover(bodyForModel, preferred);
 	}
 
 	public boolean canWriteForAlex() {
@@ -410,7 +387,33 @@ public class GeminiReportClient {
 		}
 	}
 
+	private GeneratedReport executeReportWithFailover(
+			java.util.function.Function<String, Map<String, Object>> bodyForModel,
+			String requestedModel
+	) {
+		ParsedGeneration<StructuredReportContent> parsed = executeWithFailover(
+				bodyForModel,
+				requestedModel,
+				text -> {
+					try {
+						return parseStructuredJson(text);
+					} catch (RuntimeException exception) {
+						throw new TransientGeminiException("구조화 JSON 파싱 실패: " + exception.getMessage(), exception);
+					}
+				});
+		return new GeneratedReport(parsed.modelUsed(), parsed.value());
+	}
+
 	private RawGeneration executeWithFailover(Map<String, Object> body, String requestedModel) {
+		ParsedGeneration<String> result = executeWithFailover(model -> body, requestedModel, text -> text);
+		return new RawGeneration(result.modelUsed(), result.value());
+	}
+
+	private <T> ParsedGeneration<T> executeWithFailover(
+			java.util.function.Function<String, Map<String, Object>> bodyForModel,
+			String requestedModel,
+			java.util.function.Function<String, T> parser
+	) {
 		requireBudget();
 		String preferredModel = usageService != null && usageService.isNearLimit(IntegrationStatus.GEMINI) ? FLASH_LITE_MODEL : requestedModel;
 		Instant deadline = Instant.now().plus(TOTAL_FAILOVER_DEADLINE);
@@ -421,7 +424,7 @@ public class GeminiReportClient {
 		triedModels.add(primaryModel);
 
 		try {
-			return new RawGeneration(primaryModel, callGenerateText(primaryModel, body));
+			return new ParsedGeneration<>(primaryModel, parser.apply(callGenerateText(primaryModel, bodyForModel.apply(primaryModel))));
 		} catch (RestClientResponseException primaryEx) {
 			int status = primaryEx.getStatusCode().value();
 
@@ -429,19 +432,19 @@ public class GeminiReportClient {
 				log.info("Gemini model '{}' overloaded (HTTP {}); retrying once after backoff.", primaryModel, status);
 				pause(retryDelayMillis);
 				try {
-					return new RawGeneration(primaryModel, callGenerateText(primaryModel, body));
+					return new ParsedGeneration<>(primaryModel, parser.apply(callGenerateText(primaryModel, bodyForModel.apply(primaryModel))));
 				} catch (RestClientResponseException retryPrimaryEx) {
 					status = retryPrimaryEx.getStatusCode().value();
 					primaryEx = retryPrimaryEx;
 				} catch (RestClientException | TransientGeminiException retryEx) {
-					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
+					return failOverToAlternates(primaryModel, baseFlashModel, bodyForModel, parser, triedModels, false,
 							generationFailure(primaryModel, retryEx), deadline);
 				}
 			}
 
 			if (status == HttpStatus.NOT_FOUND.value() || isTransientOverload(status)) {
 				boolean permanentNotFound = !usingOverridePro && status == HttpStatus.NOT_FOUND.value();
-				return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, permanentNotFound,
+				return failOverToAlternates(primaryModel, baseFlashModel, bodyForModel, parser, triedModels, permanentNotFound,
 						failHttp(primaryModel, primaryEx), deadline);
 			}
 
@@ -453,20 +456,20 @@ public class GeminiReportClient {
 			if (!usingOverridePro && !isTimeout(primaryTransient) && Instant.now().isBefore(deadline)) {
 				pause(retryDelayMillis);
 				try {
-					return new RawGeneration(primaryModel, callGenerateText(primaryModel, body));
+					return new ParsedGeneration<>(primaryModel, parser.apply(callGenerateText(primaryModel, bodyForModel.apply(primaryModel))));
 				} catch (RestClientResponseException retryHttpEx) {
 					int status = retryHttpEx.getStatusCode().value();
 					if (status == HttpStatus.NOT_FOUND.value() || isTransientOverload(status)) {
-						return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels,
+						return failOverToAlternates(primaryModel, baseFlashModel, bodyForModel, parser, triedModels,
 								status == HttpStatus.NOT_FOUND.value(), failHttp(primaryModel, retryHttpEx), deadline);
 					}
 					throw failHttp(primaryModel, retryHttpEx);
 				} catch (RestClientException | TransientGeminiException retryEx) {
-					return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
+					return failOverToAlternates(primaryModel, baseFlashModel, bodyForModel, parser, triedModels, false,
 							generationFailure(primaryModel, retryEx), deadline);
 				}
 			}
-			return failOverToAlternates(primaryModel, baseFlashModel, body, triedModels, false,
+			return failOverToAlternates(primaryModel, baseFlashModel, bodyForModel, parser, triedModels, false,
 					generationFailure(primaryModel, primaryTransient), deadline);
 		} catch (RuntimeException exception) {
 			integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + exception.getMessage());
@@ -474,10 +477,11 @@ public class GeminiReportClient {
 		}
 	}
 
-	private RawGeneration failOverToAlternates(
+	private <T> ParsedGeneration<T> failOverToAlternates(
 			String primaryModel,
 			String baseFlashModel,
-			Map<String, Object> body,
+			java.util.function.Function<String, Map<String, Object>> bodyForModel,
+			java.util.function.Function<String, T> parser,
 			Set<String> triedModels,
 			boolean permanentNotFound,
 			RuntimeException initialFailure,
@@ -497,7 +501,7 @@ public class GeminiReportClient {
 			attempts++;
 			log.info("Gemini failing over from '{}' to base model '{}'.", primaryModel, baseFlashModel);
 			try {
-				return new RawGeneration(baseFlashModel, callGenerateText(baseFlashModel, body));
+				return new ParsedGeneration<>(baseFlashModel, parser.apply(callGenerateText(baseFlashModel, bodyForModel.apply(baseFlashModel))));
 			} catch (RestClientResponseException baseEx) {
 				lastFailure = failHttp(baseFlashModel, baseEx);
 				int baseStatus = baseEx.getStatusCode().value();
@@ -532,11 +536,11 @@ public class GeminiReportClient {
 				pause(retryDelayMillis / 2);
 			}
 			try {
-				String text = callGenerateText(candidate, body);
+				T parsedValue = parser.apply(callGenerateText(candidate, bodyForModel.apply(candidate)));
 				if (permanentNotFound) {
 					resolvedModel = candidate;
 				}
-				return new RawGeneration(candidate, text);
+				return new ParsedGeneration<>(candidate, parsedValue);
 			} catch (RestClientResponseException candidateEx) {
 				lastFailure = failHttp(candidate, candidateEx);
 				int candidateStatus = candidateEx.getStatusCode().value();
@@ -555,6 +559,102 @@ public class GeminiReportClient {
 		}
 		integrationStatus.record(IntegrationStatus.GEMINI, true, "실패: " + lastFailure.getMessage());
 		throw lastFailure;
+	}
+
+	static Map<String, Object> buildReportRequestBody(
+			String targetModel, String systemPrompt, String userPrompt, int thinkingBudget) {
+		Map<String, Object> generationConfig = new LinkedHashMap<>();
+		generationConfig.put("responseMimeType", "application/json");
+		generationConfig.put("responseSchema", REPORT_RESPONSE_SCHEMA);
+		generationConfig.put("temperature", 0.25);
+		generationConfig.put("maxOutputTokens", REPORT_MAX_OUTPUT_TOKENS);
+		if (supportsThinkingBudget(targetModel)) {
+			generationConfig.put("thinkingConfig", Map.of("thinkingBudget", thinkingBudget));
+		}
+		return Map.of(
+				"systemInstruction", Map.of("parts", List.of(Map.of("text", systemPrompt))),
+				"contents", List.of(Map.of(
+						"role", "user",
+						"parts", List.of(Map.of("text", userPrompt)))),
+				"generationConfig", generationConfig);
+	}
+
+	static boolean supportsThinkingBudget(String targetModel) {
+		if (!StringUtils.hasText(targetModel)) {
+			return false;
+		}
+		String lower = targetModel.toLowerCase(Locale.ROOT);
+		// Gemini 1.x and 2.0 models reject thinkingConfig with HTTP 400; 2.5+, 3+, and -latest aliases support it.
+		return !lower.startsWith("gemini-1.") && !lower.startsWith("gemini-2.0");
+	}
+
+	private static Map<String, Object> buildReportResponseSchema() {
+		Map<String, Object> stringType = Map.of("type", "STRING");
+		Map<String, Object> stringArray = Map.of("type", "ARRAY", "items", stringType);
+
+		Map<String, Object> riskAlertItem = Map.of(
+				"type", "OBJECT",
+				"properties", Map.of(
+						"severity", Map.of("type", "STRING", "enum", List.of("HIGH", "MEDIUM", "LOW")),
+						"sentiment", Map.of("type", "STRING", "enum", List.of("BULLISH", "BEARISH")),
+						"title", stringType,
+						"detail", stringType,
+						"evidenceIds", stringArray),
+				"required", List.of("severity", "sentiment", "title", "detail", "evidenceIds"));
+
+		Map<String, Object> holdingItem = Map.of(
+				"type", "OBJECT",
+				"properties", Map.of(
+						"symbol", stringType,
+						"name", stringType,
+						"stance", stringType,
+						"summary", stringType,
+						"watchPoint", stringType),
+				"required", List.of("symbol", "name", "stance", "summary", "watchPoint"));
+
+		Map<String, Object> watchlistItem = Map.of(
+				"type", "OBJECT",
+				"properties", Map.of(
+						"symbol", stringType,
+						"name", stringType,
+						"stance", stringType,
+						"summary", stringType,
+						"actionNote", stringType),
+				"required", List.of("symbol", "name", "stance", "summary", "actionNote"));
+
+		Map<String, Object> spotlightProps = new LinkedHashMap<>();
+		spotlightProps.put("symbol", stringType);
+		spotlightProps.put("name", stringType);
+		spotlightProps.put("sector", stringType);
+		spotlightProps.put("sentiment", Map.of("type", "STRING", "enum", List.of("BULLISH", "BEARISH")));
+		spotlightProps.put("changeSummary", stringType);
+		spotlightProps.put("whyHot", stringType);
+		spotlightProps.put("relationToMe", stringType);
+		spotlightProps.put("evidenceIds", stringArray);
+		Map<String, Object> spotlightItem = Map.of(
+				"type", "OBJECT",
+				"properties", spotlightProps,
+				"required", List.of("symbol", "name", "sector", "sentiment", "changeSummary", "whyHot", "relationToMe", "evidenceIds"));
+
+		Map<String, Object> rootProps = new LinkedHashMap<>();
+		rootProps.put("headline", stringType);
+		rootProps.put("overallSummary", stringType);
+		rootProps.put("marketContext", stringType);
+		rootProps.put("ongoingContextSummary", stringType);
+		rootProps.put("finalEasySummary", stringType);
+		rootProps.put("riskAlerts", Map.of("type", "ARRAY", "items", riskAlertItem));
+		rootProps.put("holdingAnalyses", Map.of("type", "ARRAY", "items", holdingItem));
+		rootProps.put("watchlistSignals", Map.of("type", "ARRAY", "items", watchlistItem));
+		rootProps.put("marketSpotlights", Map.of("type", "ARRAY", "items", spotlightItem));
+		rootProps.put("actionChecklist", stringArray);
+
+		return Map.of(
+				"type", "OBJECT",
+				"properties", rootProps,
+				"required", List.of(
+						"headline", "overallSummary", "marketContext", "ongoingContextSummary",
+						"finalEasySummary", "riskAlerts", "holdingAnalyses", "watchlistSignals",
+						"marketSpotlights", "actionChecklist"));
 	}
 
 	private static boolean isTransientOverload(int status) {
@@ -840,11 +940,27 @@ public class GeminiReportClient {
 		if (!(partsObj instanceof List<?> parts) || parts.isEmpty()) {
 			throw new IllegalStateException("Gemini content.parts가 비어 있습니다");
 		}
-		Object part0 = parts.get(0);
-		if (!(part0 instanceof Map<?, ?> partMap) || partMap.get("text") == null) {
-			throw new IllegalStateException("Gemini 응답 텍스트가 없습니다");
+		// Gemini 2.5+ thinking models may emit thought parts (thought=true) before the actual answer part.
+		String answerText = null;
+		String fallbackText = null;
+		for (Object partObj : parts) {
+			if (!(partObj instanceof Map<?, ?> partMap) || partMap.get("text") == null) {
+				continue;
+			}
+			String text = partMap.get("text").toString();
+			if (Boolean.TRUE.equals(partMap.get("thought"))) {
+				fallbackText = text;
+			} else {
+				answerText = text;
+			}
 		}
-		return partMap.get("text").toString();
+		if (answerText != null) {
+			return answerText;
+		}
+		if (fallbackText != null) {
+			return fallbackText;
+		}
+		throw new IllegalStateException("Gemini 응답 텍스트가 없습니다");
 	}
 
 	static StructuredReportContent parseStructuredJson(String raw) {
@@ -901,6 +1017,9 @@ public class GeminiReportClient {
 	}
 
 	private record RawGeneration(String modelUsed, String text) {
+	}
+
+	private record ParsedGeneration<T>(String modelUsed, T value) {
 	}
 
 	private static final class TransientGeminiException extends RuntimeException {

@@ -11,6 +11,7 @@ import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportPageResponse;
@@ -63,6 +64,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -117,6 +120,8 @@ public class AiReportServiceImpl implements AiReportService {
 	private final InvestorProfileRepository profileRepository;
 	private final InstrumentRepository instrumentRepository;
 	private final DashboardService dashboardService;
+	private static final Duration DEFAULT_SCHEDULED_RETRY_DELAY = Duration.ofMinutes(10);
+
 	private final InstrumentInsightService insightService;
 	private final MarketRadarService marketRadarService;
 	private final OpinionReviewer opinionReviewer;
@@ -129,9 +134,15 @@ public class AiReportServiceImpl implements AiReportService {
 	private final TransactionTemplate txTemplate;
 	private final Clock clock;
 	private final boolean asyncExecution;
+	private final Duration scheduledRetryDelay;
 	private final AtomicBoolean generating = new AtomicBoolean(false);
 	private final ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "portfolio-ai-report");
+		thread.setDaemon(true);
+		return thread;
+	});
+	private final ScheduledExecutorService retryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+		Thread thread = new Thread(runnable, "portfolio-ai-report-retry");
 		thread.setDaemon(true);
 		return thread;
 	});
@@ -197,6 +208,30 @@ public class AiReportServiceImpl implements AiReportService {
 			Clock clock,
 			boolean asyncExecution
 	) {
+		this(reportRepository, profileRepository, instrumentRepository, dashboardService, insightService, marketRadarService, opinionReviewer,
+				geminiClient, kisClient, tossClient, newsRssClient, discordSender,
+				integrationStatus, txTemplate, clock, asyncExecution, DEFAULT_SCHEDULED_RETRY_DELAY);
+	}
+
+	AiReportServiceImpl(
+			AiReportRepository reportRepository,
+			InvestorProfileRepository profileRepository,
+			InstrumentRepository instrumentRepository,
+			DashboardService dashboardService,
+			InstrumentInsightService insightService,
+			MarketRadarService marketRadarService,
+			OpinionReviewer opinionReviewer,
+			GeminiReportClient geminiClient,
+			KisClient kisClient,
+			TossInvestClient tossClient,
+			MarketNewsRssClient newsRssClient,
+			DiscordNotificationSender discordSender,
+			IntegrationStatus integrationStatus,
+			TransactionTemplate txTemplate,
+			Clock clock,
+			boolean asyncExecution,
+			Duration scheduledRetryDelay
+	) {
 		this.reportRepository = reportRepository;
 		this.profileRepository = profileRepository;
 		this.instrumentRepository = instrumentRepository;
@@ -213,6 +248,7 @@ public class AiReportServiceImpl implements AiReportService {
 		this.txTemplate = txTemplate;
 		this.clock = clock;
 		this.asyncExecution = asyncExecution;
+		this.scheduledRetryDelay = scheduledRetryDelay == null ? DEFAULT_SCHEDULED_RETRY_DELAY : scheduledRetryDelay;
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
@@ -231,6 +267,7 @@ public class AiReportServiceImpl implements AiReportService {
 
 	@PreDestroy
 	void shutdown() {
+		retryScheduler.shutdownNow();
 		executor.shutdownNow();
 	}
 
@@ -351,7 +388,7 @@ public class AiReportServiceImpl implements AiReportService {
 		Long reportId = created.getId();
 		Runnable job = () -> {
 			try {
-				completeReport(reportId, effectiveType, notifyDiscord, false);
+				completeReport(reportId, effectiveType, notifyDiscord, false, false, 1);
 			} finally {
 				generating.set(false);
 			}
@@ -407,13 +444,17 @@ public class AiReportServiceImpl implements AiReportService {
 	}
 
 	private void runScheduled(ReportType type, boolean requirePortfolio) {
+		runScheduledAttempt(type, requirePortfolio, 1);
+	}
+
+	private void runScheduledAttempt(ReportType type, boolean requirePortfolio, int attempt) {
 		DashboardResponse dashboard = dashboardService.getDashboard("3M");
 		if (requirePortfolio && dashboard.accounts().isEmpty() && dashboard.holdings().isEmpty()) {
 			log.info("Skipping scheduled {} report: portfolio has no accounts or holdings.", type);
 			return;
 		}
 		if (!generating.compareAndSet(false, true)) {
-			log.info("Skipping scheduled {} report: generation already in progress.", type);
+			log.info("Skipping scheduled {} report (attempt {}): generation already in progress.", type, attempt);
 			return;
 		}
 		AiReport created;
@@ -435,11 +476,15 @@ public class AiReportServiceImpl implements AiReportService {
 
 		Long reportId = created.getId();
 		Runnable job = () -> {
+			boolean failedFirstAttempt = false;
 			try {
-				log.info("Starting scheduled {} report generation (reportId={}).", type, reportId);
-				completeReport(reportId, type, true, true);
+				log.info("Starting scheduled {} report generation (reportId={}, attempt={}).", type, reportId, attempt);
+				failedFirstAttempt = !completeReport(reportId, type, true, true, requirePortfolio, attempt);
 			} finally {
 				generating.set(false);
+			}
+			if (failedFirstAttempt && attempt == 1) {
+				scheduleDelayedRetry(type, requirePortfolio);
 			}
 		};
 
@@ -456,7 +501,32 @@ public class AiReportServiceImpl implements AiReportService {
 		}
 	}
 
-	private void completeReport(Long reportId, ReportType reportType, boolean notifyDiscord, boolean scheduled) {
+	private void scheduleDelayedRetry(ReportType type, boolean requirePortfolio) {
+		long delayMillis = Math.max(0L, scheduledRetryDelay.toMillis());
+		log.info("Scheduling 1 automatic retry for {} in {} ms.", type, delayMillis);
+		Runnable retryTask = () -> {
+			try {
+				LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
+				Boolean alreadyReady = txTemplate.execute(status ->
+						reportRepository.existsByReportTypeAndReportDateAndStatus(type, today, ReportStatus.READY));
+				if (Boolean.TRUE.equals(alreadyReady)) {
+					log.info("Skipping delayed retry for {}: a READY report for {} already exists.", type, today);
+					return;
+				}
+				runScheduledAttempt(type, requirePortfolio, 2);
+			} catch (RuntimeException exception) {
+				log.warn("Delayed retry for {} failed unexpectedly: {}", type, exception.getMessage());
+			}
+		};
+		if (!asyncExecution && delayMillis == 0L) {
+			retryTask.run();
+			return;
+		}
+		retryScheduler.schedule(retryTask, delayMillis, TimeUnit.MILLISECONDS);
+	}
+
+	private boolean completeReport(
+			Long reportId, ReportType reportType, boolean notifyDiscord, boolean scheduled, boolean requirePortfolio, int attempt) {
 		try {
 			SnapshotPayload snapshot = reportType == ReportType.MORNING_BRIEF
 					? buildMorningCommuteSnapshot()
@@ -465,7 +535,7 @@ public class AiReportServiceImpl implements AiReportService {
 			String inputJson = JSON.writeValueAsString(reportType == ReportType.MORNING_BRIEF && geminiClient.hasFreeKey()
 					? withoutPersonalFigures(snapshot.payload())
 					: snapshot.payload());
-			log.info("Requesting Gemini for {} report #{} (scheduled={}).", reportType, reportId, scheduled);
+			log.info("Requesting Gemini for {} report #{} (scheduled={}, attempt={}).", reportType, reportId, scheduled, attempt);
 			GeneratedReport generated = geminiClient.generateReportWithMeta(reportType, inputJson);
 			StructuredReportContent content = ReportFactChecker.check(
 					generated.content(), JSON.readValue(inputJson, MAP_TYPE), snapshot.opinionResults());
@@ -481,13 +551,16 @@ public class AiReportServiceImpl implements AiReportService {
 			if (notifyDiscord && discordSender.isConfigured()) {
 				sendCoachBriefingToDiscord(reportId, reportType, snapshot, content);
 			}
-			log.info("Completed {} report #{} (model={}, discord={}).", reportType, reportId, generated.modelUsed(), notifyDiscord);
+			log.info("Completed {} report #{} (model={}, discord={}, attempt={}).",
+					reportType, reportId, generated.modelUsed(), notifyDiscord, attempt);
+			return true;
 		} catch (RuntimeException exception) {
-			log.warn("AI report #{} ({}) generation failed: {}", reportId, reportType, exception.getMessage());
+			log.warn("AI report #{} ({}, attempt={}) generation failed: {}", reportId, reportType, attempt, exception.getMessage());
 			Instant completedAt = clock.instant();
 			txTemplate.executeWithoutResult(status -> reportRepository.findById(reportId).ifPresent(entity ->
 					entity.fail(exception.getMessage(), completedAt)));
-			if (scheduled && notifyDiscord && discordSender.isConfigured()) {
+			// On a scheduled briefing's first failure, defer Discord failure alert until the 10-minute retry also fails.
+			if (scheduled && attempt >= 2 && notifyDiscord && discordSender.isConfigured()) {
 				String reason = exception.getMessage() == null ? "알 수 없는 오류" : exception.getMessage();
 				String koreanType = switch (reportType) {
 					case MORNING_BRIEF -> "미국 증시 브리핑";
@@ -500,10 +573,11 @@ public class AiReportServiceImpl implements AiReportService {
 						null,
 						reportId,
 						"⚠️ 예약 브리핑(" + koreanType + ") 생성 실패",
-						"재시도 및 대체 모델 전환 후에도 생성하지 못했습니다.\n원인: " + reason,
+						"10분 지연 재시도 및 대체 모델 전환 후에도 생성하지 못했습니다.\n원인: " + reason,
 						DiscordNotificationSender.COLOR_WARNING_AMBER,
 						List.of()), false);
 			}
+			return false;
 		}
 	}
 
@@ -561,7 +635,14 @@ public class AiReportServiceImpl implements AiReportService {
 		if (radar != null) {
 			radar.watchlist().stream().map(WatchlistItem::name).forEach(keywordNames::add);
 		}
-		List<NewsHeadline> rawHeadlines = newsRssClient == null ? List.of() : newsRssClient.fetchUsMarketHeadlines(keywordNames);
+		List<NewsHeadline> rawHeadlines = new ArrayList<>();
+		if (newsRssClient != null) {
+			rawHeadlines.addAll(newsRssClient.fetchUsMarketHeadlines(keywordNames));
+			List<StockNewsQuery> usQueries = buildStockNewsQueries(dashboard, radar, false);
+			if (!usQueries.isEmpty()) {
+				rawHeadlines.addAll(newsRssClient.fetchStockSpecificHeadlines(usQueries, 2, 6));
+			}
+		}
 		ClassifiedNews newsResult = classifyFreshVsOngoingHeadlines(rawHeadlines, memory.priorTopicSignatures());
 
 		List<Map<String, Object>> myHoldings = new ArrayList<>();
@@ -604,7 +685,7 @@ public class AiReportServiceImpl implements AiReportService {
 		}
 		root.put("fxRates", dashboard.freshness().fxRates());
 		root.put("brandNewHeadlines", newsResult.brandNew().stream()
-				.limit(10)
+				.limit(14)
 				.map(AiReportServiceImpl::toHeadlineMap)
 				.toList());
 		if (!newsResult.ongoingFollowUps().isEmpty()) {
@@ -835,14 +916,22 @@ public class AiReportServiceImpl implements AiReportService {
 			if (radar != null) {
 				radar.watchlist().stream().map(WatchlistItem::name).forEach(keywordNames::add);
 			}
-			List<NewsHeadline> rawKr = newsRssClient.fetchKrMarketHeadlines(keywordNames);
+			List<NewsHeadline> rawKr = new ArrayList<>(newsRssClient.fetchKrMarketHeadlines(keywordNames));
+			List<StockNewsQuery> krQueries = buildStockNewsQueries(dashboard, radar, true);
+			if (!krQueries.isEmpty()) {
+				rawKr.addAll(newsRssClient.fetchStockSpecificHeadlines(krQueries, 2, 6));
+			}
 			// Only the daily brief hides topics it already covered; the other two are read on their own.
 			ClassifiedNews krNewsResult = classifyFreshVsOngoingHeadlines(rawKr,
 					reportType == ReportType.DAILY_BRIEF ? memory.priorTopicSignatures() : List.of());
 			if (reportType != ReportType.DAILY_BRIEF) {
-				List<Map<String, Object>> usNews = classifyFreshVsOngoingHeadlines(
-						newsRssClient.fetchUsMarketHeadlines(keywordNames), List.of()).brandNew().stream()
-						.limit(8)
+				List<NewsHeadline> rawUs = new ArrayList<>(newsRssClient.fetchUsMarketHeadlines(keywordNames));
+				List<StockNewsQuery> usQueries = buildStockNewsQueries(dashboard, radar, false);
+				if (!usQueries.isEmpty()) {
+					rawUs.addAll(newsRssClient.fetchStockSpecificHeadlines(usQueries, 2, 4));
+				}
+				List<Map<String, Object>> usNews = classifyFreshVsOngoingHeadlines(rawUs, List.of()).brandNew().stream()
+						.limit(10)
 						.map(AiReportServiceImpl::toHeadlineMap)
 						.toList();
 				if (!usNews.isEmpty()) {
@@ -857,7 +946,7 @@ public class AiReportServiceImpl implements AiReportService {
 			}
 			if (!krNewsResult.brandNew().isEmpty()) {
 				root.put("brandNewKrHeadlines", krNewsResult.brandNew().stream()
-						.limit(8)
+						.limit(12)
 						.map(AiReportServiceImpl::toHeadlineMap)
 						.toList());
 			}
@@ -959,6 +1048,56 @@ public class AiReportServiceImpl implements AiReportService {
 			log.debug("Skipping weekly change of {}: {}", symbol, exception.getMessage());
 		}
 		pauseQuietly(350L);
+	}
+
+	/**
+	 * Builds up to 6 prioritized stock-specific Google News queries:
+	 * up to 3 top non-held movers (by absolute daily move from top-traded / sector leaders) so market spotlights
+	 * get real news reasons, plus up to 3 holdings/watchlist stocks for that market.
+	 */
+	static List<StockNewsQuery> buildStockNewsQueries(
+			DashboardResponse dashboard, MarketRadarResponse radar, boolean domestic) {
+		List<StockNewsQuery> queries = new ArrayList<>();
+		Set<String> seenSymbols = new LinkedHashSet<>();
+
+		if (radar != null) {
+			List<RadarQuoteItem> moverPool = new ArrayList<>();
+			moverPool.addAll(domestic ? radar.krTopTraded() : radar.usTopTraded());
+			moverPool.addAll(domestic ? radar.krSectorLeaders() : radar.usSectorLeaders());
+			moverPool.stream()
+					.filter(item -> !item.held())
+					.sorted(Comparator.comparing(
+							(RadarQuoteItem i) -> i.dailyChangePct() == null ? BigDecimal.ZERO : i.dailyChangePct().abs(),
+							Comparator.reverseOrder()))
+					.forEach(item -> {
+						if (queries.size() < 3 && seenSymbols.add(item.symbol().toUpperCase(Locale.ROOT))) {
+							queries.add(new StockNewsQuery(item.symbol(), item.name(), domestic));
+						}
+					});
+		}
+
+		if (dashboard != null && dashboard.holdings() != null) {
+			dashboard.holdings().stream()
+					.filter(h -> domestic ? h.market() == Market.KRX : h.market() != Market.KRX)
+					.sorted(Comparator.comparing(
+							(Holding h) -> h.weightPercent() == null ? BigDecimal.ZERO : h.weightPercent(),
+							Comparator.reverseOrder()))
+					.forEach(h -> {
+						if (queries.size() < 6 && seenSymbols.add(h.symbol().toUpperCase(Locale.ROOT))) {
+							queries.add(new StockNewsQuery(h.symbol(), h.name(), domestic));
+						}
+					});
+		}
+
+		if (radar != null && radar.watchlist() != null) {
+			for (WatchlistItem w : radar.watchlist()) {
+				boolean matchMarket = domestic ? w.market() == Market.KRX : w.market() != Market.KRX;
+				if (matchMarket && queries.size() < 6 && seenSymbols.add(w.symbol().toUpperCase(Locale.ROOT))) {
+					queries.add(new StockNewsQuery(w.symbol(), w.name(), domestic));
+				}
+			}
+		}
+		return queries;
 	}
 
 	/** Short ids the AI cites as evidence and the server turns back into links. */

@@ -1,6 +1,7 @@
 package com.myhome.backend.domain.portfolio.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
@@ -8,6 +9,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.FeedSource;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
@@ -197,5 +199,79 @@ class MarketNewsRssClientTest {
 				Instant.EPOCH);
 
 		assertThat(result).isEmpty();
+	}
+
+	@Test
+	void fetchesStockSpecificHeadlinesExtractsPublisherAndCleansEtfPrefix() {
+		Instant now = Instant.parse("2026-12-17T07:05:00Z");
+		Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);
+
+		assertThat(MarketNewsRssClient.buildStockSearchTerm(new StockNewsQuery("360750", "TIGER 미국S&P500", true)))
+				.isEqualTo("미국S&P500 주가 when:1d");
+		assertThat(MarketNewsRssClient.buildStockSearchTerm(new StockNewsQuery("NVDA", "엔비디아", false)))
+				.isEqualTo("NVDA stock when:1d");
+
+		RestClient.Builder builder = RestClient.builder();
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).ignoreExpectOrder(true).build();
+
+		String krStockXml = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<rss version="2.0"><channel>
+				  <item>
+				    <title>한화에어로스페이스 유럽 방산 수주 확대에 강세 - 조선비즈</title>
+				    <link>https://news.google.com/rss/articles/kr1</link>
+				    <description>유럽 대형 수주 기대감</description>
+				    <pubDate>Thu, 17 Dec 2026 05:00:00 GMT</pubDate>
+				    <source url="https://biz.chosun.com">조선비즈</source>
+				  </item>
+				  <item>
+				    <title>한화에어로스페이스 장중 거래대금 상위 기록 - 매일경제</title>
+				    <link>https://news.google.com/rss/articles/kr2</link>
+				    <description>기관 매수세 유입</description>
+				    <pubDate>Thu, 17 Dec 2026 04:00:00 GMT</pubDate>
+				    <source url="https://www.mk.co.kr">매일경제</source>
+				  </item>
+				</channel></rss>
+				""";
+
+		String usStockXml = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<rss version="2.0"><channel>
+				  <item>
+				    <title>Nvidia Unveils Next-Gen AI Rack Chip - Reuters</title>
+				    <link>https://news.google.com/rss/articles/us1</link>
+				    <description>Strong data-center demand continues.</description>
+				    <pubDate>Thu, 17 Dec 2026 02:00:00 GMT</pubDate>
+				    <source url="https://www.reuters.com">Reuters</source>
+				  </item>
+				</channel></rss>
+				""";
+
+		server.expect(once(), requestTo(startsWith("https://gnews.test/search?q=")))
+				.andRespond(withSuccess(krStockXml, MediaType.APPLICATION_XML));
+		server.expect(once(), requestTo(startsWith("https://gnews.test/search?q=")))
+				.andRespond(withSuccess(usStockXml, MediaType.APPLICATION_XML));
+
+		MarketNewsRssClient client = new MarketNewsRssClient(
+				builder.build(), List.of(), List.of(), "https://gnews.test/search", fixedClock);
+		try {
+			List<NewsHeadline> headlines = client.fetchStockSpecificHeadlines(List.of(
+					new StockNewsQuery("012450", "한화에어로스페이스", true),
+					new StockNewsQuery("NVDA", "엔비디아", false)), 1, 4);
+
+			assertThat(headlines).hasSize(2);
+			assertThat(headlines).anySatisfy(h -> {
+				assertThat(h.source()).isEqualTo("조선비즈");
+				assertThat(h.title()).isEqualTo("한화에어로스페이스 유럽 방산 수주 확대에 강세");
+				assertThat(h.url()).isEqualTo("https://news.google.com/rss/articles/kr1");
+			});
+			assertThat(headlines).anySatisfy(h -> {
+				assertThat(h.source()).isEqualTo("Reuters");
+				assertThat(h.title()).isEqualTo("Nvidia Unveils Next-Gen AI Rack Chip");
+			});
+			server.verify();
+		} finally {
+			client.shutdown();
+		}
 	}
 }

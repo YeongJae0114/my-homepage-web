@@ -498,6 +498,58 @@ class TossGeminiDiscordClientsTest {
 		server.verify();
 	}
 
+	@Test
+	void geminiReportRequestIncludesResponseSchemaAndThinkingBudgetOnlyForSupportedModels() {
+		Map<String, Object> flash25 = GeminiReportClient.buildReportRequestBody("gemini-2.5-flash", "sys", "user", 1024);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> flash25Config = (Map<String, Object>) flash25.get("generationConfig");
+		assertThat(flash25Config).containsKeys("responseSchema", "maxOutputTokens", "thinkingConfig");
+		assertThat(flash25Config.get("thinkingConfig")).isEqualTo(Map.of("thinkingBudget", 1024));
+
+		Map<String, Object> flash20 = GeminiReportClient.buildReportRequestBody("gemini-2.0-flash", "sys", "user", 1024);
+		@SuppressWarnings("unchecked")
+		Map<String, Object> flash20Config = (Map<String, Object>) flash20.get("generationConfig");
+		assertThat(flash20Config).containsKey("responseSchema");
+		assertThat(flash20Config).doesNotContainKey("thinkingConfig");
+	}
+
+	@Test
+	void geminiFailsOverOnTruncatedStructuredJsonAndSkipsThoughtParts() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		String primary = "https://gemini.test/v1beta/models/gemini-flash-latest:generateContent";
+		// Attempt 1 & retry return truncated/invalid structured JSON -> must fail over to discovered alternate model!
+		server.expect(once(), requestTo(primary))
+				.andRespond(withSuccess("""
+						{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\\"headline\\":\\"잘린 응답"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo(primary))
+				.andRespond(withSuccess("""
+						{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\\"headline\\":\\"여전히 잘림"}]}}]}""",
+						MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models"))
+				.andRespond(withSuccess("""
+						{"models":[{"name":"models/gemini-flash-lite-latest","supportedGenerationMethods":["generateContent"]}]}""",
+						MediaType.APPLICATION_JSON));
+		// Alternate model returns a thinking part (thought=true) followed by the real JSON answer part
+		server.expect(once(), requestTo("https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent"))
+				.andRespond(withSuccess("""
+						{"candidates":[{"content":{"parts":[
+						  {"thought":true,"text":"내부 추론 메모"},
+						  {"text":"{\\"headline\\":\\"대체 모델 정상 파싱\\",\\"overallSummary\\":\\"간밤 미국장 핵심만 짚어드릴게요.\\"}"}
+						]}}]}""", MediaType.APPLICATION_JSON));
+
+		GeminiReportClient client = new GeminiReportClient(
+				PortfolioProperties.Gemini.of("https://gemini.test", "gemini-secret-key", "gemini-flash-latest", Duration.ofSeconds(10)),
+				builder.build(), new IntegrationStatus(), 0L);
+
+		GeminiReportClient.GeneratedReport generated = client.generateReportWithMeta(ReportType.DAILY_BRIEF, "{}");
+		assertThat(generated.modelUsed()).isEqualTo("gemini-flash-lite-latest");
+		assertThat(generated.content().headline()).isEqualTo("대체 모델 정상 파싱");
+		assertThat(generated.content().overallSummary()).isEqualTo("간밤 미국장 핵심만 짚어드릴게요.");
+		server.verify();
+	}
+
 	private static final class InMemoryStore implements KisTokenStore {
 		private final Map<String, CachedToken> map = new HashMap<>();
 

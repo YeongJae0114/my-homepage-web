@@ -472,4 +472,65 @@ class AiReportQualityAndDeduplicationTest {
 		assertThat((List<Map<String, Object>>) weekly.get("weeklyBenchmarks")).singleElement()
 				.satisfies(row -> assertThat(row.get("weeklyChangePct")).isEqualTo(new BigDecimal("2.00")));
 	}
+
+	@Test
+	void scheduledBriefingRetriesOnceAfterFailureAndAlertsDiscordOnlyIfRetryAlsoFails() {
+		// Wednesday 2026-12-16 07:45 KST (non-holiday US session)
+		Instant now = Instant.parse("2026-12-15T22:45:00Z");
+		AiReportRepository reports = mock(AiReportRepository.class);
+		List<AiReport> savedReports = new ArrayList<>();
+		when(reports.save(any(AiReport.class))).thenAnswer(inv -> {
+			AiReport entity = inv.getArgument(0);
+			ReflectionTestUtils.setField(entity, "id", (long) (savedReports.size() + 1));
+			savedReports.add(entity);
+			return entity;
+		});
+		when(reports.findById(any())).thenAnswer(inv -> {
+			Long id = inv.getArgument(0);
+			return savedReports.stream().filter(r -> id.equals(r.getId())).findFirst();
+		});
+		when(reports.findTop20ByOrderByCreatedAtDesc()).thenReturn(List.of());
+		when(reports.existsByReportTypeAndReportDateAndStatus(any(), any(), eq(ReportStatus.READY))).thenReturn(false);
+
+		DashboardService dashboard = mock(DashboardService.class);
+		DashboardResponse emptyDashboard = new DashboardResponse(
+				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
+				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
+				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
+				new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
+		when(dashboard.getDashboard(anyString())).thenReturn(emptyDashboard);
+		when(dashboard.getDashboard(anyString(), anyString())).thenReturn(emptyDashboard);
+
+		GeminiReportClient gemini = mock(GeminiReportClient.class);
+		when(gemini.isConfigured()).thenReturn(true);
+		when(gemini.modelName()).thenReturn("gemini-flash-latest");
+		when(gemini.generateReportWithMeta(eq(ReportType.MORNING_BRIEF), anyString()))
+				.thenThrow(new IllegalStateException("Gemini 503 overload"));
+
+		DiscordNotificationSender discord = mock(DiscordNotificationSender.class);
+		when(discord.isConfigured()).thenReturn(true);
+
+		TransactionTemplate tx = new TransactionTemplate() {
+			@Override
+			public <T> T execute(TransactionCallback<T> action) {
+				return action.doInTransaction(mock(TransactionStatus.class));
+			}
+		};
+
+		AiReportServiceImpl service = new AiReportServiceImpl(
+				reports, mock(InvestorProfileRepository.class), mock(InstrumentRepository.class),
+				dashboard, mock(InstrumentInsightService.class), null, null, gemini,
+				mock(KisClient.class), mock(TossInvestClient.class), mock(MarketNewsRssClient.class), discord,
+				new IntegrationStatus(), tx, Clock.fixed(now, ZoneOffset.UTC), false, java.time.Duration.ZERO);
+		try {
+			service.generateScheduledMorningBrief();
+			// Attempt 1 failed -> retried once automatically -> attempt 2 also failed -> Discord failure alert sent ONCE
+			assertThat(savedReports).hasSize(2);
+			assertThat(savedReports).allSatisfy(r -> assertThat(r.getStatus()).isEqualTo(ReportStatus.FAILED));
+			verify(gemini, times(2)).generateReportWithMeta(eq(ReportType.MORNING_BRIEF), anyString());
+			verify(discord, times(1)).send(any(DiscordEmbedMessage.class), eq(false));
+		} finally {
+			service.shutdown();
+		}
+	}
 }
