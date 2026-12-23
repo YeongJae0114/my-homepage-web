@@ -20,4 +20,12 @@ class AlexCounter {
 				.params(amount, name, amount, limit)
 				.update() == 1;
 	}
+
+	int current(String name) {
+		return jdbcClient.sql("select used from alex_counters where name = ?")
+				.param(name)
+				.query(Integer.class)
+				.optional()
+				.orElse(0);
+	}
 }

@@ -4,6 +4,8 @@ import com.myhome.backend.domain.alex.AlexAskService.AskRequest;
 import com.myhome.backend.domain.alex.AlexAskService.AskResponse;
 import com.myhome.backend.domain.alex.AlexBriefingService.BriefingResponse;
 import com.myhome.backend.domain.alex.AlexMarketService.MarketResponse;
+import com.myhome.backend.domain.alex.AlexVoiceService.UpdateVoiceSettingsRequest;
+import com.myhome.backend.domain.alex.AlexVoiceService.VoiceSettingsResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -12,6 +14,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -44,12 +47,22 @@ public class AlexController {
 	public record SpeechRequest(@NotBlank @Size(max = 600) String text) {
 	}
 
-	/** MP3, or 204 when the phone has to use its own voice. */
+	/** WAV (Gemini TTS) or MP3 (Cloud TTS), or 204 when disabled / no key so the phone uses its own voice. */
 	@PostMapping("/speech")
 	public ResponseEntity<byte[]> speech(@Valid @RequestBody SpeechRequest request) {
-		return voiceService.speak(request.text())
-				.map(audio -> ResponseEntity.ok().contentType(MediaType.valueOf("audio/mpeg")).body(audio))
+		return voiceService.synthesize(request.text())
+				.map(audio -> ResponseEntity.ok().contentType(MediaType.parseMediaType(audio.contentType())).body(audio.bytes()))
 				.orElseGet(() -> ResponseEntity.noContent().build());
+	}
+
+	@GetMapping("/voice-settings")
+	public VoiceSettingsResponse voiceSettings() {
+		return voiceService.getSettings();
+	}
+
+	@PutMapping("/voice-settings")
+	public VoiceSettingsResponse updateVoiceSettings(@Valid @RequestBody UpdateVoiceSettingsRequest request) {
+		return voiceService.updateSettings(request);
 	}
 
 	@GetMapping("/market")

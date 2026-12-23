@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -41,6 +42,20 @@ class AlexSecurityTest {
 		mockMvc.perform(get("/api/alex/briefing")).andExpect(status().isUnauthorized());
 		mockMvc.perform(post("/api/alex/ask")).andExpect(status().isUnauthorized());
 		mockMvc.perform(post("/api/alex/speech")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/alex/voice-settings")).andExpect(status().isUnauthorized());
+		mockMvc.perform(put("/api/alex/voice-settings")).andExpect(status().isUnauthorized());
+		mockMvc.perform(get("/api/alex/voice-settings").header("Authorization", TOKEN))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.enabled").value(true))
+				.andExpect(jsonPath("$.provider").value("GEMINI_TTS"))
+				.andExpect(jsonPath("$.voiceName").value("Kore"));
+		mockMvc.perform(put("/api/alex/voice-settings").header("Authorization", TOKEN)
+						.contentType("application/json")
+						.content("{\"enabled\":false,\"provider\":\"CLOUD_TTS\",\"voiceName\":\"Charon\",\"speakingRate\":1.05}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.enabled").value(false))
+				.andExpect(jsonPath("$.provider").value("CLOUD_TTS"))
+				.andExpect(jsonPath("$.voiceName").value("Charon"));
 		// Without a Google key the phone is told to use its own voice; without a question there is nothing to answer.
 		mockMvc.perform(post("/api/alex/speech").header("Authorization", TOKEN).contentType("application/json").content("{\"text\":\"안녕\"}"))
 				.andExpect(status().isNoContent());

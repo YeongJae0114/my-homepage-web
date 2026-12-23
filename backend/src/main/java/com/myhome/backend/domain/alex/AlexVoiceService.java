@@ -1,45 +1,160 @@
 package com.myhome.backend.domain.alex;
 
 import com.myhome.backend.config.AlexProperties;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-/** Alex's voice, from Google Cloud Text-to-Speech. Whenever it is missing the phone speaks with its own. */
+/**
+ * Alex's voice synthesis with app-configurable settings (stored in alex_voice_settings):
+ * - GEMINI_TTS (default): Google AI Studio Gemini TTS (gemini-2.5-flash-preview-tts), returns WAV
+ * - CLOUD_TTS: Google Cloud Text-to-Speech (Chirp 3 HD), returns MP3
+ * Whenever disabled, unconfigured, over monthly cap, or Google fails, returns empty so the phone uses its own voice.
+ */
 @Slf4j
 @Service
 public class AlexVoiceService {
 
-	/** Google gives a million characters of this kind of voice a month for free; stop well before. */
+	/** Google gives a million characters / generous budget a month; stop well before. */
 	static final int MONTHLY_CHARACTERS = 900_000;
-	private static final String VOICE = "ko-KR-Chirp3-HD-Kore";
-	private static final Duration TIMEOUT = Duration.ofSeconds(10);
+	static final String DEFAULT_VOICE = "Kore";
+	static final String DEFAULT_STYLE_PROMPT = "차분하고 정중한 전담 비서 톤으로 자연스럽게 읽어 주세요.";
+	static final BigDecimal DEFAULT_SPEAKING_RATE = new BigDecimal("1.00");
 
-	private record Speech(String audioContent) {
+	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+	private static final String GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+	private static final Duration TIMEOUT = Duration.ofSeconds(15);
+	private static final int DEFAULT_PCM_SAMPLE_RATE = 24_000;
+	private static final Pattern RATE_PATTERN = Pattern.compile("rate=(\\d+)");
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	public enum TtsProvider {
+		GEMINI_TTS,
+		CLOUD_TTS
+	}
+
+	public record VoiceOption(String name, String label) {
+	}
+
+	public static final List<VoiceOption> AVAILABLE_VOICES = List.of(
+			new VoiceOption("Kore", "Kore (차분한 여성)"),
+			new VoiceOption("Aoede", "Aoede (부드러운 여성)"),
+			new VoiceOption("Charon", "Charon (차분한 남성)"),
+			new VoiceOption("Fenrir", "Fenrir (묵직한 남성)"),
+			new VoiceOption("Puck", "Puck (밝은 톤)"));
+
+	public record SynthesizedAudio(byte[] bytes, String contentType) {
+	}
+
+	public record VoiceSettingsResponse(
+			boolean enabled,
+			TtsProvider provider,
+			String voiceName,
+			String stylePrompt,
+			BigDecimal speakingRate,
+			boolean keyConfigured,
+			int monthlyUsedChars,
+			int monthlyLimitChars,
+			List<VoiceOption> availableVoices
+	) {
+	}
+
+	public record UpdateVoiceSettingsRequest(
+			@NotNull Boolean enabled,
+			@NotNull TtsProvider provider,
+			@Size(max = 60) String voiceName,
+			@Size(max = 200) String stylePrompt,
+			@DecimalMin("0.75") @DecimalMax("1.35") BigDecimal speakingRate
+	) {
+	}
+
+	private record StoredSettings(
+			boolean enabled,
+			TtsProvider provider,
+			String voiceName,
+			String stylePrompt,
+			BigDecimal speakingRate
+	) {
+		static StoredSettings defaults() {
+			return new StoredSettings(true, TtsProvider.GEMINI_TTS, DEFAULT_VOICE, DEFAULT_STYLE_PROMPT, DEFAULT_SPEAKING_RATE);
+		}
+	}
+
+	private record CloudSpeech(String audioContent) {
 	}
 
 	private final AlexProperties properties;
 	private final AlexCounter counter;
-	private final RestClient restClient;
+	private final JdbcClient jdbcClient;
+	private final RestClient geminiRestClient;
+	private final RestClient cloudRestClient;
+	private final TtsProvider defaultProvider;
 
 	@Autowired
-	public AlexVoiceService(AlexProperties properties, AlexCounter counter) {
-		this(properties, counter, RestClient.builder().requestFactory(requestFactory()).baseUrl("https://texttospeech.googleapis.com").build());
+	public AlexVoiceService(AlexProperties properties, AlexCounter counter, JdbcClient jdbcClient) {
+		this(properties, counter, jdbcClient,
+				RestClient.builder().requestFactory(requestFactory()).baseUrl("https://generativelanguage.googleapis.com").build(),
+				RestClient.builder().requestFactory(requestFactory()).baseUrl("https://texttospeech.googleapis.com").build(),
+				TtsProvider.GEMINI_TTS);
 	}
 
-	AlexVoiceService(AlexProperties properties, AlexCounter counter, RestClient restClient) {
+	/** Backwards-compatible package-private constructor for legacy Cloud TTS unit tests. */
+	AlexVoiceService(AlexProperties properties, AlexCounter counter, RestClient cloudRestClient) {
+		this(properties, counter, null, cloudRestClient, cloudRestClient, TtsProvider.CLOUD_TTS);
+	}
+
+	AlexVoiceService(
+			AlexProperties properties,
+			AlexCounter counter,
+			JdbcClient jdbcClient,
+			RestClient geminiRestClient,
+			RestClient cloudRestClient
+	) {
+		this(properties, counter, jdbcClient, geminiRestClient, cloudRestClient, TtsProvider.GEMINI_TTS);
+	}
+
+	private AlexVoiceService(
+			AlexProperties properties,
+			AlexCounter counter,
+			JdbcClient jdbcClient,
+			RestClient geminiRestClient,
+			RestClient cloudRestClient,
+			TtsProvider defaultProvider
+	) {
 		this.properties = properties;
 		this.counter = counter;
-		this.restClient = restClient;
+		this.jdbcClient = jdbcClient;
+		this.geminiRestClient = geminiRestClient;
+		this.cloudRestClient = cloudRestClient;
+		this.defaultProvider = defaultProvider;
 	}
 
 	private static SimpleClientHttpRequestFactory requestFactory() {
@@ -49,24 +164,224 @@ public class AlexVoiceService {
 		return factory;
 	}
 
-	/** MP3, or empty when there is no key, the month is used up or Google does not answer. */
+	public VoiceSettingsResponse getSettings() {
+		StoredSettings stored = loadSettings();
+		return toResponse(stored);
+	}
+
+	public VoiceSettingsResponse updateSettings(UpdateVoiceSettingsRequest request) {
+		boolean enabled = Boolean.TRUE.equals(request.enabled());
+		TtsProvider provider = request.provider() == null ? TtsProvider.GEMINI_TTS : request.provider();
+		String voiceName = StringUtils.hasText(request.voiceName()) ? request.voiceName().trim() : DEFAULT_VOICE;
+		String stylePrompt = StringUtils.hasText(request.stylePrompt()) ? request.stylePrompt().trim() : null;
+		BigDecimal speakingRate = request.speakingRate() == null ? DEFAULT_SPEAKING_RATE : request.speakingRate();
+
+		OffsetDateTime now = OffsetDateTime.now(SEOUL);
+		int updated = jdbcClient.sql("""
+				update alex_voice_settings
+				set enabled = ?, provider = ?, voice_name = ?, style_prompt = ?, speaking_rate = ?, updated_at = ?
+				where id = 1
+				""")
+				.params(enabled, provider.name(), voiceName, stylePrompt, speakingRate, now)
+				.update();
+		if (updated == 0) {
+			jdbcClient.sql("""
+					insert into alex_voice_settings (id, enabled, provider, voice_name, style_prompt, speaking_rate, updated_at)
+					values (1, ?, ?, ?, ?, ?, ?)
+					""")
+					.params(enabled, provider.name(), voiceName, stylePrompt, speakingRate, now)
+					.update();
+		}
+		return toResponse(new StoredSettings(enabled, provider, voiceName, stylePrompt, speakingRate));
+	}
+
+	/** Convenience wrapper returning raw audio bytes. */
 	public Optional<byte[]> speak(String text) {
-		if (!StringUtils.hasText(properties.ttsApiKey())
-				|| !counter.take("speech:" + YearMonth.now(ZoneId.of("Asia/Seoul")), text.length(), MONTHLY_CHARACTERS)) {
+		return synthesize(text).map(SynthesizedAudio::bytes);
+	}
+
+	/** Audio bytes + MIME type, or empty when disabled, unconfigured, over monthly cap, or Google fails. */
+	public Optional<SynthesizedAudio> synthesize(String text) {
+		if (!StringUtils.hasText(text) || !StringUtils.hasText(properties.ttsApiKey())) {
 			return Optional.empty();
 		}
+		StoredSettings settings = loadSettings();
+		if (!settings.enabled()) {
+			return Optional.empty();
+		}
+		if (!counter.take(monthlyCounterKey(), text.length(), MONTHLY_CHARACTERS)) {
+			return Optional.empty();
+		}
+		return switch (settings.provider()) {
+			case GEMINI_TTS -> synthesizeWithGemini(text, settings);
+			case CLOUD_TTS -> synthesizeWithCloudTts(text, settings);
+		};
+	}
+
+	private Optional<SynthesizedAudio> synthesizeWithGemini(String text, StoredSettings settings) {
 		try {
-			Speech speech = restClient.post().uri("/v1/text:synthesize")
+			String prompt = StringUtils.hasText(settings.stylePrompt())
+					? settings.stylePrompt() + "\n\n" + text
+					: text;
+			Map<String, Object> body = Map.of(
+					"contents", List.of(Map.of(
+							"role", "user",
+							"parts", List.of(Map.of("text", prompt)))),
+					"generationConfig", Map.of(
+							"responseModalities", List.of("AUDIO"),
+							"speechConfig", Map.of(
+									"voiceConfig", Map.of(
+											"prebuiltVoiceConfig", Map.of("voiceName", settings.voiceName())))));
+
+			String raw = geminiRestClient.post()
+					.uri("/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent")
+					.header("x-goog-api-key", properties.ttsApiKey().trim())
+					.contentType(MediaType.APPLICATION_JSON)
+					.accept(MediaType.APPLICATION_JSON)
+					.body(body)
+					.retrieve()
+					.body(String.class);
+
+			JsonNode root = JSON.readTree(raw == null ? "{}" : raw);
+			JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+			for (JsonNode part : parts) {
+				JsonNode inline = part.path("inlineData");
+				String base64 = inline.path("data").asString("");
+				if (!StringUtils.hasText(base64)) {
+					continue;
+				}
+				String mimeType = inline.path("mimeType").asString("audio/L16;rate=24000");
+				byte[] decoded = Base64.getDecoder().decode(base64);
+				String lowerMime = mimeType.toLowerCase(Locale.ROOT);
+				if (lowerMime.startsWith("audio/l16") || lowerMime.startsWith("audio/pcm")) {
+					int sampleRate = parseSampleRate(mimeType);
+					return Optional.of(new SynthesizedAudio(wrapPcmAsWav(decoded, sampleRate), "audio/wav"));
+				}
+				return Optional.of(new SynthesizedAudio(decoded, mimeType));
+			}
+			log.warn("Gemini TTS returned no inline audio data for Alex.");
+			return Optional.empty();
+		} catch (RuntimeException exception) {
+			log.warn("Gemini TTS did not speak for Alex: {}", exception.getMessage());
+			return Optional.empty();
+		}
+	}
+
+	private Optional<SynthesizedAudio> synthesizeWithCloudTts(String text, StoredSettings settings) {
+		try {
+			String cloudVoice = settings.voiceName().startsWith("ko-KR-")
+					? settings.voiceName()
+					: "ko-KR-Chirp3-HD-" + settings.voiceName();
+			Map<String, Object> audioConfig = new LinkedHashMap<>();
+			audioConfig.put("audioEncoding", "MP3");
+			if (settings.speakingRate() != null) {
+				audioConfig.put("speakingRate", settings.speakingRate().doubleValue());
+			}
+			CloudSpeech speech = cloudRestClient.post()
+					.uri("/v1/text:synthesize")
 					.header("X-Goog-Api-Key", properties.ttsApiKey().trim())
 					.body(Map.of(
 							"input", Map.of("text", text),
-							"voice", Map.of("languageCode", "ko-KR", "name", VOICE),
-							"audioConfig", Map.of("audioEncoding", "MP3")))
-					.retrieve().body(Speech.class);
-			return Optional.ofNullable(speech).map(Speech::audioContent).map(Base64.getDecoder()::decode);
+							"voice", Map.of("languageCode", "ko-KR", "name", cloudVoice),
+							"audioConfig", audioConfig))
+					.retrieve()
+					.body(CloudSpeech.class);
+			return Optional.ofNullable(speech)
+					.map(CloudSpeech::audioContent)
+					.map(Base64.getDecoder()::decode)
+					.map(bytes -> new SynthesizedAudio(bytes, "audio/mpeg"));
 		} catch (RuntimeException exception) {
-			log.warn("Google did not speak for Alex: {}", exception.getMessage());
+			log.warn("Google Cloud TTS did not speak for Alex: {}", exception.getMessage());
 			return Optional.empty();
 		}
+	}
+
+	private StoredSettings loadSettings() {
+		if (jdbcClient == null) {
+			return new StoredSettings(true, defaultProvider, DEFAULT_VOICE, DEFAULT_STYLE_PROMPT, DEFAULT_SPEAKING_RATE);
+		}
+		return jdbcClient.sql("select enabled, provider, voice_name, style_prompt, speaking_rate from alex_voice_settings where id = 1")
+				.query((rs, rowNum) -> {
+					TtsProvider provider;
+					try {
+						provider = TtsProvider.valueOf(rs.getString("provider"));
+					} catch (IllegalArgumentException ignored) {
+						provider = TtsProvider.GEMINI_TTS;
+					}
+					String voice = rs.getString("voice_name");
+					BigDecimal rate = rs.getBigDecimal("speaking_rate");
+					return new StoredSettings(
+							rs.getBoolean("enabled"),
+							provider,
+							StringUtils.hasText(voice) ? voice : DEFAULT_VOICE,
+							rs.getString("style_prompt"),
+							rate == null ? DEFAULT_SPEAKING_RATE : rate);
+				})
+				.optional()
+				.orElseGet(StoredSettings::defaults);
+	}
+
+	private VoiceSettingsResponse toResponse(StoredSettings stored) {
+		return new VoiceSettingsResponse(
+				stored.enabled(),
+				stored.provider(),
+				stored.voiceName(),
+				stored.stylePrompt(),
+				stored.speakingRate(),
+				StringUtils.hasText(properties.ttsApiKey()),
+				counter.current(monthlyCounterKey()),
+				MONTHLY_CHARACTERS,
+				AVAILABLE_VOICES);
+	}
+
+	private static String monthlyCounterKey() {
+		return "speech:" + YearMonth.now(SEOUL);
+	}
+
+	static int parseSampleRate(String mimeType) {
+		if (!StringUtils.hasText(mimeType)) {
+			return DEFAULT_PCM_SAMPLE_RATE;
+		}
+		Matcher matcher = RATE_PATTERN.matcher(mimeType);
+		if (matcher.find()) {
+			try {
+				int rate = Integer.parseInt(matcher.group(1));
+				if (rate >= 8_000 && rate <= 96_000) {
+					return rate;
+				}
+			} catch (NumberFormatException ignored) {
+			}
+		}
+		return DEFAULT_PCM_SAMPLE_RATE;
+	}
+
+	/** Wraps raw 16-bit signed little-endian mono PCM into a standard 44-byte RIFF/WAVE container. */
+	static byte[] wrapPcmAsWav(byte[] pcmData, int sampleRate) {
+		int numChannels = 1;
+		int bitsPerSample = 16;
+		int byteRate = sampleRate * numChannels * bitsPerSample / 8;
+		int blockAlign = numChannels * bitsPerSample / 8;
+		int dataSize = pcmData.length;
+		int chunkSize = 36 + dataSize;
+
+		ByteBuffer header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+		header.put("RIFF".getBytes(StandardCharsets.US_ASCII));
+		header.putInt(chunkSize);
+		header.put("WAVE".getBytes(StandardCharsets.US_ASCII));
+		header.put("fmt ".getBytes(StandardCharsets.US_ASCII));
+		header.putInt(16); // PCM subchunk size
+		header.putShort((short) 1); // PCM format
+		header.putShort((short) numChannels);
+		header.putInt(sampleRate);
+		header.putInt(byteRate);
+		header.putShort((short) blockAlign);
+		header.putShort((short) bitsPerSample);
+		header.put("data".getBytes(StandardCharsets.US_ASCII));
+		header.putInt(dataSize);
+
+		ByteArrayOutputStream out = new ByteArrayOutputStream(44 + dataSize);
+		out.writeBytes(header.array());
+		out.writeBytes(pcmData);
+		return out.toByteArray();
 	}
 }
