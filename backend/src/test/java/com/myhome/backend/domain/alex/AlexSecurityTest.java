@@ -55,7 +55,7 @@ class AlexSecurityTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.enabled").value(false))
 				.andExpect(jsonPath("$.provider").value("CLOUD_TTS"))
-				.andExpect(jsonPath("$.voiceName").value("Charon"));
+				.andExpect(jsonPath("$.voiceName").value("Kore"));
 		// Without a Google key the phone is told to use its own voice; without a question there is nothing to answer.
 		mockMvc.perform(post("/api/alex/speech").header("Authorization", TOKEN).contentType("application/json").content("{\"text\":\"안녕\"}"))
 				.andExpect(status().isNoContent());

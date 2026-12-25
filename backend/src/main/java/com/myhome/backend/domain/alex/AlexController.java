@@ -44,7 +44,7 @@ public class AlexController {
 		return askService.ask(request);
 	}
 
-	public record SpeechRequest(@NotBlank @Size(max = 600) String text) {
+	public record SpeechRequest(@NotBlank @Size(max = 1200) String text) {
 	}
 
 	/** WAV (Gemini TTS) or MP3 (Cloud TTS), or 204 when disabled / no key so the phone uses its own voice. */

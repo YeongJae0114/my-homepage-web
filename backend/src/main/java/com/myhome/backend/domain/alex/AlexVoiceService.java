@@ -47,8 +47,9 @@ public class AlexVoiceService {
 
 	/** Google gives a million characters / generous budget a month; stop well before. */
 	static final int MONTHLY_CHARACTERS = 900_000;
-	static final String DEFAULT_VOICE = "Kore";
-	static final String DEFAULT_STYLE_PROMPT = "차분하고 정중한 전담 비서 톤으로 자연스럽게 읽어 주세요.";
+	static final String UNIFIED_VOICE = "Kore";
+	static final String DEFAULT_VOICE = UNIFIED_VOICE;
+	static final String DEFAULT_STYLE_PROMPT = "항상 동일한 차분하고 정중한 한국어 여성 비서 목소리와 일정한 속도로 아래 문장만 그대로 읽어 주세요.";
 	static final BigDecimal DEFAULT_SPEAKING_RATE = new BigDecimal("1.00");
 
 	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -59,6 +60,9 @@ public class AlexVoiceService {
 	static final int WAV_LEAD_SILENCE_MS = 350;
 	static final int WAV_TRAIL_SILENCE_MS = 150;
 	private static final long RETRY_DELAY_MS = 1_500L;
+	private static final int MAX_GEMINI_ATTEMPTS = 3;
+	private static final int MAX_CLOUD_ATTEMPTS = 2;
+	private static final double GEMINI_TTS_TEMPERATURE = 0.5;
 	private static final Pattern RATE_PATTERN = Pattern.compile("rate=(\\d+)");
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -71,11 +75,7 @@ public class AlexVoiceService {
 	}
 
 	public static final List<VoiceOption> AVAILABLE_VOICES = List.of(
-			new VoiceOption("Kore", "Kore (차분한 여성)"),
-			new VoiceOption("Aoede", "Aoede (부드러운 여성)"),
-			new VoiceOption("Charon", "Charon (차분한 남성)"),
-			new VoiceOption("Fenrir", "Fenrir (묵직한 남성)"),
-			new VoiceOption("Puck", "Puck (밝은 톤)"));
+			new VoiceOption(UNIFIED_VOICE, "Kore (통일 비서 음성 · 차분한 여성)"));
 
 	public record SynthesizedAudio(byte[] bytes, String contentType) {
 	}
@@ -182,7 +182,8 @@ public class AlexVoiceService {
 	public VoiceSettingsResponse updateSettings(UpdateVoiceSettingsRequest request) {
 		boolean enabled = Boolean.TRUE.equals(request.enabled());
 		TtsProvider provider = request.provider() == null ? TtsProvider.GEMINI_TTS : request.provider();
-		String voiceName = StringUtils.hasText(request.voiceName()) ? request.voiceName().trim() : DEFAULT_VOICE;
+		// Always keep Alex on one unified voice so every part sounds like the exact same secretary.
+		String voiceName = UNIFIED_VOICE;
 		String stylePrompt = StringUtils.hasText(request.stylePrompt()) ? request.stylePrompt().trim() : null;
 		BigDecimal speakingRate = request.speakingRate() == null ? DEFAULT_SPEAKING_RATE : request.speakingRate();
 
@@ -229,23 +230,23 @@ public class AlexVoiceService {
 	}
 
 	private Optional<SynthesizedAudio> synthesizeWithGemini(String text, StoredSettings settings) {
-		String prompt = StringUtils.hasText(settings.stylePrompt())
-				? settings.stylePrompt() + "\n\n" + text
-				: text;
+		String style = StringUtils.hasText(settings.stylePrompt()) ? settings.stylePrompt() : DEFAULT_STYLE_PROMPT;
+		String prompt = style + "\n\n" + text;
 		Map<String, Object> body = Map.of(
 				"contents", List.of(Map.of(
 						"role", "user",
 						"parts", List.of(Map.of("text", prompt)))),
 				"generationConfig", Map.of(
 						"responseModalities", List.of("AUDIO"),
+						"temperature", GEMINI_TTS_TEMPERATURE,
 						"speechConfig", Map.of(
 								"voiceConfig", Map.of(
-										"prebuiltVoiceConfig", Map.of("voiceName", settings.voiceName())))));
+										"prebuiltVoiceConfig", Map.of("voiceName", UNIFIED_VOICE)))));
 
 		// Serialize calls from the bedside phone (e.g., greeting + prefetched weather) so concurrent requests
 		// do not trigger Gemini TTS rate-limit 429s that would cause weather to fall back to phone TTS.
 		synchronized (geminiSynthesisLock) {
-			for (int attempt = 1; attempt <= 2; attempt++) {
+			for (int attempt = 1; attempt <= MAX_GEMINI_ATTEMPTS; attempt++) {
 				try {
 					String raw = geminiRestClient.post()
 							.uri("/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent")
@@ -260,22 +261,22 @@ public class AlexVoiceService {
 					if (audio.isPresent()) {
 						return audio;
 					}
-					log.warn("Gemini TTS returned no inline audio data for Alex (attempt {}).", attempt);
+					log.warn("Gemini TTS returned no inline audio data for Alex (attempt {}/{}).", attempt, MAX_GEMINI_ATTEMPTS);
 				} catch (RestClientResponseException exception) {
 					int status = exception.getStatusCode().value();
 					boolean retryable = status == HttpStatus.TOO_MANY_REQUESTS.value()
 							|| status == HttpStatus.SERVICE_UNAVAILABLE.value()
 							|| status == HttpStatus.BAD_GATEWAY.value();
-					log.warn("Gemini TTS HTTP {} for Alex (attempt {}): {}", status, attempt, exception.getMessage());
+					log.warn("Gemini TTS HTTP {} for Alex (attempt {}/{}): {}", status, attempt, MAX_GEMINI_ATTEMPTS, exception.getMessage());
 					if (!retryable) {
 						return Optional.empty();
 					}
 				} catch (RuntimeException exception) {
-					log.warn("Gemini TTS did not speak for Alex (attempt {}): {}", attempt, exception.getMessage());
+					log.warn("Gemini TTS did not speak for Alex (attempt {}/{}): {}", attempt, MAX_GEMINI_ATTEMPTS, exception.getMessage());
 				}
-				if (attempt == 1 && retryDelayMs > 0) {
+				if (attempt < MAX_GEMINI_ATTEMPTS && retryDelayMs > 0) {
 					try {
-						Thread.sleep(retryDelayMs);
+						Thread.sleep(retryDelayMs * attempt);
 					} catch (InterruptedException ie) {
 						Thread.currentThread().interrupt();
 						return Optional.empty();
@@ -308,37 +309,59 @@ public class AlexVoiceService {
 	}
 
 	private Optional<SynthesizedAudio> synthesizeWithCloudTts(String text, StoredSettings settings) {
-		try {
-			String cloudVoice = settings.voiceName().startsWith("ko-KR-")
-					? settings.voiceName()
-					: "ko-KR-Chirp3-HD-" + settings.voiceName();
-			Map<String, Object> audioConfig = new LinkedHashMap<>();
-			audioConfig.put("audioEncoding", "MP3");
-			if (settings.speakingRate() != null) {
-				audioConfig.put("speakingRate", settings.speakingRate().doubleValue());
-			}
-			CloudSpeech speech = cloudRestClient.post()
-					.uri("/v1/text:synthesize")
-					.header("X-Goog-Api-Key", properties.ttsApiKey().trim())
-					.body(Map.of(
-							"input", Map.of("text", text),
-							"voice", Map.of("languageCode", "ko-KR", "name", cloudVoice),
-							"audioConfig", audioConfig))
-					.retrieve()
-					.body(CloudSpeech.class);
-			return Optional.ofNullable(speech)
-					.map(CloudSpeech::audioContent)
-					.map(Base64.getDecoder()::decode)
-					.map(bytes -> new SynthesizedAudio(bytes, "audio/mpeg"));
-		} catch (RuntimeException exception) {
-			log.warn("Google Cloud TTS did not speak for Alex: {}", exception.getMessage());
-			return Optional.empty();
+		String cloudVoice = "ko-KR-Chirp3-HD-" + UNIFIED_VOICE;
+		Map<String, Object> audioConfig = new LinkedHashMap<>();
+		audioConfig.put("audioEncoding", "MP3");
+		if (settings.speakingRate() != null) {
+			audioConfig.put("speakingRate", settings.speakingRate().doubleValue());
 		}
+		Map<String, Object> body = Map.of(
+				"input", Map.of("text", text),
+				"voice", Map.of("languageCode", "ko-KR", "name", cloudVoice),
+				"audioConfig", audioConfig);
+
+		for (int attempt = 1; attempt <= MAX_CLOUD_ATTEMPTS; attempt++) {
+			try {
+				CloudSpeech speech = cloudRestClient.post()
+						.uri("/v1/text:synthesize")
+						.header("X-Goog-Api-Key", properties.ttsApiKey().trim())
+						.body(body)
+						.retrieve()
+						.body(CloudSpeech.class);
+				Optional<SynthesizedAudio> audio = Optional.ofNullable(speech)
+						.map(CloudSpeech::audioContent)
+						.map(Base64.getDecoder()::decode)
+						.map(bytes -> new SynthesizedAudio(bytes, "audio/mpeg"));
+				if (audio.isPresent()) {
+					return audio;
+				}
+			} catch (RestClientResponseException exception) {
+				int status = exception.getStatusCode().value();
+				boolean retryable = status == HttpStatus.TOO_MANY_REQUESTS.value()
+						|| status == HttpStatus.SERVICE_UNAVAILABLE.value()
+						|| status == HttpStatus.BAD_GATEWAY.value();
+				log.warn("Google Cloud TTS HTTP {} for Alex (attempt {}/{}): {}", status, attempt, MAX_CLOUD_ATTEMPTS, exception.getMessage());
+				if (!retryable) {
+					return Optional.empty();
+				}
+			} catch (RuntimeException exception) {
+				log.warn("Google Cloud TTS did not speak for Alex (attempt {}/{}): {}", attempt, MAX_CLOUD_ATTEMPTS, exception.getMessage());
+			}
+			if (attempt < MAX_CLOUD_ATTEMPTS && retryDelayMs > 0) {
+				try {
+					Thread.sleep(retryDelayMs);
+				} catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
+					return Optional.empty();
+				}
+			}
+		}
+		return Optional.empty();
 	}
 
 	private StoredSettings loadSettings() {
 		if (jdbcClient == null) {
-			return new StoredSettings(true, defaultProvider, DEFAULT_VOICE, DEFAULT_STYLE_PROMPT, DEFAULT_SPEAKING_RATE);
+			return new StoredSettings(true, defaultProvider, UNIFIED_VOICE, DEFAULT_STYLE_PROMPT, DEFAULT_SPEAKING_RATE);
 		}
 		return jdbcClient.sql("select enabled, provider, voice_name, style_prompt, speaking_rate from alex_voice_settings where id = 1")
 				.query((rs, rowNum) -> {
@@ -348,12 +371,11 @@ public class AlexVoiceService {
 					} catch (IllegalArgumentException ignored) {
 						provider = TtsProvider.GEMINI_TTS;
 					}
-					String voice = rs.getString("voice_name");
 					BigDecimal rate = rs.getBigDecimal("speaking_rate");
 					return new StoredSettings(
 							rs.getBoolean("enabled"),
 							provider,
-							StringUtils.hasText(voice) ? voice : DEFAULT_VOICE,
+							UNIFIED_VOICE,
 							rs.getString("style_prompt"),
 							rate == null ? DEFAULT_SPEAKING_RATE : rate);
 				})

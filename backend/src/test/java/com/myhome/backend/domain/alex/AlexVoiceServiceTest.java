@@ -65,7 +65,7 @@ class AlexVoiceServiceTest {
 		byte[] fakeMp3 = "ID3-MP3".getBytes(StandardCharsets.US_ASCII);
 		cloudServer.expect(once(), requestTo("https://cloudtts.test/v1/text:synthesize"))
 				.andExpect(header("X-Goog-Api-Key", "alex-tts-key"))
-				.andExpect(content().string(containsString("\"name\":\"ko-KR-Chirp3-HD-Charon\"")))
+				.andExpect(content().string(containsString("\"name\":\"ko-KR-Chirp3-HD-Kore\"")))
 				.andRespond(withSuccess("""
 						{"audioContent":"%s"}""".formatted(Base64.getEncoder().encodeToString(fakeMp3)), MediaType.APPLICATION_JSON));
 
@@ -90,11 +90,11 @@ class AlexVoiceServiceTest {
 		assertThat(new String(wav.get().bytes(), 8, 4, StandardCharsets.US_ASCII)).isEqualTo("WAVE");
 		assertThat(service.getSettings().monthlyUsedChars()).isEqualTo("안녕하세요 대표님".length());
 
-		// 2. Switch to CLOUD_TTS + Charon from app settings
+		// 2. Switch to CLOUD_TTS from app settings -> voice stays unified as Kore
 		VoiceSettingsResponse updated = service.updateSettings(new UpdateVoiceSettingsRequest(
 				true, TtsProvider.CLOUD_TTS, "Charon", null, new BigDecimal("1.10")));
 		assertThat(updated.provider()).isEqualTo(TtsProvider.CLOUD_TTS);
-		assertThat(updated.voiceName()).isEqualTo("Charon");
+		assertThat(updated.voiceName()).isEqualTo("Kore");
 
 		Optional<SynthesizedAudio> mp3 = service.synthesize("테스트");
 		assertThat(mp3).isPresent();
