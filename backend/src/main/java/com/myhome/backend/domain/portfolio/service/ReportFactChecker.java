@@ -4,6 +4,7 @@ import com.myhome.backend.domain.portfolio.dto.AiReportDtos.BriefingSource;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.HoldingAnalysis;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.MarketSpotlight;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.OpinionResult;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportSection;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.RiskAlert;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.WatchlistSignal;
@@ -50,13 +51,14 @@ final class ReportFactChecker {
 		collect(input);
 	}
 
-	static StructuredReportContent check(
-			StructuredReportContent content, Map<String, Object> input, List<OpinionResult> opinionResults) {
-		return new ReportFactChecker(input).run(content, input, opinionResults);
+	/** opinionResults and sections come from the server, so they are attached unchecked. */
+	static StructuredReportContent check(StructuredReportContent content, Map<String, Object> input,
+			List<OpinionResult> opinionResults, List<ReportSection> sections) {
+		return new ReportFactChecker(input).run(content, input, opinionResults, sections);
 	}
 
-	private StructuredReportContent run(
-			StructuredReportContent content, Map<String, Object> input, List<OpinionResult> opinionResults) {
+	private StructuredReportContent run(StructuredReportContent content, Map<String, Object> input,
+			List<OpinionResult> opinionResults, List<ReportSection> sections) {
 		String summary = clean(content.overallSummary());
 		String headline = clean(content.headline());
 		if (headline.isEmpty()) {
@@ -79,7 +81,8 @@ final class ReportFactChecker {
 				each(content.actionChecklist(), item -> blankToNull(clean(item))),
 				content.directionalBriefings(),
 				removed,
-				opinionResults);
+				opinionResults,
+				sections);
 	}
 
 	private RiskAlert alert(RiskAlert item) {

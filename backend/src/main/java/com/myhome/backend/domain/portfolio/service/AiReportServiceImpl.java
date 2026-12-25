@@ -2,7 +2,6 @@ package com.myhome.backend.domain.portfolio.service;
 
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
-import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.EmbedField;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedReport;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
@@ -16,12 +15,10 @@ import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportDetailResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportPageResponse;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.AiReportSummaryResponse;
-import com.myhome.backend.domain.portfolio.dto.AiReportDtos.BriefingSource;
-import com.myhome.backend.domain.portfolio.dto.AiReportDtos.MarketSpotlight;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.OpinionResult;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportSection;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.RiskAlert;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
-import com.myhome.backend.domain.portfolio.dto.AiReportDtos.WatchlistSignal;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
@@ -538,7 +535,7 @@ public class AiReportServiceImpl implements AiReportService {
 			log.info("Requesting Gemini for {} report #{} (scheduled={}, attempt={}).", reportType, reportId, scheduled, attempt);
 			GeneratedReport generated = geminiClient.generateReportWithMeta(reportType, inputJson);
 			StructuredReportContent content = ReportFactChecker.check(
-					generated.content(), JSON.readValue(inputJson, MAP_TYPE), snapshot.opinionResults());
+					generated.content(), JSON.readValue(inputJson, MAP_TYPE), snapshot.opinionResults(), snapshot.sections());
 			if (content.removedCount() > 0) {
 				log.info("Report #{}: dropped {} statements the input does not support.", reportId, content.removedCount());
 			}
@@ -549,7 +546,7 @@ public class AiReportServiceImpl implements AiReportService {
 					entity.complete(generated.modelUsed(), snapshot.dataSource(), content.headline(), contentJson, inputJson, completedAt)));
 
 			if (notifyDiscord && discordSender.isConfigured()) {
-				sendCoachBriefingToDiscord(reportId, reportType, snapshot, content);
+				sendToDiscord(reportId, reportType, snapshot, content);
 			}
 			log.info("Completed {} report #{} (model={}, discord={}, attempt={}).",
 					reportType, reportId, generated.modelUsed(), notifyDiscord, attempt);
@@ -744,6 +741,7 @@ public class AiReportServiceImpl implements AiReportService {
 				dashboard.summary().netWorth(),
 				dashboard.summary().dayChange() == null ? null : dashboard.summary().dayChange().netWorthChange(),
 				benchmarkLines,
+				List.of(),
 				List.of());
 	}
 
@@ -1003,7 +1001,8 @@ public class AiReportServiceImpl implements AiReportService {
 				dashboard.summary().netWorth(),
 				dashboard.summary().dayChange() == null ? null : dashboard.summary().dayChange().netWorthChange(),
 				krBenchmarkLines,
-				opinionResults);
+				opinionResults,
+				ReportSections.build(new ReportSections.Source(dashboard.holdings(), insights)));
 	}
 
 	/** RSS feeds only hold the latest items, so the week is rebuilt from the headlines the weekday reports stored. */
@@ -1468,129 +1467,16 @@ public class AiReportServiceImpl implements AiReportService {
 		}
 	}
 
-	private void sendCoachBriefingToDiscord(
+	private void sendToDiscord(
 			Long reportId, ReportType type, SnapshotPayload snapshot, StructuredReportContent content) {
-		if (type == ReportType.MORNING_BRIEF || type == ReportType.DAILY_BRIEF) {
-			sendMarketBriefingMessages(reportId, type, snapshot.reportDate(), content);
-			return;
-		}
-		boolean weekly = type == ReportType.WEEKLY;
-		EventType eventType = weekly ? EventType.WEEKLY_REPORT : EventType.ON_DEMAND_REPORT;
-		String prefix = weekly ? "☕ [주말 전략 편지] " : "🧑‍💼 [종합 투자 코치] ";
-		int color = DiscordNotificationSender.COLOR_REPORT_EMERALD;
-		List<EmbedField> fields = new ArrayList<>();
-		if (snapshot.netWorthKrw() != null) {
-			NumberFormat nf = NumberFormat.getInstance(Locale.KOREA);
-			String nw = "₩" + nf.format(snapshot.netWorthKrw());
-			if (snapshot.dayNetWorthChange() != null) {
-				String sign = snapshot.dayNetWorthChange().signum() > 0 ? "+" : "";
-				nw += " (전일 대비 %s₩%s)".formatted(sign, nf.format(snapshot.dayNetWorthChange()));
+		for (DiscordEmbedMessage message : BriefingMessages.of(reportId, type, snapshot, content)) {
+			try {
+				// Only a report the owner just asked for may arrive during quiet hours.
+				discordSender.send(message, type == ReportType.ON_DEMAND);
+			} catch (RuntimeException exception) {
+				log.warn("Discord delivery of report #{} ({}) failed ({}).",
+						reportId, message.title(), exception.getClass().getSimpleName());
 			}
-			fields.add(new EmbedField("💰 내 현재 순자산", nw, false));
-		}
-		appendBullAndBearNewsFields(fields, content.riskAlerts(), false);
-		appendSpotlightAndWatchlistFields(fields, content);
-		if (StringUtils.hasText(content.ongoingContextSummary())) {
-			fields.add(new EmbedField("📌 이미 알고 있는 기존 흐름 정리", truncateField(content.ongoingContextSummary()), false));
-		}
-		appendHoldingField(fields, content);
-		if (!content.opinionResults().isEmpty()) {
-			fields.add(new EmbedField("🔎 지난 의견은 맞았을까", content.opinionResults().stream()
-					.map(r -> "• %s 의견 %d주 뒤: %d건 중 %d건 맞음, 평균 %s%s%%".formatted(
-							r.positive() ? "긍정" : "주의", r.weeks(), r.count(), r.matched(),
-							r.averageChangePct().signum() > 0 ? "+" : "", r.averageChangePct().toPlainString()))
-					.collect(Collectors.joining("\n")), false));
-		}
-		appendActionField(fields, content);
-
-		if (StringUtils.hasText(content.finalEasySummary())) {
-			fields.add(new EmbedField("📝 마지막 핵심 정리 (쉬운 3줄 요약)", truncateField(content.finalEasySummary()), false));
-		}
-
-		discordSender.send(new DiscordEmbedMessage(
-				eventType,
-				null,
-				reportId,
-				prefix + snapshot.reportDate() + " — " + content.headline(),
-				content.overallSummary(),
-				color,
-				fields), !weekly);
-	}
-
-	private void sendMarketBriefingMessages(Long reportId, ReportType type, LocalDate date, StructuredReportContent content) {
-		boolean us = type == ReportType.MORNING_BRIEF;
-		EventType eventType = us ? EventType.MORNING_BRIEF : EventType.DAILY_BRIEF;
-		String market = us ? "미장" : "국장";
-		sendMarketBriefingMessage(reportId, eventType, market, date, content, false);
-		sendMarketBriefingMessage(reportId, eventType, market, date, content, true);
-		sendMyAccountMessage(reportId, eventType, market, date, content);
-	}
-
-	private void sendMyAccountMessage(
-			Long reportId, EventType type, String market, LocalDate date, StructuredReportContent content) {
-		List<EmbedField> fields = new ArrayList<>();
-		appendHoldingField(fields, content);
-		appendWatchlistField(fields, content);
-		appendActionField(fields, content);
-		if (fields.isEmpty() && !StringUtils.hasText(content.finalEasySummary())) {
-			return;
-		}
-		try {
-			discordSender.send(new DiscordEmbedMessage(type, null, reportId,
-					"[%s · 내 계좌] %s".formatted(market, date), content.finalEasySummary(),
-					DiscordNotificationSender.COLOR_REPORT_EMERALD, fields), false);
-		} catch (RuntimeException exception) {
-			log.warn("Discord briefing #{} account delivery failed ({}).", reportId, exception.getClass().getSimpleName());
-		}
-	}
-
-	/** First source only: Discord fields are short, and the report page lists them all. */
-	private static String sourceLine(List<BriefingSource> sources) {
-		if (sources == null || sources.isEmpty()) {
-			return "";
-		}
-		BriefingSource source = sources.get(0);
-		String title = source.title().replace('[', '(').replace(']', ')');
-		return "\n근거: " + source.publisher() + " · "
-				+ (source.url() == null ? title : "[" + title + "](" + source.url().replace(")", "%29") + ")");
-	}
-
-	/** Shortens the text rather than the source line, so a link is never cut in half. */
-	private static String withSource(String text, List<BriefingSource> sources) {
-		String line = sourceLine(sources);
-		if (line.length() > 700) {
-			return truncateField(text);
-		}
-		int room = 980 - line.length();
-		return (text.length() <= room ? text : text.substring(0, room - 1) + "…") + line;
-	}
-
-	private void sendMarketBriefingMessage(Long reportId, EventType type, String market, LocalDate date,
-			StructuredReportContent content, boolean bearish) {
-		String direction = bearish ? "악재" : "호재";
-		List<EmbedField> fields = new ArrayList<>();
-		for (RiskAlert item : content.riskAlerts()) {
-			if (item != null && isBearishAlert(item) == bearish) {
-				fields.add(new EmbedField(item.title(), withSource(item.detail(), item.sources()), false));
-			}
-		}
-		for (MarketSpotlight item : content.marketSpotlights()) {
-			String sentiment = item == null || item.sentiment() == null ? "" : item.sentiment().trim();
-			if (!(bearish ? "BEARISH" : "BULLISH").equalsIgnoreCase(sentiment) || !StringUtils.hasText(item.whyHot())) {
-				continue;
-			}
-			String change = StringUtils.hasText(item.changeSummary()) ? " · " + item.changeSummary() : "";
-			String relation = StringUtils.hasText(item.relationToMe()) ? "\n" + item.relationToMe() : "";
-			fields.add(new EmbedField(item.name() + change, withSource(item.whyHot() + relation, item.sources()), false));
-		}
-		try {
-			discordSender.send(new DiscordEmbedMessage(type, null, reportId,
-					"[%s · %s] %s".formatted(market, direction, date),
-					fields.isEmpty() ? "브리핑에서 확인된 " + direction + " 항목이 없습니다." : "국장·미장 종합 브리핑에서 정리한 " + direction + "입니다.",
-					bearish ? DiscordNotificationSender.COLOR_LOSS_BLUE : DiscordNotificationSender.COLOR_GAIN_RED,
-					fields), false);
-		} catch (RuntimeException exception) {
-			log.warn("Discord briefing #{} {} delivery failed ({}).", reportId, direction, exception.getClass().getSimpleName());
 		}
 	}
 
@@ -1708,119 +1594,6 @@ public class AiReportServiceImpl implements AiReportService {
 				.toList();
 	}
 
-	private static void appendBullAndBearNewsFields(List<EmbedField> fields, List<RiskAlert> alerts, boolean usMarket) {
-		if (alerts == null || alerts.isEmpty()) {
-			return;
-		}
-		List<RiskAlert> bulls = new ArrayList<>();
-		List<RiskAlert> bears = new ArrayList<>();
-		for (RiskAlert item : alerts) {
-			if (isBearishAlert(item)) {
-				bears.add(item);
-			} else {
-				bulls.add(item);
-			}
-		}
-		if (!bulls.isEmpty()) {
-			StringBuilder sb = new StringBuilder();
-			for (RiskAlert item : bulls) {
-				sb.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
-			}
-			fields.add(new EmbedField(
-					usMarket ? "📈 간밤 미국 호재 · 상승 동력" : "📈 오늘의 호재 · 상승 동력",
-					truncateField(sb.toString().trim()),
-					false));
-		}
-		if (!bears.isEmpty()) {
-			StringBuilder sb = new StringBuilder();
-			for (RiskAlert item : bears) {
-				sb.append("• **").append(item.title()).append("**: ").append(item.detail()).append("\n");
-			}
-			fields.add(new EmbedField(
-					usMarket ? "🚨 간밤 미국 악재 · 경계 리스크" : "🚨 오늘의 악재 · 경계 리스크",
-					truncateField(sb.toString().trim()),
-					false));
-		}
-	}
-
-	private static void appendHoldingField(List<EmbedField> fields, StructuredReportContent content) {
-		if (!content.holdingAnalyses().isEmpty()) {
-			fields.add(new EmbedField("👀 내 보유 종목 진단", truncateField(content.holdingAnalyses().stream()
-					.map(h -> "• **" + h.name() + "** (`" + h.stance() + "`): " + h.summary())
-					.collect(Collectors.joining("\n"))), false));
-		}
-	}
-
-	private static void appendActionField(List<EmbedField> fields, StructuredReportContent content) {
-		if (!content.actionChecklist().isEmpty()) {
-			fields.add(new EmbedField("🧭 코치의 추천 액션", truncateField(content.actionChecklist().stream()
-					.map(item -> "• " + item)
-					.collect(Collectors.joining("\n"))), false));
-		}
-	}
-
-	private static void appendSpotlightAndWatchlistFields(List<EmbedField> fields, StructuredReportContent content) {
-		if (content.marketSpotlights() != null && !content.marketSpotlights().isEmpty()) {
-			StringBuilder sb = new StringBuilder();
-			for (MarketSpotlight s : content.marketSpotlights()) {
-				boolean bear = s.sentiment() != null && s.sentiment().toUpperCase(Locale.ROOT).contains("BEAR");
-				String badge = bear ? "🚨[악재·주의]" : "📈[호재·강세]";
-				sb.append("• ").append(badge).append(" **").append(s.name()).append("**");
-				if (StringUtils.hasText(s.changeSummary())) {
-					sb.append(" (").append(s.changeSummary()).append(")");
-				}
-				sb.append(": ").append(s.whyHot());
-				if (StringUtils.hasText(s.relationToMe())) {
-					sb.append(" → _").append(s.relationToMe()).append("_");
-				}
-				sb.append("\n");
-			}
-			fields.add(new EmbedField("🔥 비보유 시장 주목주 (호재·악재)", truncateField(sb.toString().trim()), false));
-		}
-		appendWatchlistField(fields, content);
-	}
-
-	private static void appendWatchlistField(List<EmbedField> fields, StructuredReportContent content) {
-		if (content.watchlistSignals() != null && !content.watchlistSignals().isEmpty()) {
-			StringBuilder sb = new StringBuilder();
-			for (WatchlistSignal w : content.watchlistSignals()) {
-				sb.append("• **").append(w.name()).append("** (`").append(w.stance()).append("`): ").append(w.summary());
-				if (StringUtils.hasText(w.actionNote())) {
-					sb.append(" · ").append(w.actionNote());
-				}
-				sb.append("\n");
-			}
-			fields.add(new EmbedField("👀 내 관심 종목 체크", truncateField(sb.toString().trim()), false));
-		}
-	}
-
-	static boolean isBearishAlert(RiskAlert item) {
-		if (item == null) {
-			return false;
-		}
-		if (StringUtils.hasText(item.sentiment())) {
-			String upper = item.sentiment().trim().toUpperCase(Locale.ROOT);
-			if (upper.contains("BEAR") || upper.contains("악재") || upper.contains("NEGATIVE") || upper.contains("RISK")) {
-				return true;
-			}
-			if (upper.contains("BULL") || upper.contains("호재") || upper.contains("POSITIVE")) {
-				return false;
-			}
-		}
-		if ("HIGH".equalsIgnoreCase(item.severity())) {
-			return true;
-		}
-		return MarketNewsRssClient.isBearishHeadline(
-				new NewsHeadline("", item.title() == null ? "" : item.title(), item.detail() == null ? "" : item.detail(), null));
-	}
-
-	private static String truncateField(String value) {
-		if (value == null) {
-			return "";
-		}
-		return value.length() <= 980 ? value : value.substring(0, 977) + "…";
-	}
-
 	private AiReportDetailResponse toDetail(AiReport report) {
 		StructuredReportContent parsed = null;
 		if (StringUtils.hasText(report.getContentJson())) {
@@ -1860,7 +1633,8 @@ public class AiReportServiceImpl implements AiReportService {
 			BigDecimal netWorthKrw,
 			BigDecimal dayNetWorthChange,
 			List<String> benchmarkLines,
-			List<OpinionResult> opinionResults
+			List<OpinionResult> opinionResults,
+			List<ReportSection> sections
 	) {
 	}
 }

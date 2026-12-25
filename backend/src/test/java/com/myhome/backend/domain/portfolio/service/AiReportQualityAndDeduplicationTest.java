@@ -343,7 +343,7 @@ class AiReportQualityAndDeduplicationTest {
 	}
 	@ParameterizedTest
 	@EnumSource(value = ReportType.class, names = {"MORNING_BRIEF", "DAILY_BRIEF"})
-	void savesOneCombinedReportAndAttemptsBothDirectionalDiscordMessages(ReportType type) {
+	void savesOneReportAndSendsEachTopicEvenIfOneFails(ReportType type) {
 		Instant now = Instant.parse("2026-12-18T07:05:00Z");
 		AiReportRepository reports = mock(AiReportRepository.class);
 		when(reports.save(any())).thenAnswer(call -> {
@@ -410,14 +410,15 @@ class AiReportQualityAndDeduplicationTest {
 		assertThat(input.getValue()).doesNotContain("stockEvidence");
 		ArgumentCaptor<DiscordEmbedMessage> deliveries = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
 		verify(discord, times(3)).send(deliveries.capture(), eq(false));
-		var bullish = deliveries.getAllValues().get(0);
-		var bearish = deliveries.getAllValues().get(1);
+		var summary = deliveries.getAllValues().get(0);
+		var bullish = deliveries.getAllValues().get(1);
+		var bearish = deliveries.getAllValues().get(2);
 		String market = type == ReportType.MORNING_BRIEF ? "미장" : "국장";
 		assertThat(bullish.title()).contains(market + " · 호재");
 		assertThat(bearish.title()).contains(market + " · 악재");
-		var account = deliveries.getAllValues().get(2);
-		assertThat(account.title()).contains(market + " · 내 계좌");
-		assertThat(account.description()).isEqualTo("세 줄 요약");
+		assertThat(summary.title()).contains(market + " · 요약");
+		assertThat(summary.description()).contains("가상 시장 브리핑", "시장 흐름 종합");
+		assertThat(summary.fields()).extracting(field -> field.value()).contains("세 줄 요약", "• 추가 확인", "시장 맥락", "후속");
 		assertThat(bullish.fields().get(0).value()).contains("근거: 시험 신문", "https://news.test/1");
 		assertThat(bullish.reportId()).isEqualTo(result.id());
 		assertThat(bearish.reportId()).isEqualTo(result.id());

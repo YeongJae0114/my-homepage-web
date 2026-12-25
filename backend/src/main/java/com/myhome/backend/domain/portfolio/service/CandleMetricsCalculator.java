@@ -12,6 +12,9 @@ import java.util.List;
  */
 public final class CandleMetricsCalculator {
 
+	/** A few missing days are fine, but ten days of prices must not be reported as a 60-day figure. */
+	private static final int MIN_CANDLES_FOR_60D = 55;
+
 	private CandleMetricsCalculator() {
 	}
 
@@ -59,7 +62,8 @@ public final class CandleMetricsCalculator {
 		BigDecimal return1d = n >= 2 ? pctChange(sorted.get(n - 2).close(), latestClose) : null;
 		BigDecimal return5d = n >= 6 ? pctChange(sorted.get(n - 6).close(), latestClose) : null;
 		BigDecimal return20d = n >= 21 ? pctChange(sorted.get(n - 21).close(), latestClose) : null;
-		BigDecimal return60d = n >= 2 ? pctChange(sorted.get(Math.max(0, n - 60)).close(), latestClose) : null;
+		boolean has60d = n >= MIN_CANDLES_FOR_60D;
+		BigDecimal return60d = has60d ? pctChange(sorted.get(Math.max(0, n - 60)).close(), latestClose) : null;
 
 		BigDecimal ma20 = null;
 		BigDecimal ma20Disparity = null;
@@ -75,7 +79,7 @@ public final class CandleMetricsCalculator {
 		int windowStart = Math.max(0, n - 60);
 		BigDecimal high60d = null;
 		BigDecimal low60d = null;
-		for (int i = windowStart; i < n; i++) {
+		for (int i = windowStart; has60d && i < n; i++) {
 			DailyCandle c = sorted.get(i);
 			BigDecimal h = c.high() != null && c.high().signum() > 0 ? c.high() : c.close();
 			BigDecimal l = c.low() != null && c.low().signum() > 0 ? c.low() : c.close();

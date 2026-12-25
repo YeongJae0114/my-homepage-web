@@ -478,6 +478,7 @@ export type MarketSpotlight = {
 export type ReportSource = { publisher: string; title: string; url: string | null; publishedAt: string | null };
 /** How prices moved some weeks after the coach's opinions. */
 export type OpinionResult = { positive: boolean; weeks: number; count: number; matched: number; averageChangePct: number };
+export type ReportSection = { id: string; title: string; items: { name: string; facts: { label: string; value: string }[] }[] };
 export type StructuredReportContent = {
   headline: string;
   overallSummary: string;
@@ -491,6 +492,8 @@ export type StructuredReportContent = {
   actionChecklist: string[];
   removedCount?: number | null;
   opinionResults?: OpinionResult[] | null;
+  /** Topics the server fills in. Each one gets its own tab. */
+  sections?: ReportSection[] | null;
   directionalBriefings?: {
     tradingDate: string;
     bullish: BriefingSide;

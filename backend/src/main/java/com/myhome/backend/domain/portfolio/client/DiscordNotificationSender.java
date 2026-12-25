@@ -19,12 +19,14 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriComponentsBuilder;
 
@@ -51,7 +53,9 @@ public class DiscordNotificationSender {
 	private static final int MAX_FIELD_NAME = 256;
 	private static final int MAX_FIELD_VALUE = 1000;
 	private static final int MAX_FIELDS = 20;
-	private static final int OMITTED_NOTE_ROOM = 80;
+	/** Discord allows 6,000 characters per message; the rest is room for the footer and the part number. */
+	private static final int MAX_EMBED = 5500;
+	private static final int MAX_ATTEMPTS = 3;
 
 	private final PortfolioProperties.Discord properties;
 	private final RestClient restClient;
@@ -104,14 +108,8 @@ public class DiscordNotificationSender {
 			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간(22:00~07:00 KST) 억제", now);
 		}
 
-		Map<String, Object> payload = buildPayload(message, now);
 		try {
-			restClient.post()
-					.uri(URI.create(properties.webhookUrl().trim()))
-					.contentType(MediaType.APPLICATION_JSON)
-					.body(payload)
-					.retrieve()
-					.toBodilessEntity();
+			buildPayloads(message, now).forEach(this::post);
 			integrationStatus.record(IntegrationStatus.DISCORD, true, "발송 성공: " + clip(message.title(), 40));
 			return saveLog(message, DeliveryStatus.SENT, null, now);
 		} catch (RuntimeException exception) {
@@ -122,10 +120,72 @@ public class DiscordNotificationSender {
 		}
 	}
 
-	Map<String, Object> buildPayload(DiscordEmbedMessage message, Instant now) {
+	/** A report is several messages in a row, which can hit Discord's rate limit: wait as long as it asks, then go on. */
+	private void post(Map<String, Object> payload) {
+		for (int attempt = 1; ; attempt++) {
+			try {
+				restClient.post()
+						.uri(URI.create(properties.webhookUrl().trim()))
+						.contentType(MediaType.APPLICATION_JSON)
+						.body(payload)
+						.retrieve()
+						.toBodilessEntity();
+				return;
+			} catch (HttpClientErrorException.TooManyRequests exception) {
+				if (attempt == MAX_ATTEMPTS) {
+					throw exception;
+				}
+				pause(exception.getResponseHeaders());
+			}
+		}
+	}
+
+	private static void pause(HttpHeaders headers) {
+		double seconds = 1;
+		try {
+			seconds = Double.parseDouble(headers.getFirst(HttpHeaders.RETRY_AFTER));
+		} catch (RuntimeException ignored) {
+			// No usable header: wait one second.
+		}
+		try {
+			Thread.sleep((long) (Math.max(0, Math.min(seconds, 10)) * 1000));
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Discord 발송이 중단되었습니다", exception);
+		}
+	}
+
+	/** One payload, or several titled "(1/2)", "(2/2)" when the fields do not fit in one Discord message. */
+	List<Map<String, Object>> buildPayloads(DiscordEmbedMessage message, Instant now) {
+		int budget = MAX_EMBED - lengthOf(clip(message.title(), MAX_TITLE)) - lengthOf(clip(message.description(), MAX_DESCRIPTION));
+		List<EmbedField> page = new ArrayList<>();
+		List<List<EmbedField>> pages = new ArrayList<>(List.of(page));
+		int used = 0;
+		for (EmbedField field : message.fields() == null ? List.<EmbedField>of() : message.fields()) {
+			String name = clip(StringUtils.hasText(field.name()) ? field.name() : "•", MAX_FIELD_NAME);
+			String value = clip(StringUtils.hasText(field.value()) ? field.value() : "—", MAX_FIELD_VALUE);
+			int length = name.length() + value.length();
+			if (page.size() == MAX_FIELDS || used + length > budget) {
+				page = new ArrayList<>();
+				pages.add(page);
+				used = 0;
+			}
+			page.add(new EmbedField(name, value, field.inline()));
+			used += length;
+		}
+		List<Map<String, Object>> payloads = new ArrayList<>();
+		for (int i = 0; i < pages.size(); i++) {
+			String part = pages.size() == 1 ? "" : " (%d/%d)".formatted(i + 1, pages.size());
+			payloads.add(buildPayload(message, part, i == 0, pages.get(i), now));
+		}
+		return payloads;
+	}
+
+	private Map<String, Object> buildPayload(
+			DiscordEmbedMessage message, String part, boolean first, List<EmbedField> fields, Instant now) {
 		Map<String, Object> embed = new LinkedHashMap<>();
-		embed.put("title", clip(message.title(), MAX_TITLE));
-		if (StringUtils.hasText(message.description())) {
+		embed.put("title", clip(message.title(), MAX_TITLE - part.length()) + part);
+		if (first && StringUtils.hasText(message.description())) {
 			embed.put("description", clip(message.description(), MAX_DESCRIPTION));
 		}
 		if (StringUtils.hasText(properties.publicPortfolioUrl())) {
@@ -140,31 +200,10 @@ public class DiscordNotificationSender {
 		embed.put("timestamp", now.toString());
 		embed.put("footer", Map.of("text", "My Portfolio · KST 기준"));
 
-		if (message.fields() != null && !message.fields().isEmpty()) {
-			int remainingBudget = 5500 - lengthOf(embed.get("title")) - lengthOf(embed.get("description"));
-			List<Map<String, Object>> fields = new ArrayList<>();
-			int total = message.fields().size();
-			int omitted = 0;
-			for (int i = 0; i < total; i++) {
-				EmbedField field = message.fields().get(i);
-				String name = clip(StringUtils.hasText(field.name()) ? field.name() : "•", MAX_FIELD_NAME);
-				String value = clip(StringUtils.hasText(field.value()) ? field.value() : "—", MAX_FIELD_VALUE);
-				// Unless this is the last field, keep one slot and some room to say how many were left out.
-				boolean last = i == total - 1;
-				if ((!last && fields.size() == MAX_FIELDS - 1)
-						|| remainingBudget - name.length() - value.length() < (last ? 0 : OMITTED_NOTE_ROOM)) {
-					omitted = total - i;
-					break;
-				}
-				remainingBudget -= (name.length() + value.length());
-				fields.add(Map.of("name", name, "value", value, "inline", field.inline()));
-			}
-			if (omitted > 0) {
-				fields.add(Map.of("name", "외 %d개".formatted(omitted), "value", "포트폴리오 화면에서 확인해 주세요.", "inline", false));
-			}
-			if (!fields.isEmpty()) {
-				embed.put("fields", fields);
-			}
+		if (!fields.isEmpty()) {
+			embed.put("fields", fields.stream()
+					.map(field -> Map.of("name", field.name(), "value", field.value(), "inline", field.inline()))
+					.toList());
 		}
 
 		return Map.of("embeds", List.of(embed));

@@ -35,15 +35,30 @@ public final class AiReportDtos {
 			/** Statements the server dropped because the input did not support them. Null on older reports. */
 			Integer removedCount,
 			/** Weekly report only. Calculated by the server, not by the AI. */
-			List<OpinionResult> opinionResults
+			List<OpinionResult> opinionResults,
+			/** Filled in by the server, not by the AI. Null on older reports. */
+			List<ReportSection> sections
 	) {
 		public StructuredReportContent(String headline, String overallSummary, String marketContext,
 				String ongoingContextSummary, String finalEasySummary, List<RiskAlert> riskAlerts,
 				List<HoldingAnalysis> holdingAnalyses, List<WatchlistSignal> watchlistSignals,
 				List<MarketSpotlight> marketSpotlights, List<String> actionChecklist) {
 			this(headline, overallSummary, marketContext, ongoingContextSummary, finalEasySummary,
-					riskAlerts, holdingAnalyses, watchlistSignals, marketSpotlights, actionChecklist, null, null, null);
+					riskAlerts, holdingAnalyses, watchlistSignals, marketSpotlights, actionChecklist, null, null, null, null);
 		}
+	}
+
+	/**
+	 * A topic made of plain values, such as indicators per stock. The report page shows it as its own tab and
+	 * Discord sends it as its own message, so a new topic needs no new screen code.
+	 */
+	public record ReportSection(String id, String title, List<SectionItem> items) {
+	}
+
+	public record SectionItem(String name, List<SectionFact> facts) {
+	}
+
+	public record SectionFact(String label, String value) {
 	}
 
 	/** How prices moved some weeks after the coach called a stock positive or risky. matched = moved the way it said. */

@@ -66,6 +66,6 @@ class ReportFactCheckerTest {
 	private static StructuredReportContent check(String headline, String summary, List<RiskAlert> alerts,
 			List<HoldingAnalysis> holdings, List<MarketSpotlight> spotlights) {
 		return ReportFactChecker.check(new StructuredReportContent(headline, summary, "", "", "", alerts, holdings,
-				List.of(), spotlights, List.of()), INPUT, List.of());
+				List.of(), spotlights, List.of()), INPUT, List.of(), List.of());
 	}
 }

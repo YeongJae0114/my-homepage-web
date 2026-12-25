@@ -16,8 +16,8 @@ class CandleMetricsCalculatorTest {
 	void computesReturnsMovingAverageDisparityDrawdownAndVolumeRatio() {
 		List<DailyCandle> candles = new ArrayList<>();
 		LocalDate start = LocalDate.of(2026, 10, 1);
-		// Build 25 daily candles: days 0..23 at close=100, high=120, low=95, vol=1000; day 24 at close=110, vol=2500
-		for (int i = 0; i < 24; i++) {
+		// Build 60 daily candles: days 0..58 at close=100, high=120, low=95, vol=1000; day 59 at close=110, vol=2900
+		for (int i = 0; i < 59; i++) {
 			candles.add(new DailyCandle(
 					start.plusDays(i),
 					new BigDecimal("100"),
@@ -27,7 +27,7 @@ class CandleMetricsCalculatorTest {
 					new BigDecimal("1000")));
 		}
 		candles.add(new DailyCandle(
-				start.plusDays(24),
+				start.plusDays(59),
 				new BigDecimal("102"),
 				new BigDecimal("112"),
 				new BigDecimal("100"),
@@ -41,6 +41,7 @@ class CandleMetricsCalculatorTest {
 		assertThat(metrics.return1dPct()).isEqualByComparingTo("10.00");
 		assertThat(metrics.return5dPct()).isEqualByComparingTo("10.00");
 		assertThat(metrics.return20dPct()).isEqualByComparingTo("10.00");
+		assertThat(metrics.return60dPct()).isEqualByComparingTo("10.00");
 		// MA20 = (19 * 100 + 110) / 20 = 100.5 -> disparity = (110 - 100.5) / 100.5 * 100 = 9.45%
 		assertThat(metrics.ma20()).isEqualByComparingTo("100.5");
 		assertThat(metrics.ma20DisparityPct()).isEqualByComparingTo("9.45");
@@ -50,5 +51,13 @@ class CandleMetricsCalculatorTest {
 		assertThat(metrics.drawdownFromHigh60dPct()).isEqualByComparingTo("-8.33");
 		// 20d avg volume = (19 * 1000 + 2900) / 20 = 1095 -> 2900 / 1095 = 2.65x
 		assertThat(metrics.volumeRatio20d()).isEqualByComparingTo("2.65");
+
+		// A stock added a month ago has no 60-day figures; the shorter ones still work.
+		CandleMetrics recent = CandleMetricsCalculator.compute(candles.subList(30, 60));
+		assertThat(recent.return20dPct()).isEqualByComparingTo("10.00");
+		assertThat(recent.return60dPct()).isNull();
+		assertThat(recent.high60d()).isNull();
+		assertThat(recent.low60d()).isNull();
+		assertThat(recent.drawdownFromHigh60dPct()).isNull();
 	}
 }
