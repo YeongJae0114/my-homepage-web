@@ -6,6 +6,7 @@ import static org.springframework.test.web.client.ExpectedCount.once;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.myhome.backend.config.AlexProperties;
@@ -20,6 +21,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -82,7 +84,8 @@ class AlexVoiceServiceTest {
 		Optional<SynthesizedAudio> wav = service.synthesize("안녕하세요 대표님");
 		assertThat(wav).isPresent();
 		assertThat(wav.get().contentType()).isEqualTo("audio/wav");
-		assertThat(wav.get().bytes().length).isEqualTo(44 + fakePcm.length);
+		int expectedSilence = (24_000 * (AlexVoiceService.WAV_LEAD_SILENCE_MS + AlexVoiceService.WAV_TRAIL_SILENCE_MS) / 1000) * 2;
+		assertThat(wav.get().bytes().length).isEqualTo(44 + expectedSilence + fakePcm.length);
 		assertThat(new String(wav.get().bytes(), 0, 4, StandardCharsets.US_ASCII)).isEqualTo("RIFF");
 		assertThat(new String(wav.get().bytes(), 8, 4, StandardCharsets.US_ASCII)).isEqualTo("WAVE");
 		assertThat(service.getSettings().monthlyUsedChars()).isEqualTo("안녕하세요 대표님".length());
@@ -104,5 +107,28 @@ class AlexVoiceServiceTest {
 
 		geminiServer.verify();
 		cloudServer.verify();
+	}
+
+	@Test
+	void retriesOnceWhenGeminiTtsReturns429SoWeatherStillUsesGoogleVoice() {
+		RestClient.Builder geminiBuilder = RestClient.builder().baseUrl("https://gemini.test");
+		MockRestServiceServer geminiServer = MockRestServiceServer.bindTo(geminiBuilder).build();
+
+		byte[] fakePcm = new byte[] {10, 20, 30, 40};
+		String pcmBase64 = Base64.getEncoder().encodeToString(fakePcm);
+		String url = "https://gemini.test/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
+		geminiServer.expect(once(), requestTo(url)).andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		geminiServer.expect(once(), requestTo(url)).andRespond(withSuccess("""
+				{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"audio/L16;rate=24000","data":"%s"}}]}}]}"""
+				.formatted(pcmBase64), MediaType.APPLICATION_JSON));
+
+		AlexVoiceService service = new AlexVoiceService(
+				new AlexProperties("hash", "alex-tts-key", null),
+				counter, jdbcClient, geminiBuilder.build(), RestClient.builder().build());
+
+		Optional<SynthesizedAudio> wav = service.synthesize("오늘 날씨입니다. 지금 기온은 영하 2도입니다.");
+		assertThat(wav).isPresent();
+		assertThat(wav.get().contentType()).isEqualTo("audio/wav");
+		geminiServer.verify();
 	}
 }

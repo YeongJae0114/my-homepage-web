@@ -24,12 +24,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -51,8 +53,12 @@ public class AlexVoiceService {
 
 	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 	private static final String GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
-	private static final Duration TIMEOUT = Duration.ofSeconds(15);
+	private static final Duration TIMEOUT = Duration.ofSeconds(30);
 	private static final int DEFAULT_PCM_SAMPLE_RATE = 24_000;
+	/** Pre-roll silence prevents Samsung/Android audio amp ramp-in from making the first words start quiet. */
+	static final int WAV_LEAD_SILENCE_MS = 350;
+	static final int WAV_TRAIL_SILENCE_MS = 150;
+	private static final long RETRY_DELAY_MS = 1_500L;
 	private static final Pattern RATE_PATTERN = Pattern.compile("rate=(\\d+)");
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -117,18 +123,20 @@ public class AlexVoiceService {
 	private final RestClient geminiRestClient;
 	private final RestClient cloudRestClient;
 	private final TtsProvider defaultProvider;
+	private final long retryDelayMs;
+	private final Object geminiSynthesisLock = new Object();
 
 	@Autowired
 	public AlexVoiceService(AlexProperties properties, AlexCounter counter, JdbcClient jdbcClient) {
 		this(properties, counter, jdbcClient,
 				RestClient.builder().requestFactory(requestFactory()).baseUrl("https://generativelanguage.googleapis.com").build(),
 				RestClient.builder().requestFactory(requestFactory()).baseUrl("https://texttospeech.googleapis.com").build(),
-				TtsProvider.GEMINI_TTS);
+				TtsProvider.GEMINI_TTS, RETRY_DELAY_MS);
 	}
 
 	/** Backwards-compatible package-private constructor for legacy Cloud TTS unit tests. */
 	AlexVoiceService(AlexProperties properties, AlexCounter counter, RestClient cloudRestClient) {
-		this(properties, counter, null, cloudRestClient, cloudRestClient, TtsProvider.CLOUD_TTS);
+		this(properties, counter, null, cloudRestClient, cloudRestClient, TtsProvider.CLOUD_TTS, 0L);
 	}
 
 	AlexVoiceService(
@@ -138,7 +146,7 @@ public class AlexVoiceService {
 			RestClient geminiRestClient,
 			RestClient cloudRestClient
 	) {
-		this(properties, counter, jdbcClient, geminiRestClient, cloudRestClient, TtsProvider.GEMINI_TTS);
+		this(properties, counter, jdbcClient, geminiRestClient, cloudRestClient, TtsProvider.GEMINI_TTS, 0L);
 	}
 
 	private AlexVoiceService(
@@ -147,7 +155,8 @@ public class AlexVoiceService {
 			JdbcClient jdbcClient,
 			RestClient geminiRestClient,
 			RestClient cloudRestClient,
-			TtsProvider defaultProvider
+			TtsProvider defaultProvider,
+			long retryDelayMs
 	) {
 		this.properties = properties;
 		this.counter = counter;
@@ -155,6 +164,7 @@ public class AlexVoiceService {
 		this.geminiRestClient = geminiRestClient;
 		this.cloudRestClient = cloudRestClient;
 		this.defaultProvider = defaultProvider;
+		this.retryDelayMs = retryDelayMs;
 	}
 
 	private static SimpleClientHttpRequestFactory requestFactory() {
@@ -219,52 +229,82 @@ public class AlexVoiceService {
 	}
 
 	private Optional<SynthesizedAudio> synthesizeWithGemini(String text, StoredSettings settings) {
-		try {
-			String prompt = StringUtils.hasText(settings.stylePrompt())
-					? settings.stylePrompt() + "\n\n" + text
-					: text;
-			Map<String, Object> body = Map.of(
-					"contents", List.of(Map.of(
-							"role", "user",
-							"parts", List.of(Map.of("text", prompt)))),
-					"generationConfig", Map.of(
-							"responseModalities", List.of("AUDIO"),
-							"speechConfig", Map.of(
-									"voiceConfig", Map.of(
-											"prebuiltVoiceConfig", Map.of("voiceName", settings.voiceName())))));
+		String prompt = StringUtils.hasText(settings.stylePrompt())
+				? settings.stylePrompt() + "\n\n" + text
+				: text;
+		Map<String, Object> body = Map.of(
+				"contents", List.of(Map.of(
+						"role", "user",
+						"parts", List.of(Map.of("text", prompt)))),
+				"generationConfig", Map.of(
+						"responseModalities", List.of("AUDIO"),
+						"speechConfig", Map.of(
+								"voiceConfig", Map.of(
+										"prebuiltVoiceConfig", Map.of("voiceName", settings.voiceName())))));
 
-			String raw = geminiRestClient.post()
-					.uri("/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent")
-					.header("x-goog-api-key", properties.ttsApiKey().trim())
-					.contentType(MediaType.APPLICATION_JSON)
-					.accept(MediaType.APPLICATION_JSON)
-					.body(body)
-					.retrieve()
-					.body(String.class);
+		// Serialize calls from the bedside phone (e.g., greeting + prefetched weather) so concurrent requests
+		// do not trigger Gemini TTS rate-limit 429s that would cause weather to fall back to phone TTS.
+		synchronized (geminiSynthesisLock) {
+			for (int attempt = 1; attempt <= 2; attempt++) {
+				try {
+					String raw = geminiRestClient.post()
+							.uri("/v1beta/models/" + GEMINI_TTS_MODEL + ":generateContent")
+							.header("x-goog-api-key", properties.ttsApiKey().trim())
+							.contentType(MediaType.APPLICATION_JSON)
+							.accept(MediaType.APPLICATION_JSON)
+							.body(body)
+							.retrieve()
+							.body(String.class);
 
-			JsonNode root = JSON.readTree(raw == null ? "{}" : raw);
-			JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
-			for (JsonNode part : parts) {
-				JsonNode inline = part.path("inlineData");
-				String base64 = inline.path("data").asString("");
-				if (!StringUtils.hasText(base64)) {
-					continue;
+					Optional<SynthesizedAudio> audio = extractGeminiAudio(raw);
+					if (audio.isPresent()) {
+						return audio;
+					}
+					log.warn("Gemini TTS returned no inline audio data for Alex (attempt {}).", attempt);
+				} catch (RestClientResponseException exception) {
+					int status = exception.getStatusCode().value();
+					boolean retryable = status == HttpStatus.TOO_MANY_REQUESTS.value()
+							|| status == HttpStatus.SERVICE_UNAVAILABLE.value()
+							|| status == HttpStatus.BAD_GATEWAY.value();
+					log.warn("Gemini TTS HTTP {} for Alex (attempt {}): {}", status, attempt, exception.getMessage());
+					if (!retryable) {
+						return Optional.empty();
+					}
+				} catch (RuntimeException exception) {
+					log.warn("Gemini TTS did not speak for Alex (attempt {}): {}", attempt, exception.getMessage());
 				}
-				String mimeType = inline.path("mimeType").asString("audio/L16;rate=24000");
-				byte[] decoded = Base64.getDecoder().decode(base64);
-				String lowerMime = mimeType.toLowerCase(Locale.ROOT);
-				if (lowerMime.startsWith("audio/l16") || lowerMime.startsWith("audio/pcm")) {
-					int sampleRate = parseSampleRate(mimeType);
-					return Optional.of(new SynthesizedAudio(wrapPcmAsWav(decoded, sampleRate), "audio/wav"));
+				if (attempt == 1 && retryDelayMs > 0) {
+					try {
+						Thread.sleep(retryDelayMs);
+					} catch (InterruptedException ie) {
+						Thread.currentThread().interrupt();
+						return Optional.empty();
+					}
 				}
-				return Optional.of(new SynthesizedAudio(decoded, mimeType));
 			}
-			log.warn("Gemini TTS returned no inline audio data for Alex.");
-			return Optional.empty();
-		} catch (RuntimeException exception) {
-			log.warn("Gemini TTS did not speak for Alex: {}", exception.getMessage());
 			return Optional.empty();
 		}
+	}
+
+	private static Optional<SynthesizedAudio> extractGeminiAudio(String raw) {
+		JsonNode root = JSON.readTree(raw == null ? "{}" : raw);
+		JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+		for (JsonNode part : parts) {
+			JsonNode inline = part.path("inlineData");
+			String base64 = inline.path("data").asString("");
+			if (!StringUtils.hasText(base64)) {
+				continue;
+			}
+			String mimeType = inline.path("mimeType").asString("audio/L16;rate=24000");
+			byte[] decoded = Base64.getDecoder().decode(base64);
+			String lowerMime = mimeType.toLowerCase(Locale.ROOT);
+			if (lowerMime.startsWith("audio/l16") || lowerMime.startsWith("audio/pcm")) {
+				int sampleRate = parseSampleRate(mimeType);
+				return Optional.of(new SynthesizedAudio(wrapPcmAsWav(decoded, sampleRate), "audio/wav"));
+			}
+			return Optional.of(new SynthesizedAudio(decoded, mimeType));
+		}
+		return Optional.empty();
 	}
 
 	private Optional<SynthesizedAudio> synthesizeWithCloudTts(String text, StoredSettings settings) {
@@ -355,13 +395,18 @@ public class AlexVoiceService {
 		return DEFAULT_PCM_SAMPLE_RATE;
 	}
 
-	/** Wraps raw 16-bit signed little-endian mono PCM into a standard 44-byte RIFF/WAVE container. */
+	/**
+	 * Wraps raw 16-bit signed little-endian mono PCM into a standard 44-byte RIFF/WAVE container,
+	 * padded with a short lead-in/trail silence so Android speaker ramp-in finishes before the first syllable.
+	 */
 	static byte[] wrapPcmAsWav(byte[] pcmData, int sampleRate) {
 		int numChannels = 1;
 		int bitsPerSample = 16;
-		int byteRate = sampleRate * numChannels * bitsPerSample / 8;
-		int blockAlign = numChannels * bitsPerSample / 8;
-		int dataSize = pcmData.length;
+		int bytesPerSample = numChannels * bitsPerSample / 8;
+		int byteRate = sampleRate * bytesPerSample;
+		int leadSilenceBytes = (sampleRate * WAV_LEAD_SILENCE_MS / 1000) * bytesPerSample;
+		int trailSilenceBytes = (sampleRate * WAV_TRAIL_SILENCE_MS / 1000) * bytesPerSample;
+		int dataSize = leadSilenceBytes + pcmData.length + trailSilenceBytes;
 		int chunkSize = 36 + dataSize;
 
 		ByteBuffer header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
@@ -374,14 +419,16 @@ public class AlexVoiceService {
 		header.putShort((short) numChannels);
 		header.putInt(sampleRate);
 		header.putInt(byteRate);
-		header.putShort((short) blockAlign);
+		header.putShort((short) bytesPerSample);
 		header.putShort((short) bitsPerSample);
 		header.put("data".getBytes(StandardCharsets.US_ASCII));
 		header.putInt(dataSize);
 
 		ByteArrayOutputStream out = new ByteArrayOutputStream(44 + dataSize);
 		out.writeBytes(header.array());
+		out.writeBytes(new byte[leadSilenceBytes]);
 		out.writeBytes(pcmData);
+		out.writeBytes(new byte[trailSilenceBytes]);
 		return out.toByteArray();
 	}
 }
