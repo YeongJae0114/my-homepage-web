@@ -320,6 +320,16 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			}
 		}
 
+		// Owner-triggered syncs show their failures on screen; only the scheduled ones fail unseen.
+		if (alertService != null && !manualTrigger && !targets.isEmpty()) {
+			try {
+				alertService.trackCollection(scope == PriceSyncScope.KR ? "국내" : "미국", collectedQuotes.isEmpty(),
+						failures.isEmpty() ? null : failures.get(0).reason());
+			} catch (RuntimeException exception) {
+				log.warn("Collection outage notice failed: {}", exception.getMessage());
+			}
+		}
+
 		String label = switch (scope) {
 			case KR -> "국내 " + krSession.tradingDate();
 			case US -> "해외 " + usSession.tradingDate();

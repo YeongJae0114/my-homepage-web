@@ -15,6 +15,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.authentication.RememberMeServices;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -31,6 +32,7 @@ public class AuthController {
 
 	private final AuthenticationManager authenticationManager;
 	private final LoginAttemptGuard loginAttemptGuard;
+	private final RememberMeServices rememberMeServices;
 	private final SecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
 	/** Always 200. Also issues the XSRF-TOKEN cookie the SPA needs before its first POST. */
@@ -71,6 +73,9 @@ public class AuthController {
 		context.setAuthentication(authentication);
 		SecurityContextHolder.setContext(context);
 		securityContextRepository.saveContext(context, httpRequest, httpResponse);
+		if (Boolean.TRUE.equals(request.rememberMe())) {
+			rememberMeServices.loginSuccess(httpRequest, httpResponse, authentication);
+		}
 
 		return ResponseEntity.noContent().build();
 	}

@@ -3,6 +3,7 @@ package com.myhome.backend.domain.portfolio.scheduler;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.service.AiReportService;
+import com.myhome.backend.domain.portfolio.service.AlertService;
 import com.myhome.backend.domain.portfolio.service.MarketDataSyncService;
 import com.myhome.backend.domain.portfolio.service.MarketRadarService;
 import com.myhome.backend.domain.portfolio.service.SnapshotService;
@@ -30,18 +31,21 @@ public class PortfolioCollectScheduler {
 	private final SnapshotService snapshotService;
 	private final AiReportService aiReportService;
 	private final MarketRadarService marketRadarService;
+	private final AlertService alertService;
 
 	@Autowired
 	public PortfolioCollectScheduler(
 			MarketDataSyncService syncService,
 			SnapshotService snapshotService,
 			AiReportService aiReportService,
-			MarketRadarService marketRadarService
+			MarketRadarService marketRadarService,
+			AlertService alertService
 	) {
 		this.syncService = syncService;
 		this.snapshotService = snapshotService;
 		this.aiReportService = aiReportService;
 		this.marketRadarService = marketRadarService;
+		this.alertService = alertService;
 	}
 
 	public PortfolioCollectScheduler(
@@ -49,11 +53,11 @@ public class PortfolioCollectScheduler {
 			SnapshotService snapshotService,
 			AiReportService aiReportService
 	) {
-		this(syncService, snapshotService, aiReportService, null);
+		this(syncService, snapshotService, aiReportService, null, null);
 	}
 
 	public PortfolioCollectScheduler(MarketDataSyncService syncService, SnapshotService snapshotService) {
-		this(syncService, snapshotService, null, null);
+		this(syncService, snapshotService, null, null, null);
 	}
 
 	/** Every five minutes, through ten minutes after the regular close. */
@@ -76,6 +80,14 @@ public class PortfolioCollectScheduler {
 	@Scheduled(cron = "${portfolio.schedule.us-prices:0 0 7 * * TUE-SAT}", zone = SEOUL)
 	public void collectUsPrices() {
 		syncService.collectScheduledPrices(PriceSyncScope.US);
+	}
+
+	/** From 07:05 KST, every day: Saturday carries Friday's US session. The repeats only matter if Discord was down. */
+	@Scheduled(cron = "${portfolio.schedule.held-alerts:0 5/30 7-9 * * *}", zone = SEOUL)
+	public void sendHeldAlerts() {
+		if (alertService != null) {
+			alertService.sendHeldAlerts();
+		}
 	}
 
 	/** Eximbank publishes around 11:00 KST on business days. */

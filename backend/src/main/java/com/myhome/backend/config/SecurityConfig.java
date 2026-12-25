@@ -1,6 +1,9 @@
 package com.myhome.backend.config;
 
+import java.time.Duration;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -23,6 +26,8 @@ import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
+import org.springframework.security.web.authentication.rememberme.TokenBasedRememberMeServices;
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -36,6 +41,7 @@ import org.springframework.util.StringUtils;
 public class SecurityConfig {
 
 	private static final String OWNER_ROLE = "OWNER";
+	private static final Duration REMEMBER_ME = Duration.ofDays(30);
 
 	/** Alex, the bedside phone: its token opens /api/alex/** and nothing else, and the owner session does not open it. */
 	@Bean
@@ -57,7 +63,7 @@ public class SecurityConfig {
 	}
 
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, TokenBasedRememberMeServices rememberMe) throws Exception {
 		PathPatternRequestMatcher.Builder path = PathPatternRequestMatcher.withDefaults();
 
 		http
@@ -70,6 +76,8 @@ public class SecurityConfig {
 				.csrf(csrf -> csrf
 						.csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
 						.csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+						// By default a remember-me login drops the XSRF-TOKEN cookie, and the open page's next save gets a 403.
+						.sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy())
 						.requireCsrfProtectionMatcher(new AndRequestMatcher(
 								CsrfFilter.DEFAULT_CSRF_MATCHER,
 								new OrRequestMatcher(path.matcher("/api/auth/**"), path.matcher("/api/portfolio/**")))))
@@ -77,6 +85,7 @@ public class SecurityConfig {
 						.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 				.formLogin(AbstractHttpConfigurer::disable)
 				.httpBasic(AbstractHttpConfigurer::disable)
+				.rememberMe(remember -> remember.rememberMeServices(rememberMe).key(rememberMe.getKey()))
 				.logout(logout -> logout
 						.logoutRequestMatcher(path.matcher(HttpMethod.POST, "/api/auth/logout"))
 						.logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT))
@@ -114,6 +123,25 @@ public class SecurityConfig {
 				.password(passwordHash)
 				.roles(OWNER_ROLE)
 				.build());
+	}
+
+	/**
+	 * Keeps a device signed in across deploys and idle time, only when the owner asks for it at login.
+	 * The cookie is signed with the password hash, so changing the password signs out every remembered device.
+	 */
+	@Bean
+	TokenBasedRememberMeServices rememberMeServices(
+			OwnerProperties owner,
+			UserDetailsService userDetailsService,
+			@Value("${server.servlet.session.cookie.secure:true}") boolean secureCookie
+	) {
+		String key = StringUtils.hasText(owner.passwordHash()) ? owner.passwordHash().trim() : UUID.randomUUID().toString();
+		TokenBasedRememberMeServices services = new TokenBasedRememberMeServices(key, userDetailsService);
+		services.setAlwaysRemember(true); // AuthController calls it only when "remember me" was checked.
+		services.setTokenValiditySeconds((int) REMEMBER_ME.toSeconds());
+		services.setUseSecureCookie(secureCookie);
+		services.setCookieCustomizer(cookie -> cookie.setAttribute("SameSite", "Strict"));
+		return services;
 	}
 
 	@Bean

@@ -254,6 +254,29 @@ class MarketDataSyncServiceTest {
 		}
 	}
 
+	@Test
+	void onlyScheduledCollectionReportsATotalFailure() {
+		KisClient kisClient = mock(KisClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		AlertService alertService = mock(AlertService.class);
+		ZonedDateTime open = ZonedDateTime.parse("2026-12-16T14:00:00+09:00[Asia/Seoul]");
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(marketDataService.collectionTargets(true)).thenReturn(List.of(
+				instrument(1L, "069500", "KODEX 200", Market.KRX), instrument(2L, "360750", "TIGER S&P500", Market.KRX)));
+		when(kisClient.fetchDomesticPrice(any())).thenThrow(new IllegalStateException("KIS 점검"));
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(kisClient, mock(KeximFxClient.class),
+				marketDataService, new IntegrationStatus(), PROPERTIES, alertService, Clock.fixed(open.toInstant(), ZoneOffset.UTC), 0L);
+
+		service.syncPricesOnDemand(PriceSyncScope.KR, false);
+		verify(alertService, never()).trackCollection(any(), anyBoolean(), any());
+		service.collectScheduledSession(Market.KRX, open);
+		verify(alertService).trackCollection("국내", true, "KIS 점검");
+
+		org.mockito.Mockito.doReturn(new BigDecimal("35000")).when(kisClient).fetchDomesticPrice("069500");
+		service.collectScheduledSession(Market.KRX, open);
+		verify(alertService).trackCollection("국내", false, "KIS 점검"); // one symbol still failing is not an outage
+	}
+
 	private static Instrument instrument(Long id, String symbol, String name, Market market) {
 		Instrument entity = Instrument.builder()
 				.symbol(symbol)

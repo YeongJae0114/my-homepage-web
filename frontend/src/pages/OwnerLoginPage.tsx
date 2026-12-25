@@ -28,6 +28,7 @@ export function OwnerLoginPage() {
   const destination = briefing && /^[1-9]\d{0,15}$/.test(briefing) ? `/portfolio?briefing=${briefing}` : "/portfolio";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -41,7 +42,7 @@ export function OwnerLoginPage() {
     setError(null);
 
     try {
-      await loginOwner(username, password);
+      await loginOwner(username, password, rememberMe);
       await refresh();
       navigate(destination, { replace: true });
     } catch (loginError) {
@@ -84,6 +85,17 @@ export function OwnerLoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
+          </label>
+
+          <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-400">
+            <input
+              type="checkbox"
+              name="rememberMe"
+              checked={rememberMe}
+              onChange={(event) => setRememberMe(event.target.checked)}
+              className="h-4 w-4 rounded border-white/20 bg-surface-900 accent-emerald-300"
+            />
+            Keep me signed in for 30 days
           </label>
 
           {error ? (

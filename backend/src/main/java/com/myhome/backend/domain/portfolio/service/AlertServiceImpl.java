@@ -12,6 +12,7 @@ import com.myhome.backend.domain.portfolio.entity.AlertRule.RuleType;
 import com.myhome.backend.domain.portfolio.entity.AlertRuleTrigger;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog;
+import com.myhome.backend.domain.portfolio.entity.NotificationLog.Channel;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.repository.AlertRuleRepository;
@@ -25,12 +26,16 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -47,7 +52,11 @@ import org.springframework.web.server.ResponseStatusException;
 public class AlertServiceImpl implements AlertService {
 
 	private static final int DEFAULT_COOLDOWN_MINUTES = 240;
-	private static final int MAX_DISCORD_EMBED_FIELDS = 25;
+	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+	private static final DateTimeFormatter HOUR_MINUTE = DateTimeFormatter.ofPattern("HH:mm");
+	/** Also the marker that finds held rows again; rows suppressed for other reasons are never resent. */
+	static final String HELD_NOTE = "방해금지 시간: 아침 알림에 모아 보냅니다";
+	private static final int OUTAGE_STREAK = 3;
 
 	private final AlertRuleRepository ruleRepository;
 	private final AlertRuleTriggerRepository triggerRepository;
@@ -56,6 +65,9 @@ public class AlertServiceImpl implements AlertService {
 	private final LedgerTransactionRepository transactionRepository;
 	private final DiscordNotificationSender discordSender;
 	private final Clock clock;
+	/** ponytail: in memory, so a restart during an outage announces it again; store it if that gets noisy. */
+	private final Map<String, Integer> collectionFailures = new ConcurrentHashMap<>();
+	private final Set<String> announcedOutages = ConcurrentHashMap.newKeySet();
 
 	@Autowired
 	public AlertServiceImpl(
@@ -188,6 +200,7 @@ public class AlertServiceImpl implements AlertService {
 		}
 
 		Instant now = clock.instant();
+		boolean quiet = discordSender.isQuietNow();
 		Map<Long, BigDecimal> avgPriceByInstrument = computeWeightedAvgLocalPrice();
 		Map<Long, QuotedInstrument> quoteByInstrument = quotes.stream()
 				.collect(Collectors.toMap(q -> q.instrument().getId(), Function.identity(), (a, b) -> b));
@@ -206,7 +219,9 @@ public class AlertServiceImpl implements AlertService {
 		List<TriggeredHit> hits = new ArrayList<>();
 		for (AlertRule rule : activeRules) {
 			boolean globalRule = rule.getInstrumentId() == null;
-			if (!globalRule && !cooldownElapsed(rule.getLastTriggeredAt(), rule.getCooldownMinutes(), now)) {
+			// A rule with a short cooldown would repeat the same line all night in the morning message.
+			int cooldown = quiet ? Math.max(rule.getCooldownMinutes(), DEFAULT_COOLDOWN_MINUTES) : rule.getCooldownMinutes();
+			if (!globalRule && !cooldownElapsed(rule.getLastTriggeredAt(), cooldown, now)) {
 				continue;
 			}
 			List<QuotedInstrument> candidates = globalRule
@@ -219,7 +234,7 @@ public class AlertServiceImpl implements AlertService {
 				if (globalRule) {
 					AlertRuleTrigger previous = triggersByKey.get(new RuleInstrumentKey(rule.getId(), instrumentId));
 					Instant lastFired = previous == null ? null : previous.getLastTriggeredAt();
-					if (!cooldownElapsed(lastFired, rule.getCooldownMinutes(), now)) {
+					if (!cooldownElapsed(lastFired, cooldown, now)) {
 						continue;
 					}
 				}
@@ -238,22 +253,26 @@ public class AlertServiceImpl implements AlertService {
 			return;
 		}
 
-		List<EmbedField> fields = new ArrayList<>();
-		int displayLimit = hits.size() > MAX_DISCORD_EMBED_FIELDS ? MAX_DISCORD_EMBED_FIELDS - 1 : hits.size();
-		for (int i = 0; i < displayLimit; i++) {
-			TriggeredHit hit = hits.get(i);
-			String scopeBadge = hit.held() ? "[보유]" : "[관심]";
-			fields.add(new EmbedField(
-					"%s %s (%s)".formatted(scopeBadge, hit.quoted().instrument().getName(), hit.quoted().instrument().getSymbol()),
-					hit.detail(),
-					false));
+		if (quiet) {
+			logRepository.saveAll(hits.stream()
+					.map(hit -> NotificationLog.builder()
+							.channel(Channel.DISCORD)
+							.eventType(EventType.ALERT_RULE)
+							.alertRuleId(hit.rule().getId())
+							.title(hit.label())
+							.bodyPreview(hit.detail())
+							.status(DeliveryStatus.SUPPRESSED)
+							.errorMessage(HELD_NOTE)
+							.sentAt(now)
+							.build())
+					.toList());
+			markTriggered(hits, triggersByKey, now);
+			return;
 		}
-		if (hits.size() > displayLimit) {
-			fields.add(new EmbedField(
-					"추가 도달 종목",
-					"외 %d개 종목이 조건에 동시 도달했습니다. 포트폴리오 화면에서 확인해 주세요.".formatted(hits.size() - displayLimit),
-					false));
-		}
+
+		List<EmbedField> fields = hits.stream()
+				.map(hit -> new EmbedField(hit.label(), hit.detail(), false))
+				.toList();
 
 		Long singleRuleId = hits.stream().map(h -> h.rule().getId()).distinct().count() == 1
 				? hits.get(0).rule().getId() : null;
@@ -281,28 +300,94 @@ public class AlertServiceImpl implements AlertService {
 				fields), false);
 
 		if (logEntry.getStatus() == DeliveryStatus.SENT) {
-			Map<Long, AlertRule> triggeredRules = new LinkedHashMap<>();
-			List<AlertRuleTrigger> triggersToSave = new ArrayList<>();
-			for (TriggeredHit hit : hits) {
-				triggeredRules.putIfAbsent(hit.rule().getId(), hit.rule());
-				if (hit.rule().getInstrumentId() == null) {
-					RuleInstrumentKey key = new RuleInstrumentKey(hit.rule().getId(), hit.quoted().instrument().getId());
-					AlertRuleTrigger existingTrigger = triggersByKey.get(key);
-					if (existingTrigger != null) {
-						existingTrigger.markTriggered(now);
-					} else {
-						AlertRuleTrigger created = new AlertRuleTrigger(hit.rule().getId(), hit.quoted().instrument().getId(), now);
-						triggersByKey.put(key, created);
-						triggersToSave.add(created);
-					}
+			markTriggered(hits, triggersByKey, now);
+		}
+	}
+
+	@Override
+	@Transactional
+	public void sendHeldAlerts() {
+		if (!discordSender.isConfigured() || discordSender.isQuietNow()) {
+			return;
+		}
+		List<NotificationLog> held = logRepository.findByStatusAndErrorMessageAndSentAtAfterOrderByIdAsc(
+				DeliveryStatus.SUPPRESSED, HELD_NOTE, clock.instant().minus(Duration.ofDays(1)));
+		if (held.isEmpty()) {
+			return;
+		}
+		Map<String, String> detailsByStock = new LinkedHashMap<>();
+		for (NotificationLog entry : held) {
+			String line = "%s · %s".formatted(HOUR_MINUTE.format(entry.getSentAt().atZone(SEOUL)), entry.getBodyPreview());
+			detailsByStock.merge(entry.getTitle(), line, (before, next) -> before + "\n" + next);
+		}
+		NotificationLog sent = discordSender.send(new DiscordEmbedMessage(
+				EventType.ALERT_RULE,
+				null,
+				null,
+				"🌙 밤사이 시세 알림 (%d종목)".formatted(detailsByStock.size()),
+				"방해금지 시간에 설정한 조건에 도달한 종목입니다. 가격은 도달한 시각 기준입니다.",
+				DiscordNotificationSender.COLOR_WARNING_AMBER,
+				detailsByStock.entrySet().stream()
+						.map(entry -> new EmbedField(entry.getKey(), entry.getValue(), false))
+						.toList()), false);
+		if (sent.getStatus() == DeliveryStatus.SENT) {
+			held.forEach(NotificationLog::markDelivered);
+		}
+	}
+
+	@Override
+	public void trackCollection(String market, boolean failed, String reason) {
+		int streak = 0;
+		if (failed) {
+			streak = collectionFailures.merge(market, 1, Integer::sum);
+		} else {
+			collectionFailures.remove(market);
+		}
+		boolean announced = announcedOutages.contains(market);
+		if (announced == failed || (failed && streak < OUTAGE_STREAK)
+				|| !discordSender.isConfigured() || discordSender.isQuietNow()) {
+			return;
+		}
+		NotificationLog sent = discordSender.send(new DiscordEmbedMessage(
+				EventType.SYSTEM_ERROR,
+				null,
+				null,
+				failed ? "⚠️ %s 시세를 받지 못하고 있습니다".formatted(market) : "✅ %s 시세 수집이 복구됐습니다".formatted(market),
+				failed ? "%d번 연속 실패했습니다. 복구될 때까지 자산은 마지막으로 받은 시세로 계산됩니다.".formatted(streak)
+						: "다시 최신 시세로 자산을 계산합니다.",
+				failed ? DiscordNotificationSender.COLOR_WARNING_AMBER : DiscordNotificationSender.COLOR_REPORT_EMERALD,
+				failed && StringUtils.hasText(reason) ? List.of(new EmbedField("사유", reason, false)) : List.of()), false);
+		if (sent.getStatus() == DeliveryStatus.SENT) {
+			if (failed) {
+				announcedOutages.add(market);
+			} else {
+				announcedOutages.remove(market);
+			}
+		}
+	}
+
+	private void markTriggered(List<TriggeredHit> hits, Map<RuleInstrumentKey, AlertRuleTrigger> triggersByKey, Instant now) {
+		Map<Long, AlertRule> triggeredRules = new LinkedHashMap<>();
+		List<AlertRuleTrigger> triggersToSave = new ArrayList<>();
+		for (TriggeredHit hit : hits) {
+			triggeredRules.putIfAbsent(hit.rule().getId(), hit.rule());
+			if (hit.rule().getInstrumentId() == null) {
+				RuleInstrumentKey key = new RuleInstrumentKey(hit.rule().getId(), hit.quoted().instrument().getId());
+				AlertRuleTrigger existingTrigger = triggersByKey.get(key);
+				if (existingTrigger != null) {
+					existingTrigger.markTriggered(now);
+				} else {
+					AlertRuleTrigger created = new AlertRuleTrigger(hit.rule().getId(), hit.quoted().instrument().getId(), now);
+					triggersByKey.put(key, created);
+					triggersToSave.add(created);
 				}
 			}
-			for (AlertRule rule : triggeredRules.values()) {
-				rule.markTriggered(now);
-			}
-			if (!triggersToSave.isEmpty()) {
-				triggerRepository.saveAll(triggersToSave);
-			}
+		}
+		for (AlertRule rule : triggeredRules.values()) {
+			rule.markTriggered(now);
+		}
+		if (!triggersToSave.isEmpty()) {
+			triggerRepository.saveAll(triggersToSave);
 		}
 	}
 
@@ -392,7 +477,8 @@ public class AlertServiceImpl implements AlertService {
 						: returnPct.compareTo(threshold) <= 0;
 				yield matched
 						? "평단 대비 **%s%%** · 현재가 %s%s / 평단 %s%s (기준 %s%%)%s".formatted(
-								signedPct(returnPct), fmt(price), unit, fmt(avgLocalPrice.setScale(0, RoundingMode.HALF_UP)), unit,
+								signedPct(returnPct), fmt(price), unit, fmt(avgLocalPrice.setScale(
+								"KRW".equals(quoted.instrument().getTradingCurrency()) ? 0 : 2, RoundingMode.HALF_UP)), unit,
 								signedPct(threshold), memoSuffix(rule))
 						: null;
 			}
@@ -416,6 +502,10 @@ public class AlertServiceImpl implements AlertService {
 	}
 
 	private record TriggeredHit(AlertRule rule, QuotedInstrument quoted, String detail, boolean held) {
+		String label() {
+			return "%s %s (%s)".formatted(held ? "[보유]" : "[관심]", quoted.instrument().getName(), quoted.instrument().getSymbol());
+		}
+
 		boolean isGainSide() {
 			return switch (rule.getRuleType()) {
 				case PRICE_ABOVE, RETURN_RATE_ABOVE -> true;

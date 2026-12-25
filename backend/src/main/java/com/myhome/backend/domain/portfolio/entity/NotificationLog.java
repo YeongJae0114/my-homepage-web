@@ -85,6 +85,12 @@ public class NotificationLog {
 		this.sentAt = sentAt;
 	}
 
+	/** An alert held during quiet hours has gone out with the morning message. */
+	public void markDelivered() {
+		this.status = DeliveryStatus.SENT;
+		this.errorMessage = null;
+	}
+
 	private static String clip(String text, int max) {
 		if (text == null || text.length() <= max) {
 			return text;

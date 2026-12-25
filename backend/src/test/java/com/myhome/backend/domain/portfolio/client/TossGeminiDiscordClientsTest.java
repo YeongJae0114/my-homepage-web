@@ -304,6 +304,26 @@ class TossGeminiDiscordClientsTest {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void discordSaysHowManyFieldsWereLeftOut() {
+		DiscordNotificationSender sender = new DiscordNotificationSender(
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/x", "", true),
+				RestClient.create(), mock(NotificationLogRepository.class), new IntegrationStatus(), Clock.systemUTC());
+		java.util.function.BiFunction<Integer, String, List<Map<String, Object>>> fieldsOf = (count, value) -> {
+			List<DiscordNotificationSender.EmbedField> fields = java.util.stream.IntStream.rangeClosed(1, count)
+					.mapToObj(i -> new DiscordNotificationSender.EmbedField("종목 " + i, value, false)).toList();
+			Map<String, Object> payload = sender.buildPayload(new DiscordNotificationSender.DiscordEmbedMessage(
+					EventType.ALERT_RULE, null, null, "제목", "본문", 0, fields), Instant.EPOCH);
+			return (List<Map<String, Object>>) ((List<Map<String, Object>>) payload.get("embeds")).get(0).get("fields");
+		};
+
+		assertThat(fieldsOf.apply(20, "값")).hasSize(20).last().extracting("name").isEqualTo("종목 20");
+		assertThat(fieldsOf.apply(25, "값")).hasSize(20).last().extracting("name").isEqualTo("외 6개");
+		// Too long rather than too many: about 900 characters each, 5,500 in total with room for the note.
+		assertThat(fieldsOf.apply(8, "가".repeat(900))).hasSize(6).last().extracting("name").isEqualTo("외 3개");
+	}
+
+	@Test
 	void discordAllowsMorningCommuteBriefingAt0745Kst() {
 		Clock morningKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T07:45:00+09:00").toInstant(), ZoneOffset.UTC);
 		RestClient.Builder builder = RestClient.builder();

@@ -30,7 +30,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Sends mobile push notifications via Discord Webhook Embeds.
- * Enforces Discord character limits, quiet hours (22:00-08:00 KST unless bypassed),
+ * Enforces Discord character limits, quiet hours (22:00-07:00 KST unless bypassed),
  * redacts webhook tokens from errors, and logs every delivery attempt independently.
  */
 @Slf4j
@@ -51,6 +51,7 @@ public class DiscordNotificationSender {
 	private static final int MAX_FIELD_NAME = 256;
 	private static final int MAX_FIELD_VALUE = 1000;
 	private static final int MAX_FIELDS = 20;
+	private static final int OMITTED_NOTE_ROOM = 80;
 
 	private final PortfolioProperties.Discord properties;
 	private final RestClient restClient;
@@ -87,13 +88,18 @@ public class DiscordNotificationSender {
 		return properties.configured();
 	}
 
+	/** True while an ordinary message would be suppressed, so callers can keep it for the morning instead. */
+	public boolean isQuietNow() {
+		return properties.isQuietHoursEnabled() && isQuietHours(clock.instant());
+	}
+
 	@Transactional(propagation = Propagation.REQUIRES_NEW)
 	public NotificationLog send(DiscordEmbedMessage message, boolean bypassQuietHours) {
 		Instant now = clock.instant();
 		if (!isConfigured()) {
 			return saveLog(message, DeliveryStatus.SUPPRESSED, "Discord Webhook 미설정", now);
 		}
-		if (!bypassQuietHours && properties.isQuietHoursEnabled() && isQuietHours(now)) {
+		if (!bypassQuietHours && isQuietNow()) {
 			integrationStatus.record(IntegrationStatus.DISCORD, true, "방해금지 시간(22:00~07:00) 발송 보류");
 			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간(22:00~07:00 KST) 억제", now);
 		}
@@ -137,15 +143,24 @@ public class DiscordNotificationSender {
 		if (message.fields() != null && !message.fields().isEmpty()) {
 			int remainingBudget = 5500 - lengthOf(embed.get("title")) - lengthOf(embed.get("description"));
 			List<Map<String, Object>> fields = new ArrayList<>();
-			for (int i = 0; i < Math.min(message.fields().size(), MAX_FIELDS); i++) {
+			int total = message.fields().size();
+			int omitted = 0;
+			for (int i = 0; i < total; i++) {
 				EmbedField field = message.fields().get(i);
 				String name = clip(StringUtils.hasText(field.name()) ? field.name() : "•", MAX_FIELD_NAME);
 				String value = clip(StringUtils.hasText(field.value()) ? field.value() : "—", MAX_FIELD_VALUE);
-				if (remainingBudget - name.length() - value.length() < 0) {
+				// Unless this is the last field, keep one slot and some room to say how many were left out.
+				boolean last = i == total - 1;
+				if ((!last && fields.size() == MAX_FIELDS - 1)
+						|| remainingBudget - name.length() - value.length() < (last ? 0 : OMITTED_NOTE_ROOM)) {
+					omitted = total - i;
 					break;
 				}
 				remainingBudget -= (name.length() + value.length());
 				fields.add(Map.of("name", name, "value", value, "inline", field.inline()));
+			}
+			if (omitted > 0) {
+				fields.add(Map.of("name", "외 %d개".formatted(omitted), "value", "포트폴리오 화면에서 확인해 주세요.", "inline", false));
 			}
 			if (!fields.isEmpty()) {
 				embed.put("fields", fields);

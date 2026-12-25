@@ -160,7 +160,7 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
     <div className="grid gap-6">
       <Panel
         title="Discord 모바일 알림 연결"
-        description="5분 시세 수집마다 조건을 검사해 동시 도달한 경보를 1건의 Discord 메시지로 묶어 보냅니다. 심야(22:00~08:00 KST)에는 자동 보류됩니다."
+        description="5분 시세 수집마다 조건을 검사해 동시 도달한 경보를 1건의 Discord 메시지로 묶어 보냅니다. 밤(22:00~07:00 KST)에 도달한 종목은 모아 두었다가 아침 7시쯤 1건으로 보냅니다."
         actions={
           <ActionButton
             variant="primary"

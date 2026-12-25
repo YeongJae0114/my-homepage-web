@@ -207,6 +207,96 @@ class AlertServiceImplTest {
 		verify(triggerRepo, times(1)).deleteByRuleId(55L);
 	}
 
+	@Test
+	void overnightHitsAreHeldOnceAndSentTogetherInTheMorning() {
+		Instant night = Instant.parse("2026-12-17T14:45:00Z"); // 23:45 KST
+		AlertRuleRepository ruleRepo = mock(AlertRuleRepository.class);
+		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
+		LedgerTransactionRepository txRepo = mock(LedgerTransactionRepository.class);
+		DiscordNotificationSender discord = mock(DiscordNotificationSender.class);
+		Instrument nvda = instrument(2L, "NVDA", "엔비디아", Market.NASDAQ, true);
+		AlertRule target = AlertRule.builder().instrumentId(2L).ruleType(RuleType.PRICE_BELOW)
+				.thresholdValue(new BigDecimal("130")).cooldownMinutes(0).enabled(true)
+				.createdAt(night).updatedAt(night).build();
+		ReflectionTestUtils.setField(target, "id", 7L);
+		List<NotificationLog> held = new ArrayList<>();
+		when(discord.isConfigured()).thenReturn(true);
+		when(discord.isQuietNow()).thenReturn(true);
+		when(ruleRepo.findByEnabledTrueOrderByIdAsc()).thenReturn(List.of(target));
+		when(logRepo.saveAll(any())).thenAnswer(inv -> {
+			Iterable<NotificationLog> rows = inv.getArgument(0);
+			rows.forEach(held::add);
+			return held;
+		});
+		AlertServiceImpl service = new AlertServiceImpl(ruleRepo, mock(AlertRuleTriggerRepository.class), logRepo,
+				mock(InstrumentRepository.class), txRepo, discord, Clock.fixed(night, ZoneOffset.UTC));
+
+		List<QuotedInstrument> dip = List.of(new QuotedInstrument(nvda, new BigDecimal("129.50"), null));
+		service.evaluateQuotes(dip);
+		service.evaluateQuotes(dip); // five minutes later, still below: no second row
+		service.sendHeldAlerts(); // still night
+		verify(discord, never()).send(any(), anyBoolean());
+		assertThat(held).hasSize(1);
+		assertThat(held.get(0).getStatus()).isEqualTo(DeliveryStatus.SUPPRESSED);
+
+		when(discord.isQuietNow()).thenReturn(false);
+		when(logRepo.findByStatusAndErrorMessageAndSentAtAfterOrderByIdAsc(any(), any(), any())).thenReturn(held);
+		when(discord.send(any(), anyBoolean())).thenReturn(log(DeliveryStatus.FAILED), log(DeliveryStatus.SENT));
+		service.sendHeldAlerts();
+		assertThat(held.get(0).getStatus()).as("kept for the next try").isEqualTo(DeliveryStatus.SUPPRESSED);
+		service.sendHeldAlerts();
+		assertThat(held.get(0).getStatus()).isEqualTo(DeliveryStatus.SENT);
+
+		ArgumentCaptor<DiscordEmbedMessage> message = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
+		verify(discord, times(2)).send(message.capture(), anyBoolean());
+		assertThat(message.getValue().title()).contains("1종목");
+		assertThat(message.getValue().fields()).singleElement().satisfies(field -> {
+			assertThat(field.name()).isEqualTo("[관심] 엔비디아 (NVDA)");
+			assertThat(field.value()).startsWith("23:45 · ").contains("129.5");
+		});
+	}
+
+	@Test
+	void collectionOutageAndRecoveryAreAnnouncedOnceEachOutsideQuietHours() {
+		DiscordNotificationSender discord = mock(DiscordNotificationSender.class);
+		when(discord.isConfigured()).thenReturn(true);
+		when(discord.send(any(), anyBoolean())).thenReturn(log(DeliveryStatus.SENT));
+		AlertServiceImpl service = new AlertServiceImpl(mock(AlertRuleRepository.class), mock(AlertRuleTriggerRepository.class),
+				mock(NotificationLogRepository.class), mock(InstrumentRepository.class), mock(LedgerTransactionRepository.class),
+				discord, Clock.systemUTC());
+
+		service.trackCollection("미국", true, "timeout");
+		service.trackCollection("미국", true, "timeout");
+		service.trackCollection("미국", false, null); // a short blip stays silent
+		when(discord.isQuietNow()).thenReturn(true);
+		for (int i = 0; i < 5; i++) {
+			service.trackCollection("미국", true, "timeout");
+		}
+		verify(discord, never()).send(any(), anyBoolean());
+
+		when(discord.isQuietNow()).thenReturn(false);
+		service.trackCollection("미국", true, "timeout");
+		service.trackCollection("미국", true, "timeout");
+		service.trackCollection("국내", false, null); // another market does not end this outage
+		verify(discord, times(1)).send(any(), anyBoolean());
+		service.trackCollection("미국", false, null);
+		service.trackCollection("미국", false, null);
+		verify(discord, times(2)).send(any(), anyBoolean());
+	}
+
+	@Test
+	void foreignAveragePriceKeepsItsCents() {
+		AlertRule rule = AlertRule.builder().ruleType(RuleType.RETURN_RATE_BELOW).thresholdValue(new BigDecimal("-5")).build();
+		Instrument usStock = instrument(2L, "TEST", "테스트", Market.NASDAQ, false);
+		assertThat(AlertServiceImpl.matchRule(rule, new QuotedInstrument(usStock, new BigDecimal("11"), null), new BigDecimal("12.3412")))
+				.contains("평단 12.34 USD");
+	}
+
+	private static NotificationLog log(DeliveryStatus status) {
+		return NotificationLog.builder().channel(Channel.DISCORD).eventType(EventType.ALERT_RULE)
+				.title("log").status(status).sentAt(Instant.EPOCH).build();
+	}
+
 	private static Instrument instrument(Long id, String symbol, String name, Market market, boolean watched) {
 		Instrument inst = Instrument.builder()
 				.symbol(symbol)

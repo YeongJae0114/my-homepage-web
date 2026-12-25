@@ -9,11 +9,11 @@ export async function fetchOwnerStatus(): Promise<boolean> {
   return response.owner;
 }
 
-export function loginOwner(username: string, password: string): Promise<void> {
+export function loginOwner(username: string, password: string, rememberMe: boolean): Promise<void> {
   return sendRequest("/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, rememberMe }),
   });
 }
 
