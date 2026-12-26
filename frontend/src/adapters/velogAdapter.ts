@@ -4,8 +4,13 @@ import type { VelogBlogProfile, VelogPost, VelogUserProfile } from "../types/vel
 const velogBaseUrl = "https://velog.io";
 const maxSummaryLength = 200;
 
+/** velog sends summaries with HTML entities (https&#x3A;//). "<" is escaped first so text such as List<String> survives. */
+function decodeEntities(value: string) {
+  return new DOMParser().parseFromString(value.replace(/</g, "&lt;"), "text/html").body.textContent ?? "";
+}
+
 function truncateSummary(value: string) {
-  const normalized = value.replace(/\s+/g, " ").trim();
+  const normalized = decodeEntities(value).replace(/\s+/g, " ").trim();
 
   if (normalized.length <= maxSummaryLength) {
     return normalized;
