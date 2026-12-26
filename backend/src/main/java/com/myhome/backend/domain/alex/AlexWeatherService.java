@@ -32,6 +32,10 @@ public class AlexWeatherService {
 	public record Weather(ZonedDateTime readAt, String caption, String speech, Focus focus, Map<String, String> facts) {
 	}
 
+	/** Compact one-line weather for the bedside clock screen. */
+	public record WeatherBrief(String place, int currentTemp, int lowTemp, int highTemp, String summary) {
+	}
+
 	private record Place(String name, BigDecimal latitude, BigDecimal longitude) {
 	}
 
@@ -69,6 +73,7 @@ public class AlexWeatherService {
 	private final RestClient airClient;
 	private final Clock clock;
 	private Weather last;
+	private WeatherBrief lastBrief;
 
 	@Autowired
 	public AlexWeatherService(AlexProperties properties) {
@@ -91,8 +96,17 @@ public class AlexWeatherService {
 
 	/** Empty without a place or when the forecast cannot be read. */
 	public synchronized Optional<Weather> weather() {
+		return weather(false);
+	}
+
+	/** Compact weather summary for the bedside clock screen, reusing the 30-minute cache. */
+	public synchronized Optional<WeatherBrief> brief() {
+		return weather(false).map(ignored -> lastBrief);
+	}
+
+	public synchronized Optional<Weather> weather(boolean forceRefresh) {
 		ZonedDateTime now = clock.instant().atZone(ZoneId.of("Asia/Seoul"));
-		if (last != null && last.readAt().toLocalDate().equals(now.toLocalDate())
+		if (!forceRefresh && last != null && last.readAt().toLocalDate().equals(now.toLocalDate())
 				&& Duration.between(last.readAt(), now).compareTo(FRESH_FOR) < 0) {
 			return Optional.of(last);
 		}
@@ -108,13 +122,31 @@ public class AlexWeatherService {
 							.queryParam("daily", "temperature_2m_max,temperature_2m_min")
 							.queryParam("timezone", "Asia/Seoul").queryParam("past_days", 1).queryParam("forecast_days", 3).build())
 					.retrieve().body(Forecast.class);
-			last = describe(place, now, forecast, dust(place, now));
+			Integer dust = dust(place, now);
+			last = describe(place, now, forecast, dust);
+			lastBrief = summarize(place, now, forecast, dust);
 			return Optional.of(last);
 		} catch (RuntimeException exception) {
 			// Without the message, which holds the address with the coordinates.
 			log.warn("Alex could not read the weather: {}", exception.getClass().getSimpleName());
 			return Optional.empty();
 		}
+	}
+
+	private static WeatherBrief summarize(Place place, ZonedDateTime now, Forecast forecast, Integer dust) {
+		int current = whole(forecast.current().temperature());
+		int low = whole(forecast.daily().low().get(TODAY));
+		int high = whole(forecast.daily().high().get(TODAY));
+		Rain rain = rain(forecast.hourly(), TODAY, now.getHour());
+		String detail;
+		if (rain != null) {
+			detail = "%s %d%%".formatted(rain.kind(), rain.probability());
+		} else if (dust != null && dust >= 2) {
+			detail = "미세먼지 " + GRADES.get(dust);
+		} else {
+			detail = "%d° / %d°".formatted(low, high);
+		}
+		return new WeatherBrief(place.name(), current, low, high, "%s %d° · %s".formatted(place.name(), current, detail));
 	}
 
 	/** "수원,37.26,127.03" */

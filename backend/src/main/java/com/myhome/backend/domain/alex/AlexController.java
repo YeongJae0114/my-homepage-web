@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** For the bedside phone only, see SecurityConfig. */
@@ -29,10 +30,12 @@ public class AlexController {
 
 	private final AlexBriefingService briefingService;
 
+	private final AlexWeatherService weatherService;
+
 	/** The first call of a day may take a minute when the briefing has not been prepared yet. */
 	@GetMapping("/briefing")
-	public BriefingResponse briefing() {
-		return briefingService.today();
+	public BriefingResponse briefing(@RequestParam(defaultValue = "false") boolean refresh) {
+		return briefingService.today(refresh);
 	}
 
 	private final AlexAskService askService;
@@ -67,6 +70,7 @@ public class AlexController {
 
 	@GetMapping("/market")
 	public MarketResponse market() {
-		return marketService.market();
+		MarketResponse market = marketService.market();
+		return new MarketResponse(market.session(), market.quotes(), weatherService.brief().orElse(null));
 	}
 }

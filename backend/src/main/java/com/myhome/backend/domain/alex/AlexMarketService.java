@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.alex;
 
+import com.myhome.backend.domain.alex.AlexWeatherService.WeatherBrief;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
@@ -33,7 +34,10 @@ public class AlexMarketService {
 	public record QuoteResponse(String name, String currency, BigDecimal price, BigDecimal changePct, Instant asOf) {
 	}
 
-	public record MarketResponse(Session session, List<QuoteResponse> quotes) {
+	public record MarketResponse(Session session, List<QuoteResponse> quotes, WeatherBrief weather) {
+		public MarketResponse(Session session, List<QuoteResponse> quotes) {
+			this(session, quotes, null);
+		}
 	}
 
 	private record Source(String name, String currency, Supplier<KisQuote> read) {

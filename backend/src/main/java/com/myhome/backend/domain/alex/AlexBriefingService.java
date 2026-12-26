@@ -191,9 +191,14 @@ public class AlexBriefingService {
 	}
 
 	public BriefingResponse today() {
-		BriefingResponse briefing = briefing(false);
+		return today(false);
+	}
+
+	public BriefingResponse today(boolean forceRefresh) {
+		BriefingResponse briefing = briefing(false, forceRefresh);
 		// Not stored with the rest: the briefing may be heard hours after it was made.
-		return weatherService.weather().map(weather -> {
+		Optional<AlexWeatherService.Weather> weatherOpt = forceRefresh ? weatherService.weather(true) : weatherService.weather();
+		return weatherOpt.map(weather -> {
 			List<Part> parts = new ArrayList<>(briefing.parts());
 			parts.add(1, new Part(0, weather.caption(), weather.speech(), weather.focus()));
 			return new BriefingResponse(briefing.date(), parts);
@@ -202,7 +207,14 @@ public class AlexBriefingService {
 
 	/** ponytail: one lock, so a phone asking while the briefing is being made waits for it; there is one phone. */
 	private synchronized BriefingResponse briefing(boolean improve) {
+		return briefing(improve, false);
+	}
+
+	private synchronized BriefingResponse briefing(boolean improve, boolean forceRefresh) {
 		ZonedDateTime now = clock.instant().atZone(SEOUL);
+		if (forceRefresh) {
+			return make(now);
+		}
 		Optional<Stored> stored = find(now.toLocalDate());
 		Instant usClosed = now.with(US_CLOSED_BY).toInstant();
 		boolean usable = stored.isPresent()
