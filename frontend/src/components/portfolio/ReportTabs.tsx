@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import type {
   BriefingSide,
   OpinionResult,
+  ReportGroup,
   ReportSection,
   ReportSource,
   ReportType,
@@ -18,27 +19,41 @@ type ReportProps = {
 
 type ReportTab = {
   id: string;
+  group: ReportGroup;
   label: string;
   hasContent: (content: StructuredReportContent) => boolean;
   render: (props: ReportProps) => ReactNode;
 };
 
+const reportGroups: { id: ReportGroup; label: string }[] = [
+  { id: "MARKET", label: "🌐 시장 조사" },
+  { id: "MINE", label: "💼 내 주식" },
+];
+
 /**
  * Tabs with a layout of their own. Topics the server fills in (content.sections) need no entry here:
- * each one is shown as a tab after these.
+ * each one is shown as a tab after these, in its group.
  */
 const reportTabs: ReportTab[] = [
-  { id: "summary", label: "요약", hasContent: () => true, render: (props) => <SummaryTab {...props} /> },
+  { id: "summary", group: "MARKET", label: "요약", hasContent: () => true, render: (props) => <MarketSummaryTab {...props} /> },
   {
     id: "market",
-    label: "시장",
-    hasContent: (c) =>
-      !!c.marketContext || !!c.ongoingContextSummary || !!c.directionalBriefings || c.riskAlerts.length > 0 || !!c.marketSpotlights?.length,
+    group: "MARKET",
+    label: "호재·악재",
+    hasContent: (c) => !!c.directionalBriefings || c.riskAlerts.length > 0 || !!c.marketSpotlights?.length,
     render: (props) => <MarketTab {...props} />,
   },
   {
+    id: "my-summary",
+    group: "MINE",
+    label: "요약",
+    hasContent: (c) => !!c.mySummary || c.actionChecklist.length > 0 || !!c.marketSpotlights?.some((spot) => spot.relationToMe),
+    render: (props) => <MySummaryTab {...props} />,
+  },
+  {
     id: "stocks",
-    label: "내 종목",
+    group: "MINE",
+    label: "종목 진단",
     hasContent: (c) => c.holdingAnalyses.length > 0 || !!c.watchlistSignals?.length || !!c.opinionResults?.length,
     render: (props) => <StocksTab {...props} />,
   },
@@ -47,17 +62,22 @@ const reportTabs: ReportTab[] = [
 export function ReportTabs(props: ReportProps) {
   const { content } = props;
   const baseId = useId();
+  const [selectedGroup, setSelectedGroup] = useState<ReportGroup>("MARKET");
   const [selectedId, setSelectedId] = useState(reportTabs[0].id);
-  const tabs = [
+  const allTabs = [
     ...reportTabs
       .filter((tab) => tab.hasContent(content))
-      .map((tab) => ({ id: tab.id, label: tab.label, render: () => tab.render(props) })),
+      .map((tab) => ({ id: tab.id, group: tab.group, label: tab.label, render: () => tab.render(props) })),
     ...(content.sections ?? []).map((section) => ({
       id: section.id,
+      group: section.group ?? "MINE",
       label: section.title,
       render: () => <SectionTab section={section} />,
     })),
   ];
+  const groups = reportGroups.filter((group) => allTabs.some((tab) => tab.group === group.id));
+  const activeGroup = groups.find((group) => group.id === selectedGroup) ?? groups[0];
+  const tabs = allTabs.filter((tab) => tab.group === activeGroup.id);
   // The choice stays while moving between reports; a report without that tab shows its first one.
   const active = tabs.find((tab) => tab.id === selectedId) ?? tabs[0];
 
@@ -72,7 +92,23 @@ export function ReportTabs(props: ReportProps) {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <div role="tablist" aria-label="브리핑 주제" onKeyDown={onKeyDown} className="flex min-w-0 overflow-x-auto border-b border-white/10 [scrollbar-width:none]">
+      <div role="group" aria-label="리포트 구분" className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-1">
+        {groups.map((group) => (
+          <button
+            key={group.id}
+            type="button"
+            aria-pressed={group === activeGroup}
+            onClick={() => setSelectedGroup(group.id)}
+            className={cn(
+              "min-h-11 rounded-md px-3 text-sm font-semibold transition",
+              group === activeGroup ? "bg-white/10 text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
+            )}
+          >
+            {group.label}
+          </button>
+        ))}
+      </div>
+      <div role="tablist" aria-label={`${activeGroup.label} 주제`} onKeyDown={onKeyDown} className="flex min-w-0 overflow-x-auto border-b border-white/10 [scrollbar-width:none]">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -102,7 +138,7 @@ export function ReportTabs(props: ReportProps) {
   );
 }
 
-function SummaryTab({ content, reportType }: ReportProps) {
+function MarketSummaryTab({ content }: ReportProps) {
   return (
     <>
       <p className="text-sm leading-relaxed text-zinc-200">{content.overallSummary}</p>
@@ -114,6 +150,31 @@ function SummaryTab({ content, reportType }: ReportProps) {
             {content.finalEasySummary}
           </p>
         </div>
+      ) : null}
+
+      {content.marketContext ? (
+        <p className="rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300">
+          <span className="font-semibold text-zinc-100">시장 흐름: </span>
+          {content.marketContext}
+        </p>
+      ) : null}
+
+      {content.ongoingContextSummary ? (
+        <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+          <h4 className="text-xs font-semibold text-zinc-200">📌 이미 알고 있는 기존 흐름 정리</h4>
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">{content.ongoingContextSummary}</p>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function MySummaryTab({ content, reportType }: ReportProps) {
+  const related = content.marketSpotlights?.filter((spot) => spot.relationToMe) ?? [];
+  return (
+    <>
+      {content.mySummary ? (
+        <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-200">{content.mySummary}</p>
       ) : null}
 
       {content.actionChecklist.length > 0 ? (
@@ -128,6 +189,19 @@ function SummaryTab({ content, reportType }: ReportProps) {
           </ul>
         </div>
       ) : null}
+
+      {related.length > 0 ? (
+        <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
+          <h4 className="text-xs font-semibold text-zinc-200">🔗 시장 주목주와 내 계좌</h4>
+          <ul className="mt-1.5 grid gap-1.5 text-xs leading-relaxed text-zinc-300">
+            {related.map((spot) => (
+              <li key={spot.symbol}>
+                <strong className="font-medium text-zinc-100">{spot.name}</strong> · {spot.relationToMe}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -135,15 +209,6 @@ function SummaryTab({ content, reportType }: ReportProps) {
 function MarketTab({ content, reportType, onOpenCoach }: ReportProps) {
   return (
     <>
-      {content.marketContext ? (
-        <p className="rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-300">
-          <span className="font-semibold text-zinc-100">
-            {reportType === "MORNING_BRIEF" ? "🇺🇸·🇰🇷 시장 흐름: " : "시장·계좌 맥락: "}
-          </span>
-          {content.marketContext}
-        </p>
-      ) : null}
-
       {content.directionalBriefings ? (
         <div className="min-w-0 space-y-2">
           <p className="text-xs text-zinc-400">
@@ -242,9 +307,6 @@ function MarketTab({ content, reportType, onOpenCoach }: ReportProps) {
                   </div>
                   <p className="mt-2 leading-relaxed text-zinc-200">{spot.whyHot}</p>
                   <SourceList sources={spot.sources} />
-                  {spot.relationToMe ? (
-                    <p className="mt-1.5 text-[11px] text-zinc-400">내 계좌 시각: {spot.relationToMe}</p>
-                  ) : null}
                   {onOpenCoach ? (
                     <div className="mt-2 flex justify-end">
                       <button
@@ -264,13 +326,6 @@ function MarketTab({ content, reportType, onOpenCoach }: ReportProps) {
               );
             })}
           </div>
-        </div>
-      ) : null}
-
-      {content.ongoingContextSummary ? (
-        <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3.5">
-          <h4 className="text-xs font-semibold text-zinc-200">📌 이미 알고 있는 기존 흐름 정리</h4>
-          <p className="mt-1.5 text-xs leading-relaxed text-zinc-300">{content.ongoingContextSummary}</p>
         </div>
       ) : null}
     </>

@@ -70,6 +70,12 @@ public class GeminiReportClient {
 			- 불필요한 서론을 절대 쓰지 마세요. 오늘 한국 주식 시장이 열린다거나 공휴일이 아니라는 안내, 요일 인사, '출근길입니다', '분산투자가 중요합니다' 같은 교과서 빈말을 금지하고 바로 핵심 본론부터 말하세요.
 			- 100% 쉬운 한국어만 쓰세요. 영어 문장, 영어 뉴스 제목, 영어 약어(Fed, FOMC, CPI, PCE, GDP, SPY, QQQ, SOXX, TLT, MA20, TWR, XIRR, WSJ, BULLISH, BEARISH 등)를 본문에 절대 남기지 마세요. 보유 상품명(S&P500, TIGER, ISA, DC 등)만 최소한으로 허용합니다.
 
+			[시장 조사와 내 주식 분리 — 반드시 지킬 것]
+			- 리포트는 '시장 조사'와 '내 주식' 두 부분으로 나뉘어 따로 보여집니다. 같은 문장에 두 이야기를 섞지 마세요.
+			- 시장 조사 항목: headline, overallSummary, marketContext, ongoingContextSummary, finalEasySummary, riskAlerts, marketSpotlights의 whyHot. 여기에는 시장과 뉴스만 쓰고 내 계좌, 보유 종목, 관심 종목, 수익률, 비중은 절대 언급하지 마세요.
+			- 내 주식 항목: mySummary, holdingAnalyses, watchlistSignals, actionChecklist, marketSpotlights의 relationToMe. 내 계좌와 종목 이야기는 모두 여기에만 쓰고, 시장 이야기는 내 종목이 움직인 이유로만 짧게 쓰세요.
+			- dailyFocusAngle이 계좌나 보유 종목에 관한 관점이면 내 주식 항목에만 적용하세요.
+
 			[사실 기반 · 팩트체크 통과 원칙]
 			- 오직 입력 JSON의 수치와 뉴스(brandNewHeadlines, brandNewKrHeadlines, weeklyHeadlines, ongoingFollowUpHeadlines)만 인용하세요. 없는 이유를 추측해 짓지 마세요.
 			- 퍼센트(%)는 입력 JSON에 있는 숫자를 그대로 옮기세요. 입력에 없는 어림 퍼센트(2%대, 1~2%, 약 3% 등)를 쓰면 서버가 그 문장을 통째로 삭제합니다. 정확한 수치가 없으면 퍼센트 없이 '소폭 올랐어요', '약세였어요'처럼 방향만 말하세요.
@@ -96,12 +102,13 @@ public class GeminiReportClient {
 			""" + TTS_SECRETARY_COMMON_RULES + "\n" + HOLDING_FIGURES_GUIDE + """
 
 			[일간 마감 · 즉시 브리핑 작성 기준]
-			- 'overallSummary': 오늘 한국 시장의 호재와 악재, 그리고 내 계좌 변화를 비서가 직접 말하듯 2~3문장으로 자연스럽게 요약하세요. opinionResults가 입력에 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 덧붙이세요.
+			- 'overallSummary': 오늘 한국 시장의 호재와 악재를 비서가 직접 말하듯 2~3문장으로 자연스럽게 요약하세요.
+			- 'mySummary': 내 계좌 변화와 그 변화를 만든 종목, 시장보다 잘했는지를 2~3문장으로 말하세요. opinionResults가 입력에 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 덧붙이세요.
 			- 'marketContext': 코스피200, 코스닥150, 환율 흐름을 듣기 편한 1~2문장으로 짚어 주세요.
 			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요. 관심 메모(watchMemo) 대비 지금 가격 흐름을 짧게 짚어 주세요.
 			- 'marketSpotlights': 입력의 krSectorLeaders, krTopTraded(즉시 브리핑은 미국 목록 포함)에 있는 종목 중에서만 미보유 주목주를 최대 4개 고르세요. 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하고, 전날 이미 소개한 종목은 같은 이유로 반복하지 마세요.
-			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 시장 호재·악재 분위기, 2줄 내 계좌와 관심 종목 흐름, 3줄 오늘 신경 쓸 딱 한 가지.
-			- 'headline': 핵심 수치 1개 이상이 들어간 55자 이내 한국어 제목.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 오늘의 호재, 2줄 오늘의 악재, 3줄 앞으로 시장에서 지켜볼 한 가지.
+			- 'headline': 시장 핵심 수치 1개 이상이 들어간 55자 이내 한국어 제목.
 			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
 			""";
 
@@ -111,10 +118,11 @@ public class GeminiReportClient {
 
 			[아침 미국장 브리핑 작성 기준]
 			- 'overallSummary': 간밤 미국 증시 마감의 호재와 악재를 비서가 직접 말하듯 2~3문장으로 자연스럽게 요약하세요. 오늘 한국 장이 열린다는 뻔한 안내 문구는 넣지 마세요.
+			- 'mySummary': 간밤 미국 시장 흐름이 내 보유 종목과 관심 종목에 줄 영향을 1~2문장으로 말하세요.
 			- 'marketContext': 미국 주요 지수, 미국 장기국채, 원달러 환율 흐름을 듣기 편한 1~2문장으로 정리하세요.
 			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요.
 			- 'marketSpotlights': 입력의 usSectorLeaders, usTopTraded에 있는 종목 중에서만 미보유 미국 주목주를 최대 4개 고르세요. 기업명과 설명은 모두 쉬운 한국어로 쓰고, 오른 종목은 "BULLISH", 내린 종목은 "BEARISH"로 표시하세요.
-			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 간밤 미국장 호재·악재, 2줄 내 계좌와 관심주 영향, 3줄 오늘 기억할 한 가지.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 간밤 미국장 호재, 2줄 간밤 미국장 악재, 3줄 오늘 시장에서 지켜볼 한 가지.
 			- 'headline': 미국 지수 등락률이나 환율 수치가 1개 이상 들어간 55자 이내 한국어 제목.
 			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
 			""";
@@ -125,12 +133,13 @@ public class GeminiReportClient {
 
 			[주간 전략 브리핑 작성 기준]
 			- dailyChangePct는 하루 등락률이고 한 주 등락률은 weeklyChangePct뿐입니다. 주간 흐름은 반드시 weeklyBenchmarks와 weeklyHeadlines를 근거로 말하세요.
-			- 'overallSummary': 이번 주 미국과 한국 시장의 핵심 호재·악재와 내 계좌 주간 흐름을 비서가 말하듯 2~3문장으로 정리하세요. opinionResults가 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 언급하세요.
-			- 'marketContext': 이번 주 주요 지수 주간 등락률과 환율 흐름, ISA 및 퇴직연금 위험자산 70% 한도 점검 결과를 1~2문장으로 요약하세요.
+			- 'overallSummary': 이번 주 미국과 한국 시장의 핵심 호재·악재를 비서가 말하듯 2~3문장으로 정리하세요.
+			- 'mySummary': 내 계좌의 주간 흐름과 그 이유가 된 종목, ISA 및 퇴직연금 위험자산 70% 한도 점검 결과를 2~4문장으로 정리하세요. opinionResults가 있으면 지난 의견의 실제 결과를 솔직하게 한 문장 언급하세요.
+			- 'marketContext': 이번 주 주요 지수 주간 등락률과 환율 흐름을 1~2문장으로 요약하세요.
 			- 'watchlistSignals': 입력 myWatchlist가 있을 때만 작성하고, 없으면 []로 두세요.
 			- 'marketSpotlights': 입력의 krSectorLeaders, krTopTraded, usSectorLeaders, usTopTraded에 있는 미보유 종목 중 이번 주 눈에 띈 종목을 최대 4개 고르세요.
-			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 이번 주 시장 총평, 2줄 내 계좌와 절세·한도 점검, 3줄 다음 주 집중할 한 가지.
-			- 'headline': 이번 주 핵심 수치가 1개 이상 들어간 55자 이내 한국어 제목.
+			- 'finalEasySummary': 어려운 용어 없이 딱 3줄(줄바꿈 구분)로 마무리하세요. 1줄 이번 주 시장 호재, 2줄 이번 주 시장 악재, 3줄 다음 주 시장에서 지켜볼 한 가지.
+			- 'headline': 이번 주 시장 핵심 수치가 1개 이상 들어간 55자 이내 한국어 제목.
 			- 반드시 지정된 순수 JSON 스키마로만 출력하세요.
 			""";
 
@@ -659,6 +668,7 @@ public class GeminiReportClient {
 		rootProps.put("holdingAnalyses", Map.of("type", "ARRAY", "items", holdingItem));
 		rootProps.put("watchlistSignals", Map.of("type", "ARRAY", "items", watchlistItem));
 		rootProps.put("marketSpotlights", Map.of("type", "ARRAY", "items", spotlightItem));
+		rootProps.put("mySummary", stringType);
 		rootProps.put("actionChecklist", stringArray);
 
 		return Map.of(
@@ -667,7 +677,7 @@ public class GeminiReportClient {
 				"required", List.of(
 						"headline", "overallSummary", "marketContext", "ongoingContextSummary",
 						"finalEasySummary", "riskAlerts", "holdingAnalyses", "watchlistSignals",
-						"marketSpotlights", "actionChecklist"));
+						"marketSpotlights", "mySummary", "actionChecklist"));
 	}
 
 	private static boolean isTransientOverload(int status) {
@@ -992,7 +1002,9 @@ public class GeminiReportClient {
 				parsed.holdingAnalyses() == null ? List.of() : parsed.holdingAnalyses(),
 				parsed.watchlistSignals() == null ? List.of() : parsed.watchlistSignals(),
 				parsed.marketSpotlights() == null ? List.of() : parsed.marketSpotlights(),
-				parsed.actionChecklist() == null ? List.of() : parsed.actionChecklist());
+				parsed.actionChecklist() == null ? List.of() : parsed.actionChecklist(),
+				null, null, null, null,
+				parsed.mySummary() == null ? "" : parsed.mySummary().trim());
 	}
 
 	private static String stripCodeFence(String text) {

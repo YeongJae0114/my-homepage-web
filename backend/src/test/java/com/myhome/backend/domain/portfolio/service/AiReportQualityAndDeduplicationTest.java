@@ -409,16 +409,21 @@ class AiReportQualityAndDeduplicationTest {
 		verify(gemini).generateReportWithMeta(eq(type), input.capture());
 		assertThat(input.getValue()).doesNotContain("stockEvidence");
 		ArgumentCaptor<DiscordEmbedMessage> deliveries = ArgumentCaptor.forClass(DiscordEmbedMessage.class);
-		verify(discord, times(3)).send(deliveries.capture(), eq(false));
+		verify(discord, times(4)).send(deliveries.capture(), eq(false));
 		var summary = deliveries.getAllValues().get(0);
 		var bullish = deliveries.getAllValues().get(1);
 		var bearish = deliveries.getAllValues().get(2);
+		var mine = deliveries.getAllValues().get(3);
 		String market = type == ReportType.MORNING_BRIEF ? "미장" : "국장";
-		assertThat(bullish.title()).contains(market + " · 호재");
-		assertThat(bearish.title()).contains(market + " · 악재");
-		assertThat(summary.title()).contains(market + " · 요약");
+		assertThat(bullish.title()).startsWith("[시장 조사] " + market + " 호재");
+		assertThat(bearish.title()).startsWith("[시장 조사] " + market + " 악재");
+		assertThat(summary.title()).startsWith("[시장 조사] " + market + " 요약");
+		assertThat(mine.title()).startsWith("[내 주식] " + market + " 요약");
+		assertThat(mine.fields()).extracting(field -> field.value())
+				.containsExactly("• 추가 확인", "• 가상 상승주: 계좌 영향\n• 가상 하락주: 계좌 영향");
 		assertThat(summary.description()).contains("가상 시장 브리핑", "시장 흐름 종합");
-		assertThat(summary.fields()).extracting(field -> field.value()).contains("세 줄 요약", "• 추가 확인", "시장 맥락", "후속");
+		assertThat(summary.fields()).extracting(field -> field.value()).contains("세 줄 요약", "시장 맥락", "후속")
+				.noneMatch(value -> value.contains("추가 확인") || value.contains("계좌 영향"));
 		assertThat(bullish.fields().get(0).value()).contains("근거: 시험 신문", "https://news.test/1");
 		assertThat(bullish.reportId()).isEqualTo(result.id());
 		assertThat(bearish.reportId()).isEqualTo(result.id());

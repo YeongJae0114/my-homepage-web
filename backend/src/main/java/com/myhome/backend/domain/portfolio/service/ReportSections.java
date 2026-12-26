@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportGroup;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportSection;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionFact;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionItem;
@@ -102,7 +103,7 @@ final class ReportSections {
 			add(facts, "유의사항", insight.warnings() == null ? null : String.join(", ", insight.warnings()));
 			items.add(new SectionItem(holding.name(), facts));
 		}
-		return new ReportSection("numbers", "숫자 점검", items);
+		return new ReportSection("numbers", "숫자 점검", ReportGroup.MINE, items);
 	}
 
 	/** Totals a stock over every account that holds it; null when an account has no figure, as for won-traded stocks. */

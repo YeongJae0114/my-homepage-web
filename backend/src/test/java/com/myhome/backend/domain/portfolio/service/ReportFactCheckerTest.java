@@ -63,6 +63,18 @@ class ReportFactCheckerTest {
 		assertThat(result.removedCount()).isEqualTo(2);
 	}
 
+	@Test
+	void movesAccountSentencesOutOfTheMarketPart() {
+		StructuredReportContent result = ReportFactChecker.check(new StructuredReportContent("제목",
+				"반도체가 올랐어요. 내 계좌도 함께 올랐어요. 국내 자산 시장은 조용했어요.", "환율은 내렸어요.", "",
+				"호재가 많았어요.\n보유 종목은 조금 쉬었어요.\n금리를 지켜보세요.", List.of(), List.of(), List.of(), List.of(), List.of(),
+				null, null, null, null, "오늘은 평소와 비슷했어요."), INPUT, List.of(), List.of());
+
+		assertThat(result.overallSummary()).isEqualTo("반도체가 올랐어요. 국내 자산 시장은 조용했어요.");
+		assertThat(result.finalEasySummary()).isEqualTo("호재가 많았어요.\n금리를 지켜보세요.");
+		assertThat(result.mySummary()).isEqualTo("오늘은 평소와 비슷했어요.\n내 계좌도 함께 올랐어요.\n보유 종목은 조금 쉬었어요.");
+	}
+
 	private static StructuredReportContent check(String headline, String summary, List<RiskAlert> alerts,
 			List<HoldingAnalysis> holdings, List<MarketSpotlight> spotlights) {
 		return ReportFactChecker.check(new StructuredReportContent(headline, summary, "", "", "", alerts, holdings,

@@ -8,6 +8,7 @@ import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.Disc
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.HoldingAnalysis;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportGroup;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportSection;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionFact;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionItem;
@@ -93,24 +94,29 @@ class ReportSectionsTest {
 	}
 
 	@Test
-	void aNewSectionBecomesItsOwnDiscordMessage() {
+	void theMarketComesFirstAndANewSectionBecomesItsOwnMessageInItsGroup() {
+		List<SectionItem> facts = List.of(new SectionItem("가상전자", List.of(new SectionFact("항목", "값"))));
 		StructuredReportContent content = new StructuredReportContent("제목", "총평", "", "", "", List.of(),
 				List.of(new HoldingAnalysis("AAA", "가상전자", "주의", "설명", "확인할 점")), List.of(), List.of(), List.of(),
-				null, 0, List.of(), List.of(new ReportSection("anything-new", "새 주제",
-						List.of(new SectionItem("가상전자", List.of(new SectionFact("항목", "값")))))));
+				null, 0, List.of(), List.of(new ReportSection("anything-new", "새 주제", null, facts),
+						new ReportSection("rates", "금리", ReportGroup.MARKET, facts)), "내 계좌 이야기");
 
 		List<DiscordEmbedMessage> messages = BriefingMessages.of(7L, ReportType.WEEKLY, new SnapshotPayload(
 				LocalDate.of(2026, 12, 26), ReportDataSource.KIS_ONLY, Map.of(), new BigDecimal("1000000"), null,
 				List.of(), List.of(), List.of()), content);
 
-		assertThat(messages).extracting(DiscordEmbedMessage::title).containsExactly("[주간 · 요약] 2026-12-26",
-				"[주간 · 호재] 2026-12-26", "[주간 · 악재] 2026-12-26", "[주간 · 내 종목] 2026-12-26", "[주간 · 새 주제] 2026-12-26");
-		assertThat(messages.get(0).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000"));
-		assertThat(messages.get(3).fields()).singleElement().satisfies(field -> {
+		assertThat(messages).extracting(DiscordEmbedMessage::title).containsExactly(
+				"[시장 조사] 주간 요약 · 2026-12-26", "[시장 조사] 주간 호재 · 2026-12-26", "[시장 조사] 주간 악재 · 2026-12-26",
+				"[시장 조사] 주간 금리 · 2026-12-26", "[내 주식] 주간 요약 · 2026-12-26",
+				"[내 주식] 주간 종목 진단 · 2026-12-26", "[내 주식] 주간 새 주제 · 2026-12-26");
+		assertThat(messages.get(0).fields()).isEmpty();
+		assertThat(messages.get(4).description()).isEqualTo("내 계좌 이야기");
+		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000"));
+		assertThat(messages.get(5).fields()).singleElement().satisfies(field -> {
 			assertThat(field.name()).isEqualTo("가상전자 · 주의");
 			assertThat(field.value()).isEqualTo("설명\n포인트: 확인할 점");
 		});
-		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("항목: 값"));
+		assertThat(messages.get(6).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("항목: 값"));
 	}
 
 	private static InstrumentInsightResponse insight(CandleMetrics metrics) {

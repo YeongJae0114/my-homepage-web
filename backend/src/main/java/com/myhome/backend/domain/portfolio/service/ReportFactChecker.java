@@ -34,6 +34,10 @@ final class ReportFactChecker {
 	static final String NO_REASON = "확인된 이유 없음";
 
 	private static final Pattern PERCENT = Pattern.compile("([+\\-−]?)(\\d[\\d,]*(?:\\.\\d+)?)\\s*(?:%|퍼센트)(?!\\s*(?:p|P|포인트))");
+	private static final String SENTENCE_END = "(?<=[.!?])\\s+";
+	/** The lookbehind keeps "국내 자산" out. */
+	private static final Pattern ABOUT_ME = Pattern.compile(
+			"(?<![가-힣])내 (?:계좌|포트폴리오|보유|자산|수익|관심)|보유하신|보유 종목|보유 중인|관심 ?종목|관심주");
 	/** Rules the prompt itself mentions: pension limit 70%, safe assets 30%, and the trivial 0 and 100. */
 	private static final List<BigDecimal> ALWAYS_ALLOWED =
 			List.of(BigDecimal.ZERO, BigDecimal.valueOf(30), BigDecimal.valueOf(70), BigDecimal.valueOf(100));
@@ -59,21 +63,29 @@ final class ReportFactChecker {
 
 	private StructuredReportContent run(StructuredReportContent content, Map<String, Object> input,
 			List<OpinionResult> opinionResults, List<ReportSection> sections) {
-		String summary = clean(content.overallSummary());
+		List<String> mine = new ArrayList<>();
+		String mySummary = clean(content.mySummary());
+		if (!mySummary.isEmpty()) {
+			mine.add(mySummary);
+		}
+		String summary = marketOnly(clean(content.overallSummary()), mine);
 		String headline = clean(content.headline());
 		if (headline.isEmpty()) {
-			headline = summary.isEmpty() ? "시장과 내 계좌 요약" : summary.split("(?<=[.!?])\\s")[0];
+			headline = summary.isEmpty() ? "시장 요약" : summary.split("(?<=[.!?])\\s")[0];
 			headline = headline.length() > 100 ? headline.substring(0, 99) + "…" : headline;
 		}
 		List<Map<?, ?>> holdings = rows(input, "holdings", "myHoldings");
 		List<Map<?, ?>> watchlist = rows(input, "myWatchlist");
 		List<Map<?, ?>> movers = rows(input, "krSectorLeaders", "krTopTraded", "usSectorLeaders", "usTopTraded");
+		String marketContext = marketOnly(clean(content.marketContext()), mine);
+		String ongoing = marketOnly(clean(content.ongoingContextSummary()), mine);
+		String easySummary = marketOnly(clean(content.finalEasySummary()), mine);
 		return new StructuredReportContent(
 				headline,
 				summary,
-				clean(content.marketContext()),
-				clean(content.ongoingContextSummary()),
-				clean(content.finalEasySummary()),
+				marketContext,
+				ongoing,
+				easySummary,
 				each(content.riskAlerts(), this::alert),
 				each(content.holdingAnalyses(), item -> holding(item, holdings)),
 				each(content.watchlistSignals(), item -> watch(item, watchlist)),
@@ -82,7 +94,23 @@ final class ReportFactChecker {
 				content.directionalBriefings(),
 				removed,
 				opinionResults,
-				sections);
+				sections,
+				String.join("\n", mine));
+	}
+
+	/** The AI is told to keep the account out of the market part. A sentence that slips through is moved, not lost. */
+	private static String marketOnly(String text, List<String> mine) {
+		List<String> lines = new ArrayList<>();
+		for (String line : text.split("\n")) {
+			List<String> kept = new ArrayList<>();
+			for (String sentence : line.split(SENTENCE_END)) {
+				(ABOUT_ME.matcher(sentence).find() ? mine : kept).add(sentence);
+			}
+			if (!kept.isEmpty()) {
+				lines.add(String.join(" ", kept));
+			}
+		}
+		return String.join("\n", lines).trim();
 	}
 
 	private RiskAlert alert(RiskAlert item) {
@@ -146,7 +174,7 @@ final class ReportFactChecker {
 		List<String> lines = new ArrayList<>();
 		for (String line : text.trim().split("\\R")) {
 			List<String> kept = new ArrayList<>();
-			for (String sentence : line.trim().split("(?<=[.!?])\\s+")) {
+			for (String sentence : line.trim().split(SENTENCE_END)) {
 				if (percentagesKnown(sentence)) {
 					kept.add(sentence);
 				} else {
