@@ -109,7 +109,8 @@ public class DiscordNotificationSender {
 		}
 
 		try {
-			buildPayloads(message, now).forEach(this::post);
+			String webhook = properties.webhookFor(message.marketResearch());
+			buildPayloads(message, now).forEach(payload -> post(webhook, payload));
 			integrationStatus.record(IntegrationStatus.DISCORD, true, "발송 성공: " + clip(message.title(), 40));
 			return saveLog(message, DeliveryStatus.SENT, null, now);
 		} catch (RuntimeException exception) {
@@ -121,11 +122,11 @@ public class DiscordNotificationSender {
 	}
 
 	/** A report is several messages in a row, which can hit Discord's rate limit: wait as long as it asks, then go on. */
-	private void post(Map<String, Object> payload) {
+	private void post(String webhook, Map<String, Object> payload) {
 		for (int attempt = 1; ; attempt++) {
 			try {
 				restClient.post()
-						.uri(URI.create(properties.webhookUrl().trim()))
+						.uri(URI.create(webhook))
 						.contentType(MediaType.APPLICATION_JSON)
 						.body(payload)
 						.retrieve()
@@ -265,7 +266,13 @@ public class DiscordNotificationSender {
 			String title,
 			String description,
 			int color,
-			List<EmbedField> fields
+			List<EmbedField> fields,
+			/** True for the market half of a report, which may have a channel of its own. */
+			boolean marketResearch
 	) {
+		public DiscordEmbedMessage(EventType eventType, Long alertRuleId, Long reportId, String title,
+				String description, int color, List<EmbedField> fields) {
+			this(eventType, alertRuleId, reportId, title, description, color, fields, false);
+		}
 	}
 }

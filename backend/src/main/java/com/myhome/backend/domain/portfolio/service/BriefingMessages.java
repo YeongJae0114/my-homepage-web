@@ -83,7 +83,7 @@ final class BriefingMessages {
 			messages.add(new DiscordEmbedMessage(eventType, null, reportId,
 					"[%s] %s %s · %s".formatted(topic.group() == ReportGroup.MARKET ? "시장 조사" : "내 주식",
 							label, topic.name(), snapshot.reportDate()),
-					body.description(), topic.color(), body.fields()));
+					body.description(), topic.color(), body.fields(), topic.group() == ReportGroup.MARKET));
 		}
 		return messages;
 	}

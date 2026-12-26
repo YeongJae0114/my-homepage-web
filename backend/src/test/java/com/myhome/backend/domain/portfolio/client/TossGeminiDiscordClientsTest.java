@@ -64,7 +64,7 @@ class TossGeminiDiscordClientsTest {
 		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
 		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
 		DiscordNotificationSender discord = new DiscordNotificationSender(
-				new PortfolioProperties.Discord("https://discord.com/api/webhooks/123/secret-token", "https://zerojae.cloud/portfolio", true),
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/123/secret-token", "https://zerojae.cloud/portfolio", true, ""),
 				discordBuilder.build(), logRepo, status, daytimeKst);
 
 		RestClient.Builder tossBuilder = RestClient.builder().baseUrl("https://toss.test");
@@ -287,7 +287,7 @@ class TossGeminiDiscordClientsTest {
 		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
 		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
 		DiscordNotificationSender sender = new DiscordNotificationSender(
-				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/top-secret", "", true),
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/top-secret", "", true, ""),
 				builder.build(), logRepo, new IntegrationStatus(), quietNightKst);
 
 		NotificationLog suppressed = sender.send(new DiscordNotificationSender.DiscordEmbedMessage(
@@ -318,7 +318,7 @@ class TossGeminiDiscordClientsTest {
 		NotificationLogRepository logs = mock(NotificationLogRepository.class);
 		when(logs.save(any(NotificationLog.class))).thenAnswer(call -> call.getArgument(0));
 		DiscordNotificationSender sender = new DiscordNotificationSender(
-				new PortfolioProperties.Discord(url, "", true), builder.build(), logs, new IntegrationStatus(), Clock.systemUTC());
+				new PortfolioProperties.Discord(url, "", true, ""), builder.build(), logs, new IntegrationStatus(), Clock.systemUTC());
 
 		NotificationLog sent = sender.send(discordMessage(25, "값"), true);
 
@@ -336,6 +336,28 @@ class TossGeminiDiscordClientsTest {
 	}
 
 	@Test
+	void marketResearchGoesToItsOwnChannelOnlyWhenOneIsSet() {
+		String main = "https://discord.com/api/webhooks/1/main";
+		String market = "https://discord.com/api/webhooks/2/market";
+		NotificationLogRepository logs = mock(NotificationLogRepository.class);
+		when(logs.save(any(NotificationLog.class))).thenAnswer(call -> call.getArgument(0));
+		for (String setting : List.of(market, "")) {
+			RestClient.Builder builder = RestClient.builder();
+			MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+			server.expect(once(), requestTo(setting.isEmpty() ? main : market)).andRespond(withStatus(HttpStatus.NO_CONTENT));
+			server.expect(once(), requestTo(main)).andRespond(withStatus(HttpStatus.NO_CONTENT));
+			DiscordNotificationSender sender = new DiscordNotificationSender(
+					new PortfolioProperties.Discord(main, "", true, setting), builder.build(), logs, new IntegrationStatus(), Clock.systemUTC());
+
+			for (boolean marketResearch : new boolean[] {true, false}) {
+				assertThat(sender.send(new DiscordNotificationSender.DiscordEmbedMessage(EventType.DAILY_BRIEF, null, null,
+						"제목", "본문", 0, List.of(), marketResearch), true).getStatus()).isEqualTo(DeliveryStatus.SENT);
+			}
+			server.verify();
+		}
+	}
+
+	@Test
 	void discordAllowsMorningCommuteBriefingAt0745Kst() {
 		Clock morningKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T07:45:00+09:00").toInstant(), ZoneOffset.UTC);
 		RestClient.Builder builder = RestClient.builder();
@@ -346,7 +368,7 @@ class TossGeminiDiscordClientsTest {
 		NotificationLogRepository logRepo = mock(NotificationLogRepository.class);
 		when(logRepo.save(any(NotificationLog.class))).thenAnswer(inv -> inv.getArgument(0));
 		DiscordNotificationSender sender = new DiscordNotificationSender(
-				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/morning-secret", "", true),
+				new PortfolioProperties.Discord("https://discord.com/api/webhooks/999/morning-secret", "", true, ""),
 				builder.build(), logRepo, new IntegrationStatus(), morningKst);
 
 		NotificationLog sent = sender.send(new DiscordNotificationSender.DiscordEmbedMessage(

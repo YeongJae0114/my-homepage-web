@@ -108,5 +108,6 @@ portfolio:
   openai-monthly-budget-usd: ${OPENAI_MONTHLY_BUDGET_USD:0.65}
   discord:
     webhook-url: ${DISCORD_WEBHOOK_URL:}
+    market-webhook-url: ${DISCORD_MARKET_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}
     quiet-hours-enabled: ${DISCORD_QUIET_HOURS_ENABLED:true}

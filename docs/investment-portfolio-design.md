@@ -443,7 +443,7 @@ TWR = Π (1 + r_i) − 1
 | Toss 종목 분석 | `TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET` | 저장된 시세 이력으로 지표 계산 |
 | Gemini | `GEMINI_API_KEY` (선택: `GEMINI_FREE_API_KEY`, `GEMINI_MODEL`, `GEMINI_PRO_MODEL`) | 브리핑·리포트·캡처 읽기 비활성 |
 | OpenAI GPT | `OPENAI_API_KEY` | 투자 코치를 Gemini가 답변 |
-| Discord | `DISCORD_WEBHOOK_URL` (선택: `PORTFOLIO_PUBLIC_URL`) | 알림 미발송 |
+| Discord | `DISCORD_WEBHOOK_URL` (선택: `PORTFOLIO_PUBLIC_URL`, 시장 조사만 다른 채널로 보내는 `DISCORD_MARKET_WEBHOOK_URL`) | 알림 미발송 |
 
 기본값과 나머지 설정은 `application.yaml`의 `portfolio:` 항목에 있습니다.
 

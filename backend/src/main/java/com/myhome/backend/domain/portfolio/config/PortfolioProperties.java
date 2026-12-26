@@ -63,7 +63,7 @@ public record PortfolioProperties(
 	}
 
 	public Discord effectiveDiscord() {
-		return discord == null ? new Discord("", "", true) : discord;
+		return discord == null ? new Discord("", "", true, "") : discord;
 	}
 
 	public record Kis(String baseUrl, String appKey, String appSecret) {
@@ -160,7 +160,12 @@ public record PortfolioProperties(
 		}
 	}
 
-	public record Discord(String webhookUrl, String publicPortfolioUrl, Boolean quietHoursEnabled) {
+	/** marketWebhookUrl is optional: without it the market research goes to webhookUrl like everything else. */
+	public record Discord(String webhookUrl, String publicPortfolioUrl, Boolean quietHoursEnabled, String marketWebhookUrl) {
+
+		public String webhookFor(boolean marketResearch) {
+			return marketResearch && StringUtils.hasText(marketWebhookUrl) ? marketWebhookUrl.trim() : webhookUrl.trim();
+		}
 
 		public boolean configured() {
 			return StringUtils.hasText(webhookUrl);

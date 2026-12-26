@@ -109,6 +109,7 @@ class ReportSectionsTest {
 				"[시장 조사] 주간 요약 · 2026-12-26", "[시장 조사] 주간 호재 · 2026-12-26", "[시장 조사] 주간 악재 · 2026-12-26",
 				"[시장 조사] 주간 금리 · 2026-12-26", "[내 주식] 주간 요약 · 2026-12-26",
 				"[내 주식] 주간 종목 진단 · 2026-12-26", "[내 주식] 주간 새 주제 · 2026-12-26");
+		assertThat(messages).extracting(DiscordEmbedMessage::marketResearch).containsExactly(true, true, true, true, false, false, false);
 		assertThat(messages.get(0).fields()).isEmpty();
 		assertThat(messages.get(4).description()).isEqualTo("내 계좌 이야기");
 		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000"));
