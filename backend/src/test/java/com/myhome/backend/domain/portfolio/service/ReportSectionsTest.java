@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.HoldingAnalysis;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.ReportSection;
@@ -13,6 +14,8 @@ import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionItem;
 import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportContent;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.MarketComparison;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.Valuation;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportDataSource;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import com.myhome.backend.domain.portfolio.service.AiReportServiceImpl.SnapshotPayload;
@@ -58,6 +61,38 @@ class ReportSectionsTest {
 	}
 
 	@Test
+	void showsValuationMarketComparisonAndWhatTheDollarAddedOverAllAccounts() {
+		Holding first = holding(1L, "가상테크", "USD");
+		Holding second = holding(1L, "가상테크", "USD");
+		effects(first, "1000000", "100000", "50000");
+		effects(second, "1000000", "-20000", "10000");
+		InstrumentInsightResponse insight = insight(new CandleMetrics(new BigDecimal("101.5"), null,
+				null, null, null, null, null, null, null, null, null));
+		when(insight.valuation()).thenReturn(new Valuation(new BigDecimal("31.20"), null,
+				new BigDecimal("120"), new BigDecimal("80"), new BigDecimal("53.75")));
+		when(insight.marketComparison()).thenReturn(new MarketComparison("미국 S&P500", new BigDecimal("2.10"), new BigDecimal("-1.00")));
+
+		assertThat(ReportSections.build(new ReportSections.Source(List.of(first, second), Map.of(1L, insight))))
+				.singleElement().satisfies(section -> assertThat(section.items().get(0).facts()).containsExactly(
+						new SectionFact("현재가", "101.50달러"),
+						new SectionFact("시장 대비 (미국 S&P500)", "20일\u00a0+2.10%p · 60일\u00a0-1.00%p"),
+						new SectionFact("52주 가격 범위", "80.00달러 ~ 120.00달러"),
+						new SectionFact("52주 위치 (최저 0, 최고 100)", "54"),
+						new SectionFact("이익 대비 주가 (PER)", "31.20배"),
+						new SectionFact("내 수익률 구성", "주가\u00a0+4.00% · 환율\u00a0+3.00%")));
+	}
+
+	@Test
+	void theCoachLooksUpNewsForTheStocksInTheQuestionFirst() {
+		StockNewsQuery big = new StockNewsQuery("000001", "가상전자", true);
+		StockNewsQuery fund = new StockNewsQuery("000002", "가상 미국S&P500", true);
+		StockNewsQuery dollar = new StockNewsQuery("VTCH", "Virtual Tech", false);
+
+		assertThat(AdvisorServiceImpl.askedFirst("vtch랑 가상미국 S&P500 더 살까?", List.of(big, fund, dollar)))
+				.containsExactly(fund, dollar, big);
+	}
+
+	@Test
 	void aNewSectionBecomesItsOwnDiscordMessage() {
 		StructuredReportContent content = new StructuredReportContent("제목", "총평", "", "", "", List.of(),
 				List.of(new HoldingAnalysis("AAA", "가상전자", "주의", "설명", "확인할 점")), List.of(), List.of(), List.of(),
@@ -82,6 +117,12 @@ class ReportSectionsTest {
 		InstrumentInsightResponse insight = mock(InstrumentInsightResponse.class);
 		when(insight.metrics()).thenReturn(metrics);
 		return insight;
+	}
+
+	private static void effects(Holding holding, String cost, String price, String fx) {
+		when(holding.costKrw()).thenReturn(new BigDecimal(cost));
+		when(holding.priceEffect()).thenReturn(new BigDecimal(price));
+		when(holding.fxEffect()).thenReturn(new BigDecimal(fx));
 	}
 
 	private static Holding holding(long id, String name, String currency) {

@@ -15,6 +15,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisRankedStock;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisValuation;
 import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
@@ -104,6 +105,36 @@ class MarketDataClientsTest {
 		assertThat(client.fetchDomesticIndex("0001").price()).isEqualByComparingTo("4120.35");
 		assertThat(client.fetchOverseasIndex("COMP").dailyChangePct()).isEqualByComparingTo("-0.40");
 		assertThat(client.fetchWonPerDollar().price()).isEqualByComparingTo("1452.30");
+		server.verify();
+	}
+
+	/** Paths, ids and fields as in the official samples (koreainvestment/open-trading-api). */
+	@Test
+	void kisReadsValuationAndTreatsZeroAsMissing() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://kis.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://kis.test/oauth2/tokenP"))
+				.andRespond(withSuccess("""
+						{"access_token":"token-value","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/domestic-stock/v1/quotations/inquire-price")))
+				.andExpect(header("tr_id", "FHKST01010100"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"stck_prpr":"35250","per":"0.00","pbr":"0.00",
+						 "w52_hgpr":"36,000","w52_lwpr":"28000"}}""", MediaType.APPLICATION_JSON));
+		server.expect(requestTo(startsWith("https://kis.test/uapi/overseas-price/v1/quotations/price-detail")))
+				.andExpect(queryParam("EXCD", "NAS"))
+				.andExpect(queryParam("SYMB", "AAPL"))
+				.andExpect(header("tr_id", "HHDFS76200200"))
+				.andRespond(withSuccess("""
+						{"rt_cd":"0","msg1":"정상","output":{"last":"190.12","perx":"31.20","pbrx":"45.10","h52p":"210.5","l52p":"150.25"}}""",
+						MediaType.APPLICATION_JSON));
+
+		KisClient client = new KisClient(new PortfolioProperties.Kis("https://kis.test", "app-key", "app-secret"), builder.build());
+
+		assertThat(client.fetchValuation(Market.KRX, "069500"))
+				.isEqualTo(new KisValuation(null, null, new BigDecimal("36000"), new BigDecimal("28000")));
+		assertThat(client.fetchValuation(Market.NASDAQ, "AAPL")).isEqualTo(new KisValuation(
+				new BigDecimal("31.20"), new BigDecimal("45.10"), new BigDecimal("210.5"), new BigDecimal("150.25")));
 		server.verify();
 	}
 

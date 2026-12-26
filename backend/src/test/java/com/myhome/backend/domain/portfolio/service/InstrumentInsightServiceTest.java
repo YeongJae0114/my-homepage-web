@@ -1,0 +1,122 @@
+package com.myhome.backend.domain.portfolio.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisValuation;
+import com.myhome.backend.domain.portfolio.client.TossInvestClient;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.MarketComparison;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.Valuation;
+import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
+import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
+import com.myhome.backend.domain.portfolio.entity.Price;
+import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
+import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
+import com.myhome.backend.domain.portfolio.repository.PriceRepository;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class InstrumentInsightServiceTest {
+
+	private static final LocalDate LAST_DAY = LocalDate.of(2026, 12, 24);
+
+	private final InstrumentRepository instruments = mock(InstrumentRepository.class);
+	private final PriceRepository prices = mock(PriceRepository.class);
+	private final KisClient kis = mock(KisClient.class);
+	private final InstrumentInsightService service = new InstrumentInsightServiceImpl(instruments, prices,
+			mock(LedgerTransactionRepository.class), mock(TossInvestClient.class), kis,
+			Clock.fixed(Instant.parse("2026-12-24T12:00:00Z"), ZoneOffset.UTC));
+
+	@BeforeEach
+	void sixtyDaysEndingTenPercentHigher() {
+		when(kis.isConfigured()).thenReturn(true);
+		List<Price> stored = IntStream.range(0, 60).mapToObj(day -> {
+			Price price = new Price(1L, LAST_DAY.minusDays(day));
+			price.record(new BigDecimal(day == 0 ? "110" : "100"), MarketDataSource.KIS, true, LocalDateTime.of(2026, 12, 24, 0, 0));
+			return price;
+		}).toList();
+		when(prices.findTop60ByInstrumentIdOrderByPriceDateDesc(1L)).thenReturn(stored);
+	}
+
+	@Test
+	void placesThePriceInItsYearAndComparesTheSameDaysWithTheMarket() {
+		instrument(AssetClass.EQUITY, Region.KR);
+		when(kis.fetchValuation(Market.KRX, "000001")).thenReturn(
+				new KisValuation(new BigDecimal("12.30"), null, new BigDecimal("120"), new BigDecimal("80")));
+		// The market is already a day ahead; that day must not count.
+		benchmark("069500", LAST_DAY.plusDays(1));
+
+		InstrumentInsightResponse insight = service.getInsight(1L);
+		service.getInsight(1L);
+
+		assertThat(insight.valuation()).isEqualTo(new Valuation(new BigDecimal("12.30"), null,
+				new BigDecimal("120"), new BigDecimal("80"), new BigDecimal("75.00")));
+		assertThat(insight.marketComparison()).isEqualTo(
+				new MarketComparison("코스피200", new BigDecimal("7.00"), new BigDecimal("7.00")));
+		verify(kis, times(1)).fetchValuation(any(), any());
+		verify(kis, times(1)).fetchDomesticDailyPrices(any(), any(), any());
+	}
+
+	@Test
+	void leavesTheComparisonOutWhenItWouldNotBeFair() {
+		instrument(AssetClass.EQUITY, Region.US);
+		benchmark("360750", LAST_DAY.minusDays(1));
+		assertThat(service.getInsight(1L).marketComparison()).as("market prices are a day behind").isNull();
+
+		instrument(AssetClass.BOND, Region.KR);
+		assertThat(service.getInsight(1L).marketComparison()).as("bond fund").isNull();
+	}
+
+	@Test
+	void stillAnswersAndAsksOnlyOnceWhenKisIsDown() {
+		instrument(AssetClass.EQUITY, Region.KR);
+		when(kis.fetchValuation(any(), any())).thenThrow(new IllegalStateException("KIS down"));
+		when(kis.fetchDomesticDailyPrices(any(), any(), any())).thenThrow(new IllegalStateException("KIS down"));
+
+		service.getInsight(1L);
+		InstrumentInsightResponse insight = service.getInsight(1L);
+
+		assertThat(insight.metrics().return20dPct()).isEqualByComparingTo("10");
+		assertThat(insight.valuation()).isNull();
+		assertThat(insight.marketComparison()).isNull();
+		verify(kis, times(1)).fetchValuation(any(), any());
+	}
+
+	/** Flat, then 3% higher on the stock's last day and 50% higher on any day after it. */
+	private void benchmark(String symbol, LocalDate lastDay) {
+		List<KisDailyPrice> closes = IntStream.rangeClosed(0, 80).mapToObj(day -> lastDay.minusDays(80 - day))
+				.map(date -> new KisDailyPrice(date, new BigDecimal(date.isAfter(LAST_DAY) ? "150" : date.equals(LAST_DAY) ? "103" : "100")))
+				.toList();
+		when(kis.fetchDomesticDailyPrices(eq(symbol), any(), any())).thenReturn(closes);
+	}
+
+	private void instrument(AssetClass assetClass, Region region) {
+		Instrument instrument = mock(Instrument.class);
+		when(instrument.getId()).thenReturn(1L);
+		when(instrument.getSymbol()).thenReturn("000001");
+		when(instrument.getMarket()).thenReturn(Market.KRX);
+		when(instrument.getUnderlyingAssetClass()).thenReturn(assetClass);
+		when(instrument.getExposureRegion()).thenReturn(region);
+		when(instruments.findById(1L)).thenReturn(Optional.of(instrument));
+	}
+}

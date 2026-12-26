@@ -118,6 +118,10 @@ public class KisClient {
 	public record KisQuote(BigDecimal price, BigDecimal dailyChangePct) {
 	}
 
+	/** A figure is null when KIS has none, such as the PER of a fund or of a company that lost money. */
+	public record KisValuation(BigDecimal per, BigDecimal pbr, BigDecimal high52w, BigDecimal low52w) {
+	}
+
 	/** Open, high and low are null when KIS leaves them out. */
 	public record KisDailyPrice(LocalDate date, BigDecimal closePrice, BigDecimal open, BigDecimal high, BigDecimal low) {
 		public KisDailyPrice(LocalDate date, BigDecimal closePrice) {
@@ -141,14 +145,51 @@ public class KisClient {
 	}
 
 	public KisQuote fetchDomesticQuote(String symbol) {
-		return executeWithTokenRetry(symbol, "stck_prpr", "prdy_ctrt", () -> restClient.get()
+		return executeWithTokenRetry(symbol, "stck_prpr", "prdy_ctrt", () -> domesticPrice(symbol));
+	}
+
+	private QuoteResponse domesticPrice(String symbol) {
+		return restClient.get()
 				.uri(uri -> uri.path("/uapi/domestic-stock/v1/quotations/inquire-price")
 						.queryParam("FID_COND_MRKT_DIV_CODE", "J")
 						.queryParam("FID_INPUT_ISCD", symbol)
 						.build())
 				.headers(headers -> authorize(headers, "FHKST01010100"))
 				.retrieve()
+				.body(QuoteResponse.class);
+	}
+
+	/** PER, PBR and the 52-week price range. */
+	public KisValuation fetchValuation(Market market, String symbol) {
+		if (market == Market.KRX) {
+			QuoteResponse response = callWithTokenRetry(symbol, () -> domesticPrice(symbol));
+			priceFrom(response, "stck_prpr", symbol);
+			return valuationFrom(response.output(), "per", "pbr", "w52_hgpr", "w52_lwpr");
+		}
+		String exchange = OVERSEAS_EXCHANGE.get(market);
+		if (exchange == null) {
+			throw new IllegalArgumentException("Not an overseas market: " + market);
+		}
+		QuoteResponse response = callWithTokenRetry(symbol, () -> restClient.get()
+				.uri(uri -> uri.path("/uapi/overseas-price/v1/quotations/price-detail")
+						.queryParam("AUTH", "")
+						.queryParam("EXCD", exchange)
+						.queryParam("SYMB", symbol)
+						.build())
+				.headers(headers -> authorize(headers, "HHDFS76200200"))
+				.retrieve()
 				.body(QuoteResponse.class));
+		priceFrom(response, "last", symbol);
+		return valuationFrom(response.output(), "perx", "pbrx", "h52p", "l52p");
+	}
+
+	private static KisValuation valuationFrom(Map<String, Object> output, String per, String pbr, String high, String low) {
+		return new KisValuation(positive(output, per), positive(output, pbr), positive(output, high), positive(output, low));
+	}
+
+	private static BigDecimal positive(Map<String, Object> output, String key) {
+		BigDecimal value = decField(output, key);
+		return value == null || value.signum() <= 0 ? null : value;
 	}
 
 	/** Last price of a US-listed stock or ETF; after the US close this is the closing price. */
@@ -397,6 +438,11 @@ public class KisClient {
 
 	private KisQuote executeWithTokenRetry(
 			String symbol, String priceField, String rateField, Supplier<QuoteResponse> call) {
+		QuoteResponse response = callWithTokenRetry(symbol, call);
+		return new KisQuote(priceFrom(response, priceField, symbol), optionalDecimalFrom(response, rateField));
+	}
+
+	private QuoteResponse callWithTokenRetry(String symbol, Supplier<QuoteResponse> call) {
 		boolean tokenRetried = false;
 		int rateLimitRetries = 0;
 		while (true) {
@@ -415,9 +461,7 @@ public class KisClient {
 					backoff(rateLimitRetries);
 					continue;
 				}
-				BigDecimal price = priceFrom(response, priceField, symbol);
-				BigDecimal rate = optionalDecimalFrom(response, rateField);
-				return new KisQuote(price, rate);
+				return response;
 			} catch (RestClientResponseException exception) {
 				KisError error = parseError(exception);
 				if (!tokenRetried && isTokenExpiredError(exception, error)) {

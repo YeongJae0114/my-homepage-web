@@ -6,6 +6,9 @@ import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient.ChatTurn;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient.GeneratedAdvice;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.NewsHeadline;
+import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.client.OpenAiClient;
 import com.myhome.backend.domain.portfolio.dto.AdvisorDtos.AdvisorAskRequest;
 import com.myhome.backend.domain.portfolio.dto.AdvisorDtos.AdvisorContextSummary;
@@ -27,6 +30,7 @@ import com.myhome.backend.domain.portfolio.entity.AdvisorMessage.Role;
 import com.myhome.backend.domain.portfolio.entity.AdvisorThread;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.entity.InvestorProfile;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
@@ -40,11 +44,14 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -72,6 +79,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 	private static final Set<AssetClass> SAFE_ASSET_CLASSES = Set.of(AssetClass.BOND, AssetClass.CASH_LIKE);
 	private static final BigDecimal DC_RISK_WARNING_THRESHOLD = new BigDecimal("68.0");
 	private static final int MAX_HISTORY_MESSAGES = 8;
+	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
 	private final InvestorProfileRepository profileRepository;
 	private final AdvisorThreadRepository threadRepository;
@@ -79,6 +87,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 	private final InstrumentRepository instrumentRepository;
 	private final DashboardService dashboardService;
 	private final InstrumentInsightService insightService;
+	private final MarketNewsRssClient newsClient;
 	private final GeminiReportClient geminiClient;
 	private final OpenAiClient openAiClient;
 	private final AiUsageService usageService;
@@ -101,6 +110,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 			InstrumentRepository instrumentRepository,
 			DashboardService dashboardService,
 			InstrumentInsightService insightService,
+			MarketNewsRssClient newsClient,
 			GeminiReportClient geminiClient,
 			OpenAiClient openAiClient,
 			AiUsageService usageService,
@@ -108,7 +118,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 			PlatformTransactionManager transactionManager
 	) {
 		this(profileRepository, threadRepository, messageRepository, instrumentRepository,
-				dashboardService, insightService, geminiClient, openAiClient, usageService, discordSender,
+				dashboardService, insightService, newsClient, geminiClient, openAiClient, usageService, discordSender,
 				new TransactionTemplate(transactionManager), Clock.systemUTC(), true);
 	}
 
@@ -119,6 +129,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 			InstrumentRepository instrumentRepository,
 			DashboardService dashboardService,
 			InstrumentInsightService insightService,
+			MarketNewsRssClient newsClient,
 			GeminiReportClient geminiClient,
 			OpenAiClient openAiClient,
 			AiUsageService usageService,
@@ -133,6 +144,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 		this.instrumentRepository = instrumentRepository;
 		this.dashboardService = dashboardService;
 		this.insightService = insightService;
+		this.newsClient = newsClient;
 		this.geminiClient = geminiClient;
 		this.openAiClient = openAiClient;
 		this.usageService = usageService;
@@ -307,6 +319,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 		try {
 			InvestorProfile profile = loadOrDefaultProfile();
 			CoachContextBundle context = buildCoachContext(profile, true);
+			context.payload().put("recentNews", recentNews(question, context.stocks()));
 			String contextJson = JSON.writeValueAsString(context.payload());
 			// The coach is GPT's job. Gemini answers only until a GPT key is registered; it is not a silent fallback.
 			GeneratedAdvice advice = openAiClient.isConfigured()
@@ -337,7 +350,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 	 * - Anonymized accounts (ISA / IRP / BROKERAGE)
 	 * - IRP (DC/IRP pension) risk-asset vs safe-asset ratio against Korea's 70% risk-asset limit
 	 * - Multi-account consolidated holdings (total quantity, weighted avg buy price, combined portfolio weight)
-	 * - Optional 60-day candle analytics when generating advice
+	 * - Optional price, valuation, market comparison and investor flow figures when generating advice
 	 */
 	CoachContextBundle buildCoachContext(InvestorProfile profile, boolean includeCandleInsights) {
 		DashboardResponse dashboard = dashboardService.getDashboard("3M");
@@ -421,10 +434,15 @@ public class AdvisorServiceImpl implements AdvisorService {
 			row.put("totalQuantity", PortfolioNumbers.plain(c.quantity));
 			row.put("weightedAvgBuyPriceLocal", weightedAvgLocal);
 			row.put("currentPriceLocal", c.closePrice);
+			row.put("priceDate", c.priceDate);
 			row.put("totalCostKrw", c.costKrw);
 			row.put("totalMarketValueKrw", c.marketValueKrw);
 			row.put("unrealizedProfitKrw", c.unrealizedProfitKrw);
 			row.put("returnRatePct", combinedReturnPct);
+			if (c.fxEffectKrw != null) {
+				row.put("priceEffectPct", PortfolioNumbers.share(c.unrealizedProfitKrw.subtract(c.fxEffectKrw), c.costKrw));
+				row.put("fxEffectPct", PortfolioNumbers.share(c.fxEffectKrw, c.costKrw));
+			}
 			row.put("combinedPortfolioWeightPct", combinedWeight);
 			row.put("heldInAccountTypes", c.byAccountType);
 
@@ -434,9 +452,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 					if (insight.metrics() != null) {
 						row.put("candleMetrics", insight.metrics());
 					}
-					if (insight.warnings() != null && !insight.warnings().isEmpty()) {
-						row.put("warnings", insight.warnings());
-					}
+					addFigures(row, insight);
 				} catch (RuntimeException ignored) {
 				}
 			}
@@ -460,6 +476,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 				topWeight);
 
 		Map<String, Object> payload = new LinkedHashMap<>();
+		payload.put("asOfDate", LocalDate.ofInstant(clock.instant(), SEOUL));
 		payload.put("investorProfile", Map.of(
 				"monthlyContributionKrw", profile.getMonthlyContributionKrw(),
 				"horizon", profile.getHorizon().name(),
@@ -477,6 +494,11 @@ public class AdvisorServiceImpl implements AdvisorService {
 				.toList());
 		payload.put("exposure", dashboard.exposure());
 		payload.put("consolidatedHoldings", consolidatedList);
+
+		List<StockNewsQuery> stocks = new ArrayList<>();
+		consolidatedMap.values().stream()
+				.sorted(Comparator.comparing((ConsolidatedAcc c) -> c.marketValueKrw).reversed())
+				.forEach(c -> stocks.add(new StockNewsQuery(c.symbol, c.name, Market.KRX.name().equals(c.market))));
 
 		List<Map<String, Object>> watchlist = new ArrayList<>();
 		for (Instrument inst : instrumentMap.values()) {
@@ -498,19 +520,66 @@ public class AdvisorServiceImpl implements AdvisorService {
 						w.put("latestCloseLocal", insight.metrics().latestClose());
 						w.put("return20dPct", insight.metrics().return20dPct());
 					}
+					addFigures(w, insight);
 				} catch (RuntimeException ignored) {
 				}
 			}
 			watchlist.add(w);
+			stocks.add(new StockNewsQuery(inst.getSymbol(), inst.getName(), inst.getMarket() == Market.KRX));
 		}
 		if (!watchlist.isEmpty()) {
 			payload.put("myWatchlist", watchlist);
 		}
 
-		return new CoachContextBundle(summary, payload);
+		return new CoachContextBundle(summary, payload, stocks);
 	}
 
-	record CoachContextBundle(AdvisorContextSummary summary, Map<String, Object> payload) {
+	private static void addFigures(Map<String, Object> row, InstrumentInsightResponse insight) {
+		if (insight.warnings() != null && !insight.warnings().isEmpty()) {
+			row.put("warnings", insight.warnings());
+		}
+		if (insight.investorFlow() != null) {
+			row.put("investorFlow", insight.investorFlow());
+		}
+		if (insight.valuation() != null) {
+			row.put("valuation", insight.valuation());
+		}
+		if (insight.marketComparison() != null) {
+			row.put("marketComparison", insight.marketComparison());
+		}
+	}
+
+	/** Titles only: enough to point at a cause, and cheap to send. An answer without news beats no answer. */
+	private List<Map<String, String>> recentNews(String question, List<StockNewsQuery> stocks) {
+		try {
+			List<NewsHeadline> headlines = new ArrayList<>(
+					newsClient.fetchStockSpecificHeadlines(askedFirst(question, stocks), 2, 8));
+			headlines.addAll(newsClient.fetchKrMarketHeadlines(stocks.stream().map(StockNewsQuery::name).toList()));
+			return headlines.stream().map(news -> Map.of(
+					"source", String.valueOf(news.source()),
+					"title", String.valueOf(news.title()),
+					"publishedAt", String.valueOf(news.publishedAt()))).toList();
+		} catch (RuntimeException exception) {
+			log.warn("Coach news lookup failed: {}", exception.getMessage());
+			return List.of();
+		}
+	}
+
+	/** The news client reads only the first few stocks, so the ones named in the question go to the front. */
+	static List<StockNewsQuery> askedFirst(String question, List<StockNewsQuery> stocks) {
+		String asked = squeeze(question);
+		return stocks.stream()
+				.sorted(Comparator.comparing((StockNewsQuery stock) ->
+						!asked.contains(squeeze(stock.name())) && !asked.contains(squeeze(stock.symbol()))))
+				.toList();
+	}
+
+	private static String squeeze(String text) {
+		return text.replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+	}
+
+	/** stocks: holdings from the largest, then the watchlist. */
+	record CoachContextBundle(AdvisorContextSummary summary, Map<String, Object> payload, List<StockNewsQuery> stocks) {
 	}
 
 	private record PendingTurn(
@@ -529,6 +598,9 @@ public class AdvisorServiceImpl implements AdvisorService {
 		final String currency;
 		final String region;
 		final BigDecimal closePrice;
+		final LocalDate priceDate;
+		/** Null for won-traded stocks. */
+		BigDecimal fxEffectKrw;
 		BigDecimal quantity = BigDecimal.ZERO;
 		BigDecimal costLocalApprox = BigDecimal.ZERO;
 		BigDecimal costKrw = BigDecimal.ZERO;
@@ -544,6 +616,7 @@ public class AdvisorServiceImpl implements AdvisorService {
 			this.currency = first.tradingCurrency();
 			this.region = first.exposureRegion().name();
 			this.closePrice = first.closePrice();
+			this.priceDate = first.priceDate();
 		}
 
 		void add(Holding h, String accountType) {
@@ -552,6 +625,9 @@ public class AdvisorServiceImpl implements AdvisorService {
 			this.costKrw = this.costKrw.add(h.costKrw());
 			this.marketValueKrw = this.marketValueKrw.add(h.marketValueKrw());
 			this.unrealizedProfitKrw = this.unrealizedProfitKrw.add(h.unrealizedProfit());
+			if (h.fxEffect() != null) {
+				this.fxEffectKrw = this.fxEffectKrw == null ? h.fxEffect() : this.fxEffectKrw.add(h.fxEffect());
+			}
 			this.byAccountType.merge(accountType, h.marketValueKrw(), BigDecimal::add);
 		}
 	}

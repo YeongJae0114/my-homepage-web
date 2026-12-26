@@ -33,6 +33,20 @@ public final class InsightDtos {
 		}
 	}
 
+	/** positionIn52wPct is 0 at the 52-week low and 100 at the high. Null figures are ones KIS does not have. */
+	public record Valuation(
+			BigDecimal per,
+			BigDecimal pbr,
+			BigDecimal high52w,
+			BigDecimal low52w,
+			BigDecimal positionIn52wPct
+	) {
+	}
+
+	/** How many percentage points more (or less) than the benchmark the price moved over the same days. */
+	public record MarketComparison(String benchmark, BigDecimal excess20dPct, BigDecimal excess60dPct) {
+	}
+
 	public record InstrumentInsightResponse(
 			Long instrumentId,
 			String symbol,
@@ -50,6 +64,8 @@ public final class InsightDtos {
 			CandleMetrics metrics,
 			List<String> warnings,
 			InvestorFlow investorFlow,
+			Valuation valuation,
+			MarketComparison marketComparison,
 			List<CandlePoint> candles,
 			OffsetDateTime fetchedAt
 	) {

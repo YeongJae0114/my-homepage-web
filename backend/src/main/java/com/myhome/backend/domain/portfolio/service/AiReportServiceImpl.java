@@ -23,6 +23,7 @@ import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
+import com.myhome.backend.domain.portfolio.dto.PortfolioNumbers;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.RadarQuoteItem;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.WatchlistItem;
@@ -843,6 +844,10 @@ public class AiReportServiceImpl implements AiReportService {
 			item.put("unrealizedProfitKrw", h.unrealizedProfit());
 			item.put("returnRatePct", h.returnRate());
 			item.put("weightPct", h.weightPercent());
+			if (h.fxEffect() != null) {
+				item.put("priceEffectPct", PortfolioNumbers.share(h.priceEffect(), h.costKrw()));
+				item.put("fxEffectPct", PortfolioNumbers.share(h.fxEffect(), h.costKrw()));
+			}
 
 			InstrumentInsightResponse insight = insights.get(h.instrumentId());
 			if (insight != null) {
@@ -855,6 +860,12 @@ public class AiReportServiceImpl implements AiReportService {
 				}
 				if (insight.investorFlow() != null) {
 					item.put("investorFlow", insight.investorFlow());
+				}
+				if (insight.valuation() != null) {
+					item.put("valuation", insight.valuation());
+				}
+				if (insight.marketComparison() != null) {
+					item.put("marketComparison", insight.marketComparison());
 				}
 			}
 			holdings.add(item);
