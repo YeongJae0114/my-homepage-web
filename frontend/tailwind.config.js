@@ -7,7 +7,7 @@ export default {
     extend: {
       fontFamily: {
         sans: ["Inter", "Pretendard", "ui-sans-serif", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "SFMono-Regular", "Consolas", "monospace"],
+        mono: ["JetBrains Mono", "SFMono-Regular", "Consolas", "Pretendard", "Malgun Gothic", "monospace"],
       },
       colors: {
         surface: {

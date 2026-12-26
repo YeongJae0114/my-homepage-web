@@ -110,25 +110,17 @@ export function formatNumber(value: number | null | undefined, showDecimals = fa
   return showDecimals ? decimalNumberFormat.format(value) : intNumberFormat.format(value);
 }
 
-export function formatPercent(value: number | null | undefined, showDecimals = false): string {
+/** Always two decimals: most daily moves are below 1%, and "0%" next to a gain looks wrong. */
+export function formatPercent(value: number | null | undefined): string {
   if (value == null) return "—";
-  if (showDecimals) {
-    return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
-  }
-  const rounded = Math.round(value);
-  return `${rounded > 0 ? "+" : ""}${rounded}%`;
+  const rounded = Number(value.toFixed(2)) || 0;
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
 }
 
 /** Exact decimal tooltip text shown on hover when decimals are hidden. */
 export function decimalHintNumber(value: number | null | undefined, showDecimals: boolean, suffix = ""): string | undefined {
   if (showDecimals || value == null || Number.isInteger(value)) return undefined;
   return `${decimalNumberFormat.format(value)}${suffix}`;
-}
-
-export function decimalHintPercent(value: number | null | undefined, showDecimals: boolean, stripPlus = false): string | undefined {
-  if (showDecimals || value == null) return undefined;
-  const full = formatPercent(value, true);
-  return stripPlus ? full.replace("+", "") : full;
 }
 
 /** Korean convention: gains red, losses blue. */

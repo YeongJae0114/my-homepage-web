@@ -5,7 +5,6 @@ import { portfolioApi, type MonthlyCashflow } from "../../services/portfolioApi"
 import { cn } from "../../utils/cn";
 import { ActionButton, EmptyState, FormMessage, Panel } from "./fields";
 import {
-  decimalHintPercent,
   formatKrw,
   formatNumber,
   formatPercent,
@@ -30,14 +29,12 @@ function clampPct(value: number, limit: number): number {
 
 type CashflowIsaPanelProps = {
   hidden: boolean;
-  showDecimals: boolean;
   onRecordDividend: () => void;
   onSelectInstrument: (instrumentId: number) => void;
 };
 
 export function CashflowIsaPanel({
   hidden,
-  showDecimals,
   onRecordDividend,
   onSelectInstrument,
 }: CashflowIsaPanelProps) {
@@ -104,34 +101,33 @@ export function CashflowIsaPanel({
             <div className="grid content-start gap-4">
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
-                  <span className="block text-[11px] text-zinc-400">{year}년 수령액</span>
+                  <span className="block text-xs text-zinc-400">{year}년 수령액</span>
                   <span className="mt-1 block truncate font-mono text-sm font-semibold tabular-nums text-emerald-200 sm:text-base">
                     {money(summary.yearTotalNetKrw)}
                   </span>
                   {summary.yearOverYearPct != null ? (
                     <span
-                      title={decimalHintPercent(summary.yearOverYearPct, showDecimals)}
-                      className={cn("mt-0.5 block font-mono text-[10px]", profitClassName(summary.yearOverYearPct))}
+                      className={cn("mt-0.5 block font-mono text-xs", profitClassName(summary.yearOverYearPct))}
                     >
-                      전년 대비 {formatPercent(summary.yearOverYearPct, showDecimals)}
+                      전년 대비 {formatPercent(summary.yearOverYearPct)}
                     </span>
                   ) : (
-                    <span className="mt-0.5 block text-[10px] text-zinc-500">{summary.yearEventCount}건 수령</span>
+                    <span className="mt-0.5 block text-xs text-zinc-500">{summary.yearEventCount}건 수령</span>
                   )}
                 </div>
                 <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
-                  <span className="block text-[11px] text-zinc-400">월평균 현금흐름</span>
+                  <span className="block text-xs text-zinc-400">월평균 현금흐름</span>
                   <span className="mt-1 block truncate font-mono text-sm font-semibold tabular-nums text-zinc-100 sm:text-base">
                     {money(summary.yearMonthlyAverageKrw)}
                   </span>
-                  <span className="mt-0.5 block text-[10px] text-zinc-500">세후 기준</span>
+                  <span className="mt-0.5 block text-xs text-zinc-500">세후 기준</span>
                 </div>
                 <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
-                  <span className="block text-[11px] text-zinc-400">전체 누적 수령</span>
+                  <span className="block text-xs text-zinc-400">전체 누적 수령</span>
                   <span className="mt-1 block truncate font-mono text-sm font-semibold tabular-nums text-cyan-200 sm:text-base">
                     {money(summary.allTimeTotalNetKrw)}
                   </span>
-                  <span className="mt-0.5 block text-[10px] text-zinc-500">
+                  <span className="mt-0.5 block text-xs text-zinc-500">
                     {year}년 세금 {money(summary.yearTotalTaxKrw)}
                   </span>
                 </div>
@@ -141,7 +137,7 @@ export function CashflowIsaPanel({
                 <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
                   <div className="mb-2 flex items-center justify-between text-xs text-zinc-400">
                     <span>월별 배당·이자 추이</span>
-                    <span className="flex items-center gap-3 text-[11px]">
+                    <span className="flex items-center gap-3 text-xs">
                       <span className="flex items-center gap-1">
                         <span className="h-2 w-2 rounded-sm bg-emerald-300" /> 배당
                       </span>
@@ -218,9 +214,9 @@ export function CashflowIsaPanel({
                         >
                           <div className="min-w-0">
                             <p className="truncate font-medium text-zinc-100">{item.name}</p>
-                            <p className="text-[11px] text-zinc-500">
+                            <p className="text-xs text-zinc-500">
                               {item.paymentCount}회 수령
-                              {item.weightPct != null ? ` · 비중 ${formatPercent(item.weightPct, showDecimals).replace("+", "")}` : ""}
+                              {item.weightPct != null ? ` · 비중 ${formatPercent(item.weightPct).replace("+", "")}` : ""}
                             </p>
                           </div>
                           <span className="shrink-0 font-mono font-semibold tabular-nums text-emerald-200">
@@ -241,18 +237,18 @@ export function CashflowIsaPanel({
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-semibold text-zinc-50">🛡️ {isa.accountName}</span>
-                      <span className="rounded-full border border-emerald-300/30 bg-emerald-300/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                      <span className="rounded-full border border-emerald-300/30 bg-emerald-300/10 px-2 py-0.5 text-xs font-medium text-emerald-200">
                         {isa.benefitType === "LOW_INCOME" ? "서민형 · 400만 비과세" : "일반형 · 200만 비과세"}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                    <p className="mt-0.5 text-xs text-zinc-400">
                       배당·이자 + 기타 ETF(해외지수 등) 실현손익 통산 기준
                     </p>
                   </div>
                   {isa.daysUntilMandatoryMaturity != null ? (
                     <span
                       className={cn(
-                        "rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium",
+                        "rounded-lg border px-2.5 py-1 font-mono text-xs font-medium",
                         isa.daysUntilMandatoryMaturity <= 0
                           ? "border-emerald-300/35 bg-emerald-300/15 text-emerald-200"
                           : "border-cyan-300/25 bg-cyan-300/10 text-cyan-200",
@@ -279,13 +275,13 @@ export function CashflowIsaPanel({
                       style={{ width: `${clampPct(isa.netTaxableProfitKrw, isa.taxFreeLimitKrw)}%` }}
                     />
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                     <span>남은 비과세 한도 {money(isa.remainingTaxFreeKrw)}</span>
                     <span className="font-medium text-emerald-200">
                       추정 절세액 {money(isa.estimatedTaxSavedKrw)}
                     </span>
                   </div>
-                  <div className="mt-1 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
+                  <div className="mt-1 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2 text-xs text-zinc-400">
                     <span>배당·이자 합계: <strong className="font-mono text-zinc-200">{money(isa.taxableDividendInterestKrw)}</strong></span>
                     <span>기타 ETF 실현손익: <strong className={cn("font-mono", profitClassName(isa.taxableEtfRealizedKrw))}>{money(isa.taxableEtfRealizedKrw)}</strong></span>
                   </div>
@@ -294,7 +290,7 @@ export function CashflowIsaPanel({
                 {/* Annual & Total Contribution Caps */}
                 <div className="grid gap-2.5 text-xs">
                   <div className="grid gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center justify-between text-xs">
                       <span className="text-zinc-400">{year}년 신규 납입한도 (연 2,000만)</span>
                       <span className="font-mono tabular-nums text-zinc-200">
                         {money(isa.annualContributionKrw)} / {money(isa.annualContributionLimitKrw)}
@@ -308,7 +304,7 @@ export function CashflowIsaPanel({
                     </div>
                   </div>
                   <div className="grid gap-1">
-                    <div className="flex items-center justify-between text-[11px]">
+                    <div className="flex items-center justify-between text-xs">
                       <span className="text-zinc-400">총 누적 납입한도 (최대 1억)</span>
                       <span className="font-mono tabular-nums text-zinc-200">
                         {money(isa.totalContributionKrw)} / {money(isa.totalContributionLimitKrw)}
@@ -323,7 +319,7 @@ export function CashflowIsaPanel({
                   </div>
                 </div>
 
-                <p className="text-[11px] leading-relaxed text-zinc-500">
+                <p className="text-xs leading-relaxed text-zinc-500">
                   {isa.openedAt
                     ? `개설일 ${isa.openedAt} · 3년 의무만기 ${isa.mandatoryMaturityDate}. `
                     : "설정 > 계좌 관리에서 ISA 개설일과 세제 유형(일반형/서민형)을 입력하면 3년 만기와 한도가 자동 반영됩니다. "}

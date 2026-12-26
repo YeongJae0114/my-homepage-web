@@ -5,7 +5,6 @@ import { EmptyState, FormMessage, Panel } from "./fields";
 import {
   ATTRIBUTION_PERIODS,
   decimalHintNumber,
-  decimalHintPercent,
   formatKrw,
   formatNumber,
   formatPercent,
@@ -94,7 +93,7 @@ export function AttributionPanel({
               aria-pressed={period === opt.id}
               onClick={() => onChangePeriod(opt.id)}
               className={cn(
-                "min-h-8 rounded-md px-2.5 py-1 font-medium transition sm:min-h-0",
+                "min-h-9 rounded-md px-2.5 py-1 font-medium transition sm:min-h-0",
                 period === opt.id ? "bg-white/10 text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
               )}
             >
@@ -135,7 +134,7 @@ export function AttributionPanel({
                 ›
               </button>
             </div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+            <div className="flex items-center gap-2 text-xs text-zinc-400">
               <span className="font-mono">{active.baseDate} → {active.asOfDate}</span>
               {!active.currentPeriod ? (
                 <button
@@ -178,10 +177,9 @@ export function AttributionPanel({
                 </span>
                 {active.returnRate != null ? (
                   <span
-                    title={decimalHintPercent(active.returnRate, showDecimals)}
                     className={cn("text-xs font-medium", profitClassName(active.returnRate))}
                   >
-                    ({formatPercent(active.returnRate, showDecimals)})
+                    ({formatPercent(active.returnRate)})
                   </span>
                 ) : null}
               </div>
@@ -189,19 +187,19 @@ export function AttributionPanel({
 
             <div className="grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-xs">
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
-                <span className="block text-[11px] text-zinc-400">💵 신규 순입금</span>
+                <span className="block text-xs text-zinc-400">💵 순입금</span>
                 <span className="mt-1 block truncate font-mono font-semibold tabular-nums text-zinc-100">
                   {signedMoney(active.netContribution)}
                 </span>
               </div>
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
-                <span className="block text-[11px] text-zinc-400">📈 주가·환율</span>
+                <span className="block text-xs text-zinc-400">📈 주가·환율</span>
                 <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(active.marketGain))}>
                   {signedMoney(active.marketGain)}
                 </span>
               </div>
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
-                <span className="block text-[11px] text-zinc-400">🎁 배당·이자</span>
+                <span className="block text-xs text-zinc-400">🎁 배당·이자</span>
                 <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(active.incomeGain))}>
                   {signedMoney(active.incomeGain)}
                 </span>
@@ -214,7 +212,7 @@ export function AttributionPanel({
             <div className="grid gap-2">
               <div className="flex items-center justify-between text-xs text-zinc-400">
                 <span className="font-medium text-zinc-300">종목별 기여도 (계좌 합산)</span>
-                <span className="text-[11px] text-zinc-500">
+                <span className="text-xs text-zinc-500">
                   {maxAbsContribution === 0 ? "시세 변동 대기 중" : "상승 빨강 · 하락 파랑"}
                 </span>
               </div>
@@ -240,12 +238,12 @@ export function AttributionPanel({
                             {isTopLoser ? <span className="text-xs" title="가장 많이 깎아먹은 종목">📉</span> : null}
                             <span className="truncate text-[13px] font-semibold text-zinc-100">{item.name}</span>
                             {item.accountCount > 1 ? (
-                              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs text-zinc-400">
                                 {item.accountCount}계좌 합산
                               </span>
                             ) : null}
                           </div>
-                          <p className="mt-0.5 text-[11px] text-zinc-500">
+                          <p className="mt-0.5 text-xs text-zinc-500">
                             <span title={decimalHintNumber(item.quantity, showDecimals, "주")}>{formatNumber(item.quantity, showDecimals)}주</span> · 평가 {money(item.endValueKrw)}
                           </p>
                         </div>
@@ -254,10 +252,9 @@ export function AttributionPanel({
                             {signedMoney(item.contributionKrw)}
                           </p>
                           <p
-                            title={decimalHintPercent(item.returnRate, showDecimals)}
-                            className={cn("text-[11px]", profitClassName(item.returnRate))}
+                            className={cn("text-xs", profitClassName(item.returnRate))}
                           >
-                            {item.returnRate != null ? formatPercent(item.returnRate, showDecimals) : "—"}
+                            {item.returnRate != null ? formatPercent(item.returnRate) : "—"}
                           </p>
                         </div>
                       </div>
@@ -294,7 +291,7 @@ export function AttributionPanel({
                   >
                     <div className="min-w-0">
                       <p className="truncate font-medium text-zinc-200">{acc.accountName}</p>
-                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                      <p className="mt-0.5 font-mono text-xs text-zinc-500">
                         평가 {money(acc.endValueKrw)}
                         {acc.netFlowKrw !== 0 ? ` · 순입금 ${signedMoney(acc.netFlowKrw)}` : ""}
                       </p>
@@ -305,10 +302,9 @@ export function AttributionPanel({
                       </p>
                       {acc.returnRate != null ? (
                         <p
-                          title={decimalHintPercent(acc.returnRate, showDecimals)}
-                          className={cn("text-[11px]", profitClassName(acc.returnRate))}
+                          className={cn("text-xs", profitClassName(acc.returnRate))}
                         >
-                          {formatPercent(acc.returnRate, showDecimals)}
+                          {formatPercent(acc.returnRate)}
                         </p>
                       ) : null}
                     </div>

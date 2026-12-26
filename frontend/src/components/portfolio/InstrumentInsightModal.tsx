@@ -5,7 +5,7 @@ import { portfolioApi, type CandlePoint, type InsightRange } from "../../service
 import { cn } from "../../utils/cn";
 import { MetricCard } from "../common/MetricCard";
 import { ActionButton, EmptyState, FormMessage } from "./fields";
-import { decimalHintNumber, decimalHintPercent, formatNumber, formatPercent, profitClassName } from "./labels";
+import { decimalHintNumber, formatNumber, formatPercent, profitClassName } from "./labels";
 
 type InstrumentInsightModalProps = {
   instrumentId: number;
@@ -81,13 +81,13 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-base font-semibold text-zinc-50 sm:text-lg">{data?.name ?? "종목 인사이트"}</h2>
               {data ? (
-                <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-xs text-zinc-400">
                   {data.market}/{data.symbol}
                 </span>
               ) : null}
               {data ? (
                 <span
-                  className={`rounded px-2 py-0.5 text-[11px] ${
+                  className={`rounded px-2 py-0.5 text-xs ${
                     data.source === "TOSS"
                       ? "border border-emerald-300/30 bg-emerald-300/10 text-emerald-200"
                       : "border border-white/10 bg-white/[0.04] text-zinc-400"
@@ -105,8 +105,8 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
                   {unit}
                 </span>
                 {data.returnFromAvgPct != null ? (
-                  <span title={decimalHintPercent(data.returnFromAvgPct, showDecimals)} className={`ml-1.5 font-mono ${profitClassName(data.returnFromAvgPct)}`}>
-                    ({formatPercent(data.returnFromAvgPct, showDecimals)})
+                  <span className={`ml-1.5 font-mono ${profitClassName(data.returnFromAvgPct)}`}>
+                    ({formatPercent(data.returnFromAvgPct)})
                   </span>
                 ) : null}
               </p>
@@ -154,15 +154,14 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
                     <span>가격 추이 ({data.candles.length}거래일)</span>
                     {data.periodReturnPct != null ? (
                       <span
-                        title={decimalHintPercent(data.periodReturnPct, showDecimals)}
                         className={cn("font-mono font-medium", profitClassName(data.periodReturnPct))}
                       >
-                        {formatPercent(data.periodReturnPct, showDecimals)}
+                        {formatPercent(data.periodReturnPct)}
                       </span>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-[11px]">
+                    <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
                       {INSIGHT_RANGES.map((opt) => (
                         <button
                           key={opt.id}
@@ -181,7 +180,7 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
                   </div>
                 </div>
                 {(data.avgBuyPriceLocal != null || (data.periodHigh != null && data.periodLow != null)) ? (
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                     {data.periodHigh != null && data.periodLow != null ? (
                       <span className="font-mono">
                         기간 고가 {formatNumber(data.periodHigh, showDecimals)}{unit} · 저가 {formatNumber(data.periodLow, showDecimals)}{unit}
@@ -253,26 +252,26 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <MetricCard
                   label="최근 등락 (5일 / 20일)"
-                  value={formatPercent(metrics?.return5dPct ?? null, showDecimals)}
+                  value={formatPercent(metrics?.return5dPct ?? null)}
                   valueClassName={profitClassName(metrics?.return5dPct ?? null)}
-                  detail={`20일 ${formatPercent(metrics?.return20dPct ?? null, showDecimals)} · 60일 ${formatPercent(metrics?.return60dPct ?? null, showDecimals)}`}
+                  detail={`20일 ${formatPercent(metrics?.return20dPct ?? null)} · 60일 ${formatPercent(metrics?.return60dPct ?? null)}`}
                 />
                 <MetricCard
                   label="20일선 이격도"
-                  value={formatPercent(metrics?.ma20DisparityPct ?? null, showDecimals)}
+                  value={formatPercent(metrics?.ma20DisparityPct ?? null)}
                   valueClassName={profitClassName(metrics?.ma20DisparityPct ?? null)}
                   detail={metrics?.ma20 != null ? `MA20 ${formatNumber(metrics.ma20, showDecimals)}${unit}` : "20거래일 이상 필요"}
                 />
                 <MetricCard
                   label="60일 고점 대비 낙폭"
-                  value={formatPercent(metrics?.drawdownFromHigh60dPct ?? null, showDecimals)}
+                  value={formatPercent(metrics?.drawdownFromHigh60dPct ?? null)}
                   valueClassName={profitClassName(metrics?.drawdownFromHigh60dPct ?? null)}
                   detail={metrics?.high60d != null ? `60일 최고 ${formatNumber(metrics.high60d, showDecimals)}${unit}` : "—"}
                 />
                 <MetricCard
                   label="거래량 배수 (20일 평균)"
                   value={metrics?.volumeRatio20d != null ? `${formatNumber(metrics.volumeRatio20d, showDecimals)}x` : "—"}
-                  detail={metrics?.return1dPct != null ? `전일 대비 ${formatPercent(metrics.return1dPct, showDecimals)}` : "거래량 데이터 대기"}
+                  detail={metrics?.return1dPct != null ? `전일 대비 ${formatPercent(metrics.return1dPct)}` : "거래량 데이터 대기"}
                 />
               </div>
 

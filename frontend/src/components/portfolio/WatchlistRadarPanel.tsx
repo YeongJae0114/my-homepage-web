@@ -10,7 +10,7 @@ import {
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { ActionButton, EmptyState, Field, FormMessage, Panel, SelectInput, TextInput } from "./fields";
-import { decimalHintPercent, formatNumber, formatPercent, profitClassName } from "./labels";
+import { formatNumber, formatPercent, profitClassName } from "./labels";
 
 import { catalogInput, marketKey, QUICK_PRESETS } from "./instrumentCatalog";
 import { StockSearch } from "./StockSearch";
@@ -187,23 +187,23 @@ export function WatchlistRadarPanel({
     return (
       <div
         key={`${item.market}-${item.symbol}`}
-        className={cn("grid gap-1.5 rounded-xl border p-3 transition", tileTone(item.dailyChangePct))}
+        className={cn("grid grid-cols-1 gap-1.5 rounded-xl border p-3 transition", tileTone(item.dailyChangePct))}
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <span className="block text-[10px] font-medium text-zinc-400">{item.sector}</span>
+            <span className="block text-xs font-medium text-zinc-400">{item.sector}</span>
             <p className="truncate text-[13px] font-semibold text-zinc-100">{item.name}</p>
           </div>
           {item.tradingCurrency === "PT" ? (
-            <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
+            <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-xs font-medium text-zinc-400">
               지수
             </span>
           ) : item.held ? (
-            <span className="shrink-0 rounded bg-emerald-300/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
+            <span className="shrink-0 rounded bg-emerald-300/15 px-1.5 py-0.5 text-xs font-medium text-emerald-200">
               보유 중
             </span>
           ) : item.watched ? (
-            <span className="shrink-0 rounded bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+            <span className="shrink-0 rounded bg-amber-300/15 px-1.5 py-0.5 text-xs font-medium text-amber-200">
               ⭐ 관심
             </span>
           ) : (
@@ -219,7 +219,7 @@ export function WatchlistRadarPanel({
                 })
               }
               title="관심 종목에 추가"
-              className="shrink-0 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-amber-300/40 hover:text-amber-200 disabled:opacity-40"
+              className="shrink-0 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-xs text-zinc-300 transition hover:border-amber-300/40 hover:text-amber-200 disabled:opacity-40"
             >
               {isBusy ? "…" : "+ 관심"}
             </button>
@@ -229,10 +229,9 @@ export function WatchlistRadarPanel({
         <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
           <span className="text-xs text-zinc-200">{formatItemPrice(item.price, item.tradingCurrency)}</span>
           <span
-            title={decimalHintPercent(item.dailyChangePct, showDecimals)}
             className={cn("text-xs font-semibold", profitClassName(item.dailyChangePct))}
           >
-            {item.dailyChangePct != null ? formatPercent(item.dailyChangePct, showDecimals) : "—"}
+            {item.dailyChangePct != null ? formatPercent(item.dailyChangePct) : "—"}
           </span>
         </div>
       </div>
@@ -241,8 +240,8 @@ export function WatchlistRadarPanel({
 
   return (
     <Panel
-      title="미장 · 국장 시장 레이더 & 관심 종목"
-      description="보유 종목 외에도 주요 섹터 대표주(A안), 당일 거래대금 TOP 5 수급 주도주(B안), 내가 찜한 관심 종목의 호재·악재를 함께 추적합니다."
+      title="시장 레이더 & 관심 종목"
+      description="미국·한국의 지수, 섹터 대표주, 당일 거래대금 TOP 5와 내 관심 종목을 봅니다."
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.02] p-0.5 text-xs">
@@ -287,17 +286,17 @@ export function WatchlistRadarPanel({
           </div>
         ) : data && !data.kisConfigured ? (
           <p className="rounded-xl border border-white/10 bg-white/[0.02] px-3.5 py-2.5 text-xs text-zinc-400">
-            KIS API 키가 연결되면 미장·국장 대표 섹터 6종과 당일 거래대금 TOP 5 수급 레이더가 자동으로 표시됩니다.
+            KIS API 키가 연결되면 미장·국장 섹터 대표주와 당일 거래대금 TOP 5가 자동으로 표시됩니다.
           </p>
         ) : (
           <div className="grid gap-4">
             {/* Benchmarks + Sector Leaders Heatmap */}
             <div className="grid gap-2">
-              <div className="flex items-center justify-between text-xs text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-zinc-400">
                 <span className="font-medium text-zinc-300">
                   {radarScope === "US" ? "🇺🇸 미국 지수 & 핵심 섹터 대표주" : "🇰🇷 한국 지수 & 핵심 섹터 대표주"}
                 </span>
-                <span className="text-[11px] text-zinc-500">10분 캐시 · 강세 빨강 / 약세 파랑</span>
+                <span className="text-xs text-zinc-500">최대 10분 전 시세 · 상승 빨강 / 하락 파랑</span>
               </div>
               {benchmarks.length === 0 && sectorLeaders.length === 0 ? (
                 <EmptyState>시세 데이터를 불러오지 못했습니다. 잠시 후 레이더 갱신을 눌러보세요.</EmptyState>
@@ -313,14 +312,14 @@ export function WatchlistRadarPanel({
               <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-medium text-zinc-200">
-                    🔥 {radarScope === "US" ? "미국 당일 거래대금 TOP 5 (수급 주도·급변동)" : "한국 당일 거래대금 TOP 5 (수급 주도·급변동)"}
+                    🔥 {radarScope === "US" ? "미국 당일 거래대금 TOP 5" : "한국 당일 거래대금 TOP 5"}
                   </span>
-                  <span className="text-[11px] text-zinc-500">동전주·스팩·레버리지 제외</span>
+                  <span className="text-xs text-zinc-500">동전주·스팩·레버리지 제외</span>
                 </div>
                 <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
                   {topTraded.map((item, idx) => {
                     const tv = formatTradingValue(item.tradingValue, item.tradingCurrency);
-                    const isBear = (item.dailyChangePct ?? 0) < 0;
+                    const change = item.dailyChangePct ?? 0;
                     const isBusy = busySymbol === marketKey(item);
                     return (
                       <div
@@ -329,14 +328,14 @@ export function WatchlistRadarPanel({
                       >
                         <div>
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="font-mono text-[10px] text-zinc-400">#{idx + 1} {item.symbol}</span>
+                            <span className="font-mono text-xs text-zinc-400">#{idx + 1} {item.symbol}</span>
                             <span
                               className={cn(
-                                "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                                isBear ? "bg-sky-400/15 text-sky-200" : "bg-rose-400/15 text-rose-200",
+                                "rounded px-1.5 py-0.5 text-xs font-medium",
+                                change < 0 ? "bg-sky-400/15 text-sky-200" : change > 0 ? "bg-rose-400/15 text-rose-200" : "bg-white/[0.06] text-zinc-300",
                               )}
                             >
-                              {isBear ? "🚨 하방·매물" : "📈 수급 강세"}
+                              {change < 0 ? "▼ 하락" : change > 0 ? "▲ 상승" : "보합"}
                             </span>
                           </div>
                           <p className="mt-1 truncate font-semibold text-zinc-100">{item.name}</p>
@@ -346,17 +345,17 @@ export function WatchlistRadarPanel({
                           <div className="flex items-baseline justify-between font-mono tabular-nums">
                             <span className="text-zinc-200">{formatItemPrice(item.price, item.tradingCurrency)}</span>
                             <span className={cn("font-semibold", profitClassName(item.dailyChangePct))}>
-                              {item.dailyChangePct != null ? formatPercent(item.dailyChangePct, showDecimals) : "—"}
+                              {item.dailyChangePct != null ? formatPercent(item.dailyChangePct) : "—"}
                             </span>
                           </div>
-                          {tv ? <p className="mt-0.5 text-[10px] text-zinc-400">거래대금 {tv}</p> : null}
+                          {tv ? <p className="mt-0.5 text-xs text-zinc-400">거래대금 {tv}</p> : null}
 
                           <div className="mt-2 flex items-center gap-1.5 border-t border-white/[0.06] pt-2">
                             {item.instrumentId != null ? (
                               <button
                                 type="button"
                                 onClick={() => onSelectInstrument(item.instrumentId!)}
-                                className="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] text-zinc-200 hover:bg-white/10"
+                                className="rounded bg-white/[0.06] px-2 py-0.5 text-xs text-zinc-200 hover:bg-white/10"
                               >
                                 차트
                               </button>
@@ -373,7 +372,7 @@ export function WatchlistRadarPanel({
                                     instrumentType: "STOCK",
                                   })
                                 }
-                                className="rounded bg-white/[0.06] px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-300/20 disabled:opacity-40"
+                                className="rounded bg-white/[0.06] px-2 py-0.5 text-xs text-amber-200 hover:bg-amber-300/20 disabled:opacity-40"
                               >
                                 ⭐ 관심
                               </button>
@@ -386,7 +385,7 @@ export function WatchlistRadarPanel({
                                     `${item.name}(${item.symbol}) 종목이 오늘 거래대금 상위에 올랐는데(등락률 ${item.dailyChangePct ?? 0}%), 내 현재 계좌 비중과 비교했을 때 관심을 가져볼 만한지 호재와 악재(리스크) 양쪽 관점으로 냉정하게 분석해 줘.`,
                                   )
                                 }
-                                className="ml-auto rounded bg-emerald-300/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-300/25"
+                                className="ml-auto rounded bg-emerald-300/15 px-2 py-0.5 text-xs font-medium text-emerald-200 hover:bg-emerald-300/25"
                               >
                                 💬 코치
                               </button>
@@ -408,7 +407,7 @@ export function WatchlistRadarPanel({
             <div>
               <h3 className="text-sm font-semibold text-zinc-100">👀 내 관심 종목 (미장 · 국장)</h3>
               <p className="text-xs text-zinc-400">
-                등록한 관심 종목은 KIS 시세 자동 수집·백필·목표가 알림 및 아침/오후 AI 브리핑에 자동 포함됩니다.
+                등록하면 시세가 자동으로 수집되고, 목표가 알림과 AI 브리핑에 포함됩니다.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -463,7 +462,7 @@ export function WatchlistRadarPanel({
                             : "border-white/10 bg-surface-900/80 text-zinc-200 hover:border-amber-300/40 hover:text-amber-100",
                         )}
                       >
-                        <span className="mr-1 text-[10px] text-zinc-400">{preset.tag}</span>
+                        <span className="mr-1 text-xs text-zinc-400">{preset.tag}</span>
                         <span className="font-medium">{preset.name}</span>
                         {already ? " ✓" : busy ? " …" : " +"}
                       </button>
@@ -553,7 +552,7 @@ export function WatchlistRadarPanel({
                           {formatItemPrice(item.closePrice, item.tradingCurrency)}
                         </p>
                         <p className={cn("text-xs", profitClassName(item.dailyChangePct))}>
-                          {item.dailyChangePct != null ? formatPercent(item.dailyChangePct, showDecimals) : item.priceDate ?? "—"}
+                          {item.dailyChangePct != null ? formatPercent(item.dailyChangePct) : item.priceDate ?? "—"}
                         </p>
                       </div>
                     </div>
@@ -582,7 +581,7 @@ export function WatchlistRadarPanel({
                       <button
                         type="button"
                         onClick={() => onSelectInstrument(item.instrumentId)}
-                        className="rounded-md bg-white/[0.05] px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                        className="rounded-md bg-white/[0.05] px-2 py-1 text-xs text-zinc-200 hover:bg-white/10"
                       >
                         차트·분석
                       </button>
@@ -590,7 +589,7 @@ export function WatchlistRadarPanel({
                         <button
                           type="button"
                           onClick={() => onCreateAlert(item.instrumentId)}
-                          className="rounded-md bg-white/[0.05] px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-300/15"
+                          className="rounded-md bg-white/[0.05] px-2 py-1 text-xs text-cyan-200 hover:bg-cyan-300/15"
                         >
                           🔔 알림{item.activeAlertCount > 0 ? ` (${item.activeAlertCount})` : ""}
                         </button>
@@ -603,7 +602,7 @@ export function WatchlistRadarPanel({
                               `내 관심 종목인 ${item.name}(${item.symbol})${item.watchMemo ? ` [내 메모: ${item.watchMemo}]` : ""}에 대해 현재 내 계좌(ISA·DC 비중) 상황에서 신규 매수 후보로 적절한지 호재와 악재(리스크)를 모두 짚어 조언해 줘.`,
                             )
                           }
-                          className="rounded-md bg-emerald-300/15 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-300/25"
+                          className="rounded-md bg-emerald-300/15 px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-300/25"
                         >
                           💬 코치
                         </button>
@@ -617,7 +616,7 @@ export function WatchlistRadarPanel({
                           setEditingMemoItem(item);
                           setMemoDraft(item.watchMemo ?? "");
                         }}
-                        className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                        className="text-xs text-zinc-400 hover:text-zinc-200"
                       >
                         메모
                       </button>
@@ -625,7 +624,7 @@ export function WatchlistRadarPanel({
                         type="button"
                         disabled={busySymbol === marketKey(item)}
                         onClick={() => void handleUnwatch(item)}
-                        className="text-[11px] text-zinc-500 hover:text-rose-300"
+                        className="text-xs text-zinc-500 hover:text-rose-300"
                       >
                         해제
                       </button>

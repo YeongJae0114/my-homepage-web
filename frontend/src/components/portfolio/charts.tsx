@@ -1,5 +1,5 @@
-import { Area, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { decimalHintPercent, formatKrw, formatPercent } from "./labels";
+import { CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { formatKrw, formatPercent } from "./labels";
 import { EmptyState } from "./fields";
 
 export type DonutSlice = { key: string; label: string; amount: number; weightPercent: number | null };
@@ -18,7 +18,7 @@ function compactKrw(value: number): string {
 
 const tooltipStyle = "rounded-md border border-white/10 bg-surface-900/95 px-3 py-2 text-xs text-zinc-200 shadow-glow";
 
-export function AllocationDonut({ slices, hidden, showDecimals = false }: { slices: DonutSlice[]; hidden: boolean; showDecimals?: boolean }) {
+export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidden: boolean }) {
   const data = slices.filter((slice) => slice.amount > 0);
   if (data.length === 0) {
     return <EmptyState>표시할 자산이 없습니다.</EmptyState>;
@@ -41,7 +41,7 @@ export function AllocationDonut({ slices, hidden, showDecimals = false }: { slic
                 if (!active || !slice) return null;
                 return (
                   <div className={tooltipStyle}>
-                    {slice.label}: {hidden ? MASK : formatKrw(slice.amount)} ({formatPercent(slice.weightPercent, true).replace("+", "")})
+                    {slice.label}: {hidden ? MASK : formatKrw(slice.amount)} ({formatPercent(slice.weightPercent).replace("+", "")})
                   </div>
                 );
               }}
@@ -63,10 +63,9 @@ export function AllocationDonut({ slices, hidden, showDecimals = false }: { slic
             <span className="shrink-0 font-mono tabular-nums text-zinc-100">
               {hidden ? MASK : formatKrw(slice.amount)}
               <span
-                title={decimalHintPercent(slice.weightPercent, showDecimals, true)}
                 className="ml-2 text-xs text-zinc-500"
               >
-                {formatPercent(slice.weightPercent, showDecimals).replace("+", "")}
+                {formatPercent(slice.weightPercent).replace("+", "")}
               </span>
             </span>
           </li>
@@ -99,6 +98,7 @@ export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidd
           />
           <YAxis
             width={hidden ? 8 : 56}
+            domain={["auto", "auto"]}
             tick={hidden ? false : { fill: "#71717a", fontSize: 11 }}
             tickFormatter={compactKrw}
             axisLine={false}
@@ -118,7 +118,7 @@ export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidd
               );
             }}
           />
-          <Area type="monotone" dataKey="totalAssets" stroke="#67e8f9" strokeOpacity={0.4} fill="#67e8f9" fillOpacity={0.08} isAnimationActive={false} />
+          <Line type="monotone" dataKey="totalAssets" stroke="#67e8f9" strokeOpacity={0.5} strokeDasharray="4 4" dot={false} isAnimationActive={false} />
           <Line type="monotone" dataKey="netWorth" stroke="#6ee7b7" strokeWidth={2} dot={points.length <= 31} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>

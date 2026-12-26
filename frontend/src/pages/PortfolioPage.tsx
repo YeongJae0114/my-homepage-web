@@ -166,8 +166,7 @@ export function PortfolioPage() {
       {/* Desktop Header (>= md) */}
       <div className="mb-6 hidden flex-wrap items-end justify-between gap-4 md:flex">
         <div>
-          <p className="font-mono text-xs font-semibold uppercase tracking-[0.18em] text-emerald-200">Owner only</p>
-          <h1 className="mt-2 text-2xl font-semibold text-zinc-50 sm:text-3xl">Investment Portfolio</h1>
+          <h1 className="text-2xl font-semibold text-zinc-50 sm:text-3xl">내 포트폴리오</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -184,13 +183,13 @@ export function PortfolioPage() {
             disabled={loggingOut}
             className="rounded-lg border border-white/10 bg-white/[0.06] px-3.5 py-2 text-sm font-semibold text-zinc-50 transition hover:bg-white/10 disabled:opacity-60"
           >
-            {loggingOut ? "Signing out…" : "Sign out"}
+            {loggingOut ? "종료 중…" : "로그아웃"}
           </button>
         </div>
       </div>
 
       {/* Desktop Top Navigation Tabs (>= md) */}
-      <nav className="mb-6 hidden gap-1 overflow-x-auto border-b border-white/10 md:flex" aria-label="Portfolio sections">
+      <nav className="no-scrollbar mb-6 hidden gap-1 overflow-x-auto border-b border-white/10 md:flex" aria-label="포트폴리오 메뉴">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -235,22 +234,6 @@ export function PortfolioPage() {
           />
         </Suspense>
       ) : null}
-
-      {/* Desktop Floating AI Coach Launcher (>= md) */}
-      <button
-        type="button"
-        onClick={() => openCoach()}
-        aria-label="AI 투자 코치 열기"
-        className={cn(
-          "fixed bottom-5 right-5 z-40 hidden items-center gap-2 rounded-full border border-emerald-300/35 bg-surface-900/90 px-4 py-2.5 text-sm font-medium text-emerald-100 shadow-[0_12px_40px_-8px_rgba(0,0,0,0.85),0_0_0_1px_rgba(52,211,153,0.12)] backdrop-blur-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/60 hover:bg-surface-850 md:inline-flex",
-          coachOpen ? "pointer-events-none scale-90 opacity-0" : "scale-100 opacity-100",
-        )}
-      >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-300/20 text-emerald-300">
-          <CoachSparkIcon className="h-3.5 w-3.5" />
-        </span>
-        <span>AI 코치</span>
-      </button>
 
       {/* Mobile Thumb-Zone Fixed Bottom Tab Bar (< md) */}
       <nav

@@ -7,6 +7,7 @@ import {
   type Dashboard,
   type HistoryRange,
   type Region,
+  type ReportGroup,
 } from "../../services/portfolioApi";
 import { MetricCard } from "../common/MetricCard";
 import { cn } from "../../utils/cn";
@@ -18,14 +19,13 @@ import {
   assetClassLabels,
   assetGroupLabels,
   decimalHintNumber,
-  decimalHintPercent,
   formatKrw,
   formatNumber,
   formatPercent,
   profitClassName,
   regionLabels,
 } from "./labels";
-import { EmptyState, FormMessage, Panel } from "./fields";
+import { EmptyState, FormMessage, GroupSwitch, Panel } from "./fields";
 import { TabPanelSkeleton } from "./PortfolioSkeleton";
 
 const CashflowIsaPanel = lazy(() => import("./CashflowIsaPanel").then((m) => ({ default: m.CashflowIsaPanel })));
@@ -39,6 +39,10 @@ function collectedTime(value: string | null) {
   return `${new Date(value).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })} KST`;
 }
 
+const DASHBOARD_GROUPS: { id: ReportGroup; label: string }[] = [
+  { id: "MINE", label: "💼 내 주식" },
+  { id: "MARKET", label: "🌐 시장" },
+];
 const MASK = "₩•••••";
 const RANGES: HistoryRange[] = ["1M", "3M", "6M", "1Y", "ALL"];
 const DONUT_VIEWS = [
@@ -123,6 +127,7 @@ type SummaryPanelProps = {
 const loadLatestReports = () => portfolioApi.getAiReports();
 
 export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onOpenBriefings }: SummaryPanelProps) {
+  const [group, setGroup] = useState<ReportGroup>("MINE");
   const [range, setRange] = useState<HistoryRange>("1Y");
   const [period, setPeriod] = useState<AttributionPeriod>("1D");
   const [holdingMetricView, setHoldingMetricView] = useState<"cumulative" | "period">("cumulative");
@@ -239,585 +244,588 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
   const latestBrief = recentReports?.find((r) => r.status === "READY" && r.headline);
 
   return (
-    <div className="grid gap-4 sm:gap-6">
+    <div className="touch-targets grid gap-4 sm:gap-6">
       {/* Feedback messages */}
       {error ? <FormMessage error={`갱신하지 못해 이전 값을 표시합니다. ${error}`} /> : null}
       <FormMessage error={syncFeedback.error} success={syncFeedback.success} />
 
-      {/* Mobile-First Hero Net Worth Card (< lg) — Immediate Above-the-Fold Visibility */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/[0.12] bg-gradient-to-br from-surface-900 via-surface-900 to-surface-950 p-4 shadow-[0_16px_48px_-20px_rgba(0,0,0,0.8)] lg:hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-emerald-400/[0.08] blur-2xl"
-        />
-        <div className="relative flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium text-zinc-400">현재 추정 순자산</span>
-            <button
-              type="button"
-              onClick={toggleHidden}
-              aria-label={hidden ? "금액 보기" : "금액 숨기기"}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition active:scale-95 hover:bg-white/[0.06] hover:text-zinc-100"
+      <GroupSwitch label="대시보드 구분" options={DASHBOARD_GROUPS} value={group} onChange={setGroup} />
+
+      {group === "MARKET" ? (
+        <>
+          {/* Latest Coach Briefing Compact Strip */}
+          {latestBrief ? (
+            <div
+              onClick={onOpenBriefings}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onOpenBriefings?.();
+                }
+              }}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] px-3.5 py-3 text-xs transition hover:border-emerald-300/35 hover:bg-emerald-300/[0.08] sm:px-4"
             >
-              <EyeIcon hidden={hidden} className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={toggleDecimals}
-              aria-pressed={showDecimals}
-              title={showDecimals ? "소수점 숨기기 (정수 표시)" : "소수점까지 자세히 보기"}
-              className={cn(
-                "rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-medium transition active:scale-95",
-                showDecimals
-                  ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-200"
-                  : "border-white/10 text-zinc-400 hover:text-zinc-200",
-              )}
-            >
-              .00
-            </button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={canSyncMarket ? handleRefreshMarketData : () => void reload()}
-              disabled={syncing || loading}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300/25 bg-emerald-300/10 px-2.5 text-xs font-medium text-emerald-100 transition active:scale-95 disabled:opacity-50"
-            >
-              <RefreshIcon spinning={syncing || loading} className="h-3.5 w-3.5" />
-              <span>{syncing ? "갱신 중" : canSyncMarket ? "시세 갱신" : "새로고침"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={onRecord}
-              className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.06] px-2.5 text-xs font-medium text-zinc-100 transition active:scale-95"
-            >
-              + 기록
-            </button>
-          </div>
-        </div>
-
-        <p className="relative mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-zinc-50">
-          {money(summary.netWorth)}
-        </p>
-
-        <div className="relative mt-3 flex flex-wrap gap-2 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-            <span className="text-zinc-400">{periodLabel}</span>
-            <span className={cn("font-mono font-medium tabular-nums", profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null))}>
-              {attribution ? changeMoney(attribution.netWorthChange) : summary.dayChange ? changeMoney(summary.dayChange.netWorthChange) : "대기"}
-            </span>
-            {attribution?.returnRate != null ? (
-              <span
-                title={decimalHintPercent(attribution.returnRate, showDecimals)}
-                className={cn("font-mono text-[11px]", profitClassName(attribution.returnRate))}
-              >
-                ({formatPercent(attribution.returnRate, showDecimals)})
-              </span>
-            ) : null}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-            <span className="text-zinc-400">누적</span>
-            <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
-              {changeMoney(performance.unrealizedProfit)}
-            </span>
-          </span>
-        </div>
-
-        <div className="relative mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-[11px] text-zinc-400">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-            <span>총자산 {money(summary.totalAssets)}</span>
-            {summary.totalLiabilities > 0 ? <span>부채 {money(summary.totalLiabilities)}</span> : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowFreshnessDetail((v) => !v)}
-            className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", data.freshness.staleHoldings > 0 ? "bg-amber-400" : "bg-emerald-400")} />
-            <span>{collectedTime(data.freshness.latestCollectedAt)}</span>
-            <span className="text-zinc-500">{showFreshnessDetail ? "▲" : "▼"}</span>
-          </button>
-        </div>
-
-        {showFreshnessDetail ? (
-          <div className="relative mt-2.5 grid gap-1 rounded-xl border border-white/[0.07] bg-black/30 p-3 text-[11px] leading-relaxed text-zinc-400">
-            <p>
-              화면 갱신 {collectedTime(data.calculatedAt)} · 표시 중 1분마다 자동 갱신
-              {data.freshness.staleHoldings > 0 ? (
-                <span className="ml-1.5 text-amber-300">시세 확인 필요 {data.freshness.staleHoldings}건</span>
-              ) : null}
-            </p>
-            <p>
-              {data.integrations.kis.configured
-                ? data.integrations.kis.lastResult ?? "시세 API 키 설정됨 · 첫 수집 대기 중"
-                : "시세 API 키 미설정 (수동 시세 입력 사용 중)"}
-            </p>
-            {data.freshness.fxRates.length > 0 ? (
-              <p>적용 환율: {data.freshness.fxRates.map((fx) => `${fx.currency} ${formatNumber(fx.rateToKrw)}원 (${fx.rateDate})`).join(" · ")}</p>
-            ) : null}
-            <p className="text-zinc-500">정규장 중 5분마다 수집하며, 해외 시세 지연과 일일 환율로 증권사 실시간과 소폭 차이가 날 수 있습니다.</p>
-          </div>
-        ) : null}
-      </section>
-
-      {/* Desktop Top Controls & Compact Collapsible Freshness Strip (>= lg) */}
-      <div className="hidden gap-3 lg:grid">
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={cn("h-1.5 w-1.5 rounded-full", data.freshness.staleHoldings > 0 ? "bg-amber-400" : "bg-emerald-400")} />
-            <span>
-              시세 저장 {collectedTime(data.freshness.latestCollectedAt)}
-              {data.freshness.fxRates.length > 0
-                ? ` · ${data.freshness.fxRates.map((fx) => `${fx.currency} ${formatNumber(fx.rateToKrw)}원`).join(" · ")}`
-                : ""}
-            </span>
-            {data.freshness.staleHoldings > 0 ? (
-              <span className="text-amber-300">· 시세 확인 필요 {data.freshness.staleHoldings}건</span>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => setShowFreshnessDetail((v) => !v)}
-              className="rounded border border-white/10 px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-            >
-              {showFreshnessDetail ? "안내 접기" : "수집 안내"}
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {canSyncMarket ? (
-              <button
-                type="button"
-                disabled={syncing}
-                className="rounded-md border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-emerald-100 hover:bg-emerald-300/20 disabled:cursor-not-allowed disabled:opacity-50"
-                onClick={handleRefreshMarketData}
-              >
-                {syncing ? "시세 갱신 중…" : "시세 갱신"}
-              </button>
-            ) : null}
-            <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06] disabled:opacity-50" disabled={loading} onClick={() => void reload()}>
-              {loading ? "갱신 중…" : "새로고침"}
-            </button>
-            <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06]" onClick={toggleHidden}>
-              {hidden ? "금액 보기" : "금액 숨기기"}
-            </button>
-            <button
-              type="button"
-              aria-pressed={showDecimals}
-              className={cn(
-                "rounded-md border px-2.5 py-1 transition",
-                showDecimals
-                  ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-100"
-                  : "border-white/10 text-zinc-300 hover:bg-white/[0.06]",
-              )}
-              onClick={toggleDecimals}
-            >
-              {showDecimals ? "소수점 숨기기" : "소수점 보기"}
-            </button>
-            <button type="button" className="rounded-md bg-emerald-300/10 px-2.5 py-1 text-emerald-200 hover:bg-emerald-300/20" onClick={onRecord}>
-              매매·입출금 기록
-            </button>
-          </div>
-        </div>
-
-        {showFreshnessDetail ? (
-          <div className="rounded-md border border-white/10 px-4 py-3 text-xs leading-6 text-zinc-400">
-            <p>국내·미국 주식은 정규장 중 5분마다 수집합니다. 화면 갱신 {collectedTime(data.calculatedAt)} · 표시 중 1분마다 갱신.</p>
-            <p>
-              {data.integrations.kis.configured
-                ? data.integrations.kis.lastResult ?? "시세 API 키 설정됨 · 첫 수집 대기 중"
-                : "시세 API 키가 없어 자동 수집이 꺼져 있습니다. 설정 탭의 시세·환율에서 수동 입력할 수 있습니다."}
-              {data.integrations.kis.configured && data.integrations.kis.lastRunAt ? ` · ${collectedTime(data.integrations.kis.lastRunAt)}` : ""}
-            </p>
-            <p>수집 시각은 거래소 체결 시각과 다릅니다. 해외 시세 제공 지연과 하루 단위 환율로 평가금액에 차이가 있을 수 있습니다.</p>
-          </div>
-        ) : null}
-
-        <div className="grid grid-cols-4 gap-3">
-          <MetricCard label="현재 추정 순자산" value={money(summary.netWorth)} detail="총자산에서 부채를 뺀 금액" />
-          <MetricCard label="총자산" value={money(summary.totalAssets)} detail={`부채 ${money(summary.totalLiabilities)}`} />
-          <MetricCard
-            label={`${periodLabel} 순자산 변동`}
-            value={attribution ? changeMoney(attribution.netWorthChange) : changeMoney(summary.dayChange?.netWorthChange)}
-            detail={
-              attribution
-                ? attribution.clampedToTrackingStart
-                  ? `기록 시작 ${attribution.baseDate.slice(5)}~ · 투자손익 ${changeMoney(attribution.investmentGain)}`
-                  : `${attribution.baseDate} 대비 · 투자손익 ${changeMoney(attribution.investmentGain)}`
-                : "이전 날짜 기록이 쌓이면 표시"
-            }
-            valueClassName={profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null)}
-          />
-          <MetricCard
-            label="매입 평단 대비 누적 평가손익"
-            value={changeMoney(performance.unrealizedProfit)}
-            detail={`누적 원금 ${money(performance.netContribution)}`}
-            valueClassName={profitClassName(performance.unrealizedProfit)}
-          />
-        </div>
-      </div>
-
-      {/* Latest Coach Briefing Compact Strip */}
-      {latestBrief || onAskCoach ? (
-        <div
-          onClick={() => (latestBrief && onOpenBriefings ? onOpenBriefings() : onAskCoach?.())}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              if (latestBrief && onOpenBriefings) onOpenBriefings();
-              else onAskCoach?.();
-            }
-          }}
-          className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] px-3.5 py-3 text-xs transition hover:border-emerald-300/35 hover:bg-emerald-300/[0.08] sm:px-4"
-        >
-          <div className="min-w-0 flex-1">
-            <span className="font-semibold text-emerald-200">
-              {latestBrief?.reportType === "MORNING_BRIEF"
-                ? "🇺🇸 최근 미장 브리핑"
-                : latestBrief?.reportType === "DAILY_BRIEF"
-                  ? "🇰🇷 최근 국장 브리핑"
-                  : latestBrief?.reportType === "WEEKLY"
-                    ? "☕ 최근 주말 전략 편지"
-                    : "💬 최근 코치 브리핑"}
-            </span>
-            <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-zinc-100 sm:truncate sm:text-sm">
-              {latestBrief?.headline ?? "내 ISA · 퇴직연금 비중과 손실 종목 대응을 AI 코치 팝업에서 바로 상담해 보세요."}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-sm text-emerald-300 md:hidden">›</span>
-            <div className="hidden items-center gap-2 md:flex" onClick={(e) => e.stopPropagation()}>
-              {latestBrief && onOpenBriefings ? (
-                <button
-                  type="button"
-                  onClick={onOpenBriefings}
-                  className="rounded-md border border-white/10 px-2.5 py-1.5 text-zinc-200 hover:bg-white/[0.06]"
-                >
-                  브리핑 보기
-                </button>
-              ) : null}
-              {onAskCoach ? (
-                <button
-                  type="button"
-                  onClick={() => onAskCoach()}
-                  className="rounded-md border border-emerald-300/40 bg-emerald-300 px-3 py-1.5 font-semibold text-surface-950 hover:bg-emerald-200"
-                >
-                  코치 열기
-                </button>
-              ) : null}
+              <div className="min-w-0 flex-1">
+                <span className="font-semibold text-emerald-200">
+                  {latestBrief.reportType === "MORNING_BRIEF"
+                    ? "🇺🇸 최근 미장 브리핑"
+                    : latestBrief.reportType === "DAILY_BRIEF"
+                      ? "🇰🇷 최근 국장 브리핑"
+                      : latestBrief.reportType === "WEEKLY"
+                        ? "☕ 최근 주말 전략 편지"
+                        : "💬 최근 코치 브리핑"}
+                </span>
+                <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-zinc-100 sm:truncate sm:text-sm">
+                  {latestBrief.headline}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-sm text-emerald-300 md:hidden">›</span>
+                <div className="hidden items-center gap-2 md:flex" onClick={(e) => e.stopPropagation()}>
+                  {onOpenBriefings ? (
+                    <button
+                      type="button"
+                      onClick={onOpenBriefings}
+                      className="rounded-md border border-white/10 px-2.5 py-1.5 text-zinc-200 hover:bg-white/[0.06]"
+                    >
+                      브리핑 보기
+                    </button>
+                  ) : null}
+                  {onAskCoach ? (
+                    <button
+                      type="button"
+                      onClick={() => onAskCoach()}
+                      className="rounded-md border border-emerald-300/40 bg-emerald-300 px-3 py-1.5 font-semibold text-surface-950 hover:bg-emerald-200"
+                    >
+                      코치 열기
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      ) : null}
+          ) : null}
 
-      {empty ? (
-        <Panel title="시작하기" description="세 단계면 대시보드가 채워집니다.">
-          <ol className="grid gap-2 text-sm text-zinc-300">
-            <li>1. 설정 탭의 계좌 관리에서 보유 계좌(증권·ISA·연금·예적금·보험·대출)를 추가합니다.</li>
-            <li>2. 종목 마스터에서 보유 ETF·주식을 등록합니다.</li>
-            <li>3. 거래 탭에서 오늘 기준 보유 수량과 현금 잔액을 등록하세요.</li>
-          </ol>
-          <button type="button" className="mt-4 text-sm font-semibold text-emerald-200 hover:underline" onClick={onStart}>
-            계좌 추가하러 가기 →
-          </button>
-        </Panel>
-      ) : null}
-
-      {!empty ? (
-        <AttributionPanel
-          attribution={attribution}
-          period={period}
-          onChangePeriod={setPeriod}
-          hidden={hidden}
-          showDecimals={showDecimals}
-          onSelectInstrument={setInsightInstrumentId}
-        />
-      ) : null}
-
-      {/* Holdings Panel — Mobile 2-Column Touch Cards + Desktop Table */}
-      <Panel
-        title="보유 종목"
-        description="종목을 탭하면 60일 가격 추이·내 평단선·정량 지표·코치 조언을 바로 확인할 수 있습니다."
-        actions={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
-            <div className="flex rounded-lg border border-white/10 p-0.5 text-xs">
-              <button
-                type="button"
-                aria-pressed={holdingMetricView === "cumulative"}
-                onClick={() => setHoldingMetricView("cumulative")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition",
-                  holdingMetricView === "cumulative" ? "bg-white/10 font-medium text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
-                )}
-              >
-                누적 손익
-              </button>
-              <button
-                type="button"
-                aria-pressed={holdingMetricView === "period"}
-                onClick={() => setHoldingMetricView("period")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition",
-                  holdingMetricView === "period" ? "bg-white/10 font-medium text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
-                )}
-              >
-                {periodLabel} 변동
-              </button>
-            </div>
-            {holdingAccounts.length > 1 ? (
-              <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto">
+          {/* Non-Held US/KR Market Radar & Watchlist */}
+          <Suspense fallback={<TabPanelSkeleton />}>
+            <WatchlistRadarPanel
+              showDecimals={showDecimals}
+              onSelectInstrument={setInsightInstrumentId}
+              onCreateAlert={onCreateAlert}
+              onAskCoach={onAskCoach}
+            />
+          </Suspense>
+        </>
+      ) : (
+        <>
+          {/* Mobile-First Hero Net Worth Card (< lg) — Immediate Above-the-Fold Visibility */}
+          <section className="relative overflow-hidden rounded-2xl border border-white/[0.12] bg-gradient-to-br from-surface-900 via-surface-900 to-surface-950 p-4 shadow-[0_16px_48px_-20px_rgba(0,0,0,0.8)] lg:hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-emerald-400/[0.08] blur-2xl"
+            />
+            <div className="relative flex flex-wrap items-center justify-between gap-2 whitespace-nowrap">
+              <div className="flex items-center gap-1">
+                <span className="text-xs font-medium text-zinc-400">추정 순자산</span>
                 <button
                   type="button"
-                  onClick={() => setHoldingAccountFilter("ALL")}
+                  onClick={toggleHidden}
+                  aria-label={hidden ? "금액 보기" : "금액 숨기기"}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition active:scale-95 hover:bg-white/[0.06] hover:text-zinc-100"
+                >
+                  <EyeIcon hidden={hidden} className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleDecimals}
+                  aria-pressed={showDecimals}
+                  title={showDecimals ? "소수점 숨기기 (정수 표시)" : "소수점까지 자세히 보기"}
                   className={cn(
-                    "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
-                    holdingAccountFilter === "ALL"
-                      ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
-                      : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                    "rounded-md border px-1.5 py-0.5 font-mono text-xs font-medium transition active:scale-95",
+                    showDecimals
+                      ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-200"
+                      : "border-white/10 text-zinc-400 hover:text-zinc-200",
                   )}
                 >
-                  전체 ({data.holdings.length})
+                  .00
                 </button>
-                {holdingAccounts.map((acc) => (
-                  <button
-                    key={acc.id}
-                    type="button"
-                    onClick={() => setHoldingAccountFilter(acc.id)}
-                    className={cn(
-                      "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
-                      holdingAccountFilter === acc.id
-                        ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
-                        : "border-white/10 text-zinc-400 hover:text-zinc-100",
-                    )}
-                  >
-                    {acc.name}
-                  </button>
-                ))}
               </div>
-            ) : null}
-          </div>
-        }
-      >
-        {filteredHoldings.length === 0 ? (
-          <EmptyState>보유 종목이 없습니다.</EmptyState>
-        ) : (
-          <>
-            {/* Mobile Holding Cards (< md) — Toss / Brokerage App Style */}
-            <div className="grid gap-2.5 md:hidden">
-              {filteredHoldings.map((holding) => {
-                const showPeriod = holdingMetricView === "period";
-                const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
-                const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
-                return (
-                  <button
-                    key={`${holding.accountId}-${holding.instrumentId}`}
-                    type="button"
-                    onClick={() => setInsightInstrumentId(holding.instrumentId)}
-                    className="grid w-full gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5 text-left transition active:scale-[0.99] active:bg-white/[0.05]"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-semibold text-zinc-50">{holding.name}</span>
-                          {holding.priceStale ? (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="시세 확인 필요" />
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 truncate text-[11px] text-zinc-400">
-                          {holding.accountName} · <span title={decimalHintNumber(holding.quantity, showDecimals, "주")}>{formatNumber(holding.quantity, showDecimals)}주</span> · 비중{" "}
-                          <span title={decimalHintPercent(holding.weightPercent, showDecimals, true)}>
-                            {formatPercent(holding.weightPercent, showDecimals).replace("+", "")}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="shrink-0 text-right font-mono tabular-nums">
-                        <p className="text-sm font-semibold text-zinc-50">{money(holding.marketValueKrw)}</p>
-                        <p
-                          title={decimalHintPercent(primaryRate, showDecimals)}
-                          className={cn("mt-0.5 text-xs font-medium", profitClassName(primaryProfit))}
-                        >
-                          {showPeriod ? changeMoney(primaryProfit) : money(primaryProfit)} ({formatPercent(primaryRate, showDecimals)})
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[11px] text-zinc-400">
-                      <span className="font-mono tabular-nums">
-                        {!showPeriod && holding.periodChangeKrw != null ? (
-                          <span className={cn("mr-2", profitClassName(holding.periodChangeKrw))}>
-                            {periodLabel} {changeMoney(holding.periodChangeKrw)}
-                          </span>
-                        ) : null}
-                        평단 <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> →{" "}
-                        <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-200">{formatNumber(holding.closePrice, showDecimals)}</span>
-                      </span>
-                      <span className="shrink-0 text-zinc-500">차트 · 코치 ›</span>
-                    </div>
-                  </button>
-                );
-              })}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={canSyncMarket ? handleRefreshMarketData : () => void reload()}
+                  disabled={syncing || loading}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300/25 bg-emerald-300/10 px-2.5 text-xs font-medium text-emerald-100 transition active:scale-95 disabled:opacity-50"
+                >
+                  <RefreshIcon spinning={syncing || loading} className="h-3.5 w-3.5" />
+                  <span>{syncing ? "갱신 중" : canSyncMarket ? "시세 갱신" : "새로고침"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRecord}
+                  className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-white/[0.06] px-2.5 text-xs font-medium text-zinc-100 transition active:scale-95"
+                >
+                  + 기록
+                </button>
+              </div>
             </div>
 
-            {/* Desktop Table (>= md) */}
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[780px] text-left text-sm">
-                <thead className="text-xs text-zinc-500">
-                  <tr className="border-b border-white/10">
-                    <th className="py-2 pr-3 font-medium">종목</th>
-                    <th className="py-2 pr-3 font-medium">계좌</th>
-                    <th className="py-2 pr-3 text-right font-medium">수량</th>
-                    <th className="py-2 pr-3 text-right font-medium">기준 평단 / 최근 가격</th>
-                    <th className="py-2 pr-3 text-right font-medium">평가금액</th>
-                    <th className="py-2 pr-3 text-right font-medium">
-                      {holdingMetricView === "period" ? `${periodLabel} 변동` : "누적 평가손익"}
-                    </th>
-                    <th className="py-2 text-right font-medium">비중</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <p className="relative mt-2 font-mono text-3xl font-semibold tracking-tight tabular-nums text-zinc-50">
+              {money(summary.netWorth)}
+            </p>
+
+            <div className="relative mt-3 flex flex-wrap gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                <span className="text-zinc-400">{periodLabel}</span>
+                <span className={cn("font-mono font-medium tabular-nums", profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null))}>
+                  {attribution ? changeMoney(attribution.netWorthChange) : summary.dayChange ? changeMoney(summary.dayChange.netWorthChange) : "대기"}
+                </span>
+                {attribution?.returnRate != null ? (
+                  <span
+                    className={cn("font-mono text-xs", profitClassName(attribution.returnRate))}
+                  >
+                    ({formatPercent(attribution.returnRate)})
+                  </span>
+                ) : null}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                <span className="text-zinc-400">누적</span>
+                <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
+                  {changeMoney(performance.unrealizedProfit)}
+                </span>
+              </span>
+            </div>
+
+            <div className="relative mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-xs text-zinc-400">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                <span>총자산 {money(summary.totalAssets)}</span>
+                {summary.totalLiabilities > 0 ? <span>부채 {money(summary.totalLiabilities)}</span> : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFreshnessDetail((v) => !v)}
+                className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-200"
+              >
+                <span className={cn("h-1.5 w-1.5 rounded-full", data.freshness.staleHoldings > 0 ? "bg-amber-400" : "bg-emerald-400")} />
+                <span>{collectedTime(data.freshness.latestCollectedAt)}</span>
+                <span className="text-zinc-500">{showFreshnessDetail ? "▲" : "▼"}</span>
+              </button>
+            </div>
+
+            {showFreshnessDetail ? (
+              <div className="relative mt-2.5 grid gap-1 rounded-xl border border-white/[0.07] bg-black/30 p-3 text-xs leading-relaxed text-zinc-400">
+                <p>
+                  화면 갱신 {collectedTime(data.calculatedAt)} · 표시 중 1분마다 자동 갱신
+                  {data.freshness.staleHoldings > 0 ? (
+                    <span className="ml-1.5 text-amber-300">시세 확인 필요 {data.freshness.staleHoldings}건</span>
+                  ) : null}
+                </p>
+                <p>
+                  {data.integrations.kis.configured
+                    ? data.integrations.kis.lastResult ?? "시세 API 키 설정됨 · 첫 수집 대기 중"
+                    : "시세 API 키 미설정 (수동 시세 입력 사용 중)"}
+                </p>
+                {data.freshness.fxRates.length > 0 ? (
+                  <p>적용 환율: {data.freshness.fxRates.map((fx) => `${fx.currency} ${formatNumber(fx.rateToKrw)}원 (${fx.rateDate})`).join(" · ")}</p>
+                ) : null}
+                <p className="text-zinc-500">정규장 중 5분마다 수집하며, 해외 시세 지연과 일일 환율로 증권사 실시간과 소폭 차이가 날 수 있습니다.</p>
+              </div>
+            ) : null}
+          </section>
+
+          {/* Desktop Top Controls & Compact Collapsible Freshness Strip (>= lg) */}
+          <div className="hidden gap-3 lg:grid">
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={cn("h-1.5 w-1.5 rounded-full", data.freshness.staleHoldings > 0 ? "bg-amber-400" : "bg-emerald-400")} />
+                <span>
+                  시세 저장 {collectedTime(data.freshness.latestCollectedAt)}
+                  {data.freshness.fxRates.length > 0
+                    ? ` · ${data.freshness.fxRates.map((fx) => `${fx.currency} ${formatNumber(fx.rateToKrw)}원`).join(" · ")}`
+                    : ""}
+                </span>
+                {data.freshness.staleHoldings > 0 ? (
+                  <span className="text-amber-300">· 시세 확인 필요 {data.freshness.staleHoldings}건</span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setShowFreshnessDetail((v) => !v)}
+                  className="rounded border border-white/10 px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                >
+                  {showFreshnessDetail ? "안내 접기" : "수집 안내"}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {canSyncMarket ? (
+                  <button
+                    type="button"
+                    disabled={syncing}
+                    className="rounded-md border border-emerald-300/30 bg-emerald-300/10 px-2.5 py-1 text-emerald-100 hover:bg-emerald-300/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={handleRefreshMarketData}
+                  >
+                    {syncing ? "시세 갱신 중…" : "시세 갱신"}
+                  </button>
+                ) : null}
+                <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06] disabled:opacity-50" disabled={loading} onClick={() => void reload()}>
+                  {loading ? "갱신 중…" : "새로고침"}
+                </button>
+                <button type="button" className="rounded-md border border-white/10 px-2.5 py-1 text-zinc-300 hover:bg-white/[0.06]" onClick={toggleHidden}>
+                  {hidden ? "금액 보기" : "금액 숨기기"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={showDecimals}
+                  className={cn(
+                    "rounded-md border px-2.5 py-1 transition",
+                    showDecimals
+                      ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-100"
+                      : "border-white/10 text-zinc-300 hover:bg-white/[0.06]",
+                  )}
+                  onClick={toggleDecimals}
+                >
+                  {showDecimals ? "소수점 숨기기" : "소수점 보기"}
+                </button>
+                <button type="button" className="rounded-md bg-emerald-300/10 px-2.5 py-1 text-emerald-200 hover:bg-emerald-300/20" onClick={onRecord}>
+                  매매·입출금 기록
+                </button>
+              </div>
+            </div>
+
+            {showFreshnessDetail ? (
+              <div className="rounded-md border border-white/10 px-4 py-3 text-xs leading-6 text-zinc-400">
+                <p>국내·미국 주식은 정규장 중 5분마다 수집합니다. 화면 갱신 {collectedTime(data.calculatedAt)} · 표시 중 1분마다 갱신.</p>
+                <p>
+                  {data.integrations.kis.configured
+                    ? data.integrations.kis.lastResult ?? "시세 API 키 설정됨 · 첫 수집 대기 중"
+                    : "시세 API 키가 없어 자동 수집이 꺼져 있습니다. 설정 탭의 시세·환율에서 수동 입력할 수 있습니다."}
+                  {data.integrations.kis.configured && data.integrations.kis.lastRunAt ? ` · ${collectedTime(data.integrations.kis.lastRunAt)}` : ""}
+                </p>
+                <p>수집 시각은 거래소 체결 시각과 다릅니다. 해외 시세 제공 지연과 하루 단위 환율로 평가금액에 차이가 있을 수 있습니다.</p>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-4 gap-3">
+              <MetricCard label="현재 추정 순자산" value={money(summary.netWorth)} detail="총자산에서 부채를 뺀 금액" />
+              <MetricCard label="총자산" value={money(summary.totalAssets)} detail={`부채 ${money(summary.totalLiabilities)}`} />
+              <MetricCard
+                label={`${periodLabel} 순자산 변동`}
+                value={attribution ? changeMoney(attribution.netWorthChange) : changeMoney(summary.dayChange?.netWorthChange)}
+                detail={
+                  attribution
+                    ? attribution.clampedToTrackingStart
+                      ? `기록 시작 ${attribution.baseDate.slice(5)}~ · 투자손익 ${changeMoney(attribution.investmentGain)}`
+                      : `${attribution.baseDate} 대비 · 투자손익 ${changeMoney(attribution.investmentGain)}`
+                    : "이전 날짜 기록이 쌓이면 표시"
+                }
+                valueClassName={profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null)}
+              />
+              <MetricCard
+                label="매입 평단 대비 누적 평가손익"
+                value={changeMoney(performance.unrealizedProfit)}
+                detail={`누적 원금 ${money(performance.netContribution)}`}
+                valueClassName={profitClassName(performance.unrealizedProfit)}
+              />
+            </div>
+          </div>
+
+          {empty ? (
+            <Panel title="시작하기" description="세 단계면 대시보드가 채워집니다.">
+              <ol className="grid gap-2 text-sm text-zinc-300">
+                <li>1. 설정 탭의 계좌 관리에서 보유 계좌(증권·ISA·연금·예적금·보험·대출)를 추가합니다.</li>
+                <li>2. 종목 마스터에서 보유 ETF·주식을 등록합니다.</li>
+                <li>3. 거래 탭에서 오늘 기준 보유 수량과 현금 잔액을 등록하세요.</li>
+              </ol>
+              <button type="button" className="mt-4 text-sm font-semibold text-emerald-200 hover:underline" onClick={onStart}>
+                계좌 추가하러 가기 →
+              </button>
+            </Panel>
+          ) : null}
+
+          {!empty ? (
+            <AttributionPanel
+              attribution={attribution}
+              period={period}
+              onChangePeriod={setPeriod}
+              hidden={hidden}
+              showDecimals={showDecimals}
+              onSelectInstrument={setInsightInstrumentId}
+            />
+          ) : null}
+
+          {/* Allocation & Net Worth Trend Charts */}
+          <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+            <Panel
+              title="순자산 추이"
+              description="실선 순자산 · 점선 총자산 · 세로축은 0부터가 아님"
+              actions={<SegmentedControl options={RANGES.map((id) => ({ id, label: id }))} value={range} onChange={setRange} />}
+            >
+              <NetWorthChart points={data.history} hidden={hidden} />
+            </Panel>
+            <Panel
+              title="비중"
+              description={donutView === "group" ? "부채 차감 전 총자산 기준" : "보유 종목 기준 실제 노출 (국내 상장 해외 ETF 포함)"}
+              actions={<SegmentedControl options={DONUT_VIEWS} value={donutView} onChange={setDonutView} />}
+            >
+              <AllocationDonut slices={slicesFor(data, donutView)} hidden={hidden} />
+            </Panel>
+          </div>
+
+          {/* Holdings Panel — Mobile 2-Column Touch Cards + Desktop Table */}
+          <Panel
+            title="보유 종목"
+            description="종목을 탭하면 60일 가격 추이·내 평단선·정량 지표·코치 조언을 바로 확인할 수 있습니다."
+            actions={
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+                <div className="flex rounded-lg border border-white/10 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    aria-pressed={holdingMetricView === "cumulative"}
+                    onClick={() => setHoldingMetricView("cumulative")}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 transition",
+                      holdingMetricView === "cumulative" ? "bg-white/10 font-medium text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    누적 손익
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={holdingMetricView === "period"}
+                    onClick={() => setHoldingMetricView("period")}
+                    className={cn(
+                      "rounded-md px-2.5 py-1 transition",
+                      holdingMetricView === "period" ? "bg-white/10 font-medium text-emerald-100" : "text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    {periodLabel} 변동
+                  </button>
+                </div>
+                {holdingAccounts.length > 1 ? (
+                  <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto">
+                    <button
+                      type="button"
+                      onClick={() => setHoldingAccountFilter("ALL")}
+                      className={cn(
+                        "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
+                        holdingAccountFilter === "ALL"
+                          ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
+                          : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                      )}
+                    >
+                      전체 ({data.holdings.length})
+                    </button>
+                    {holdingAccounts.map((acc) => (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => setHoldingAccountFilter(acc.id)}
+                        className={cn(
+                          "shrink-0 rounded-full border px-2.5 py-1 text-xs transition",
+                          holdingAccountFilter === acc.id
+                            ? "border-emerald-300/40 bg-emerald-300/15 font-medium text-emerald-100"
+                            : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                        )}
+                      >
+                        {acc.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            }
+          >
+            {filteredHoldings.length === 0 ? (
+              <EmptyState>보유 종목이 없습니다.</EmptyState>
+            ) : (
+              <>
+                {/* Mobile Holding Cards (< md) — Toss / Brokerage App Style */}
+                <div className="grid gap-2.5 md:hidden">
                   {filteredHoldings.map((holding) => {
                     const showPeriod = holdingMetricView === "period";
                     const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
                     const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
                     return (
-                      <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
-                        <td className="py-2 pr-3 text-zinc-100">
-                          <button
-                            type="button"
-                            onClick={() => setInsightInstrumentId(holding.instrumentId)}
-                            className="text-left font-medium text-zinc-100 underline decoration-white/20 underline-offset-4 transition hover:text-cyan-200 hover:decoration-cyan-300"
-                          >
-                            {holding.name}
-                          </button>
-                          <span className="block font-mono text-xs text-zinc-500">
-                            {holding.symbol}
-                            {holding.priceStale ? (
-                              <span className="ml-1 text-amber-300">{holding.priceDate ? "수집 지연·오래된 시세" : "시세 없음 · 기준가 평가"}</span>
-                            ) : null}
-                          </span>
-                          {holding.priceDate ? (
-                            <span className="block text-xs text-zinc-500">
-                              {holding.priceSource === "MANUAL" ? "수동" : "자동"} · 시세 기록일 {holding.priceDate} · 저장 {collectedTime(holding.priceCollectedAt)}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="py-2 pr-3 text-zinc-400">{holding.accountName}</td>
-                        <td
-                          title={decimalHintNumber(holding.quantity, showDecimals, "주")}
-                          className="py-2 pr-3 text-right font-mono tabular-nums"
-                        >
-                          {formatNumber(holding.quantity, showDecimals)}
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-400">
-                          <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> /{" "}
-                          <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-100">{formatNumber(holding.closePrice, showDecimals)}</span>
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{money(holding.marketValueKrw)}</td>
-                        <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(primaryProfit))}>
-                          {showPeriod ? changeMoney(primaryProfit) : money(primaryProfit)}{" "}
-                          <span title={decimalHintPercent(primaryRate, showDecimals)} className="text-xs">
-                            ({formatPercent(primaryRate, showDecimals)})
-                          </span>
-                          {!showPeriod && holding.periodChangeKrw != null && !hidden ? (
-                            <span
-                              title={decimalHintPercent(holding.periodReturnRate ?? null, showDecimals)}
-                              className={cn("block text-xs", profitClassName(holding.periodChangeKrw))}
+                      <button
+                        key={`${holding.accountId}-${holding.instrumentId}`}
+                        type="button"
+                        onClick={() => setInsightInstrumentId(holding.instrumentId)}
+                        className="grid w-full gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] p-3.5 text-left transition active:scale-[0.99] active:bg-white/[0.05]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-zinc-50">{holding.name}</span>
+                              {holding.priceStale ? (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" title="시세 확인 필요" />
+                              ) : null}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-zinc-400">
+                              {holding.accountName} · <span title={decimalHintNumber(holding.quantity, showDecimals, "주")}>{formatNumber(holding.quantity, showDecimals)}주</span>
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            <p className="text-sm font-semibold text-zinc-50">{money(holding.marketValueKrw)}</p>
+                            <p
+                              className={cn("mt-0.5 text-xs font-medium", profitClassName(primaryProfit))}
                             >
-                              {periodLabel} {changeMoney(holding.periodChangeKrw)} ({formatPercent(holding.periodReturnRate ?? null, showDecimals)})
+                              {changeMoney(primaryProfit)} ({formatPercent(primaryRate)})
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-end justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs text-zinc-400">
+                          <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 font-mono tabular-nums [&>span]:whitespace-nowrap">
+                            {!showPeriod && holding.periodChangeKrw != null ? (
+                              <span className={profitClassName(holding.periodChangeKrw)}>
+                                {periodLabel} {changeMoney(holding.periodChangeKrw)}
+                              </span>
+                            ) : null}
+                            <span>비중 {formatPercent(holding.weightPercent).replace("+", "")}</span>
+                            <span>
+                              평단 <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> →{" "}
+                              <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-200">{formatNumber(holding.closePrice, showDecimals)}</span>
                             </span>
-                          ) : holding.fxEffect != null && !hidden ? (
-                            <span className="block text-xs text-zinc-500">
-                              주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)}
-                            </span>
-                          ) : null}
-                        </td>
-                        <td
-                          title={decimalHintPercent(holding.weightPercent, showDecimals, true)}
-                          className="py-2 text-right font-mono tabular-nums text-zinc-400"
-                        >
-                          {formatPercent(holding.weightPercent, showDecimals).replace("+", "")}
-                        </td>
-                      </tr>
+                          </span>
+                          <span className="shrink-0 text-zinc-500">차트 · 코치 ›</span>
+                        </div>
+                      </button>
                     );
                   })}
-                </tbody>
-              </table>
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[780px] text-left text-sm">
+                    <thead className="text-xs text-zinc-500">
+                      <tr className="border-b border-white/10">
+                        <th className="py-2 pr-3 font-medium">종목</th>
+                        <th className="py-2 pr-3 font-medium">계좌</th>
+                        <th className="py-2 pr-3 text-right font-medium">수량</th>
+                        <th className="py-2 pr-3 text-right font-medium">기준 평단 / 최근 가격</th>
+                        <th className="py-2 pr-3 text-right font-medium">평가금액</th>
+                        <th className="py-2 pr-3 text-right font-medium">
+                          {holdingMetricView === "period" ? `${periodLabel} 변동` : "누적 평가손익"}
+                        </th>
+                        <th className="py-2 text-right font-medium">비중</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredHoldings.map((holding) => {
+                        const showPeriod = holdingMetricView === "period";
+                        const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
+                        const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
+                        return (
+                          <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
+                            <td className="py-2 pr-3 text-zinc-100">
+                              <button
+                                type="button"
+                                onClick={() => setInsightInstrumentId(holding.instrumentId)}
+                                className="text-left font-medium text-zinc-100 underline decoration-white/20 underline-offset-4 transition hover:text-cyan-200 hover:decoration-cyan-300"
+                              >
+                                {holding.name}
+                              </button>
+                              <span className="block font-mono text-xs text-zinc-500">
+                                {holding.symbol}
+                                {holding.priceStale ? (
+                                  <span className="ml-1 text-amber-300">{holding.priceDate ? "수집 지연·오래된 시세" : "시세 없음 · 기준가 평가"}</span>
+                                ) : null}
+                              </span>
+                              {holding.priceDate ? (
+                                <span className="block text-xs text-zinc-500">
+                                  {holding.priceSource === "MANUAL" ? "수동" : "자동"} · 시세 기록일 {holding.priceDate} · 저장 {collectedTime(holding.priceCollectedAt)}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="py-2 pr-3 text-zinc-400">{holding.accountName}</td>
+                            <td
+                              title={decimalHintNumber(holding.quantity, showDecimals, "주")}
+                              className="py-2 pr-3 text-right font-mono tabular-nums"
+                            >
+                              {formatNumber(holding.quantity, showDecimals)}
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-400">
+                              <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> /{" "}
+                              <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-100">{formatNumber(holding.closePrice, showDecimals)}</span>
+                            </td>
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{money(holding.marketValueKrw)}</td>
+                            <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(primaryProfit))}>
+                              {changeMoney(primaryProfit)}{" "}
+                              <span className="text-xs">
+                                ({formatPercent(primaryRate)})
+                              </span>
+                              {!showPeriod && holding.periodChangeKrw != null && !hidden ? (
+                                <span
+                                  className={cn("block text-xs", profitClassName(holding.periodChangeKrw))}
+                                >
+                                  {periodLabel} {changeMoney(holding.periodChangeKrw)} ({formatPercent(holding.periodReturnRate ?? null)})
+                                </span>
+                              ) : holding.fxEffect != null && !hidden ? (
+                                <span className="block text-xs text-zinc-500">
+                                  주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td
+                              className="py-2 text-right font-mono tabular-nums text-zinc-400"
+                            >
+                              {formatPercent(holding.weightPercent).replace("+", "")}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </Panel>
+
+          {!empty ? (
+            <Suspense fallback={<TabPanelSkeleton />}>
+              <CashflowIsaPanel
+                hidden={hidden}
+                onRecordDividend={onRecord}
+                onSelectInstrument={setInsightInstrumentId}
+              />
+            </Suspense>
+          ) : null}
+
+          <details className="rounded-xl border border-white/10 p-4 text-sm">
+            <summary className="cursor-pointer font-medium text-zinc-300">수익률과 누적 손익 자세히 보기</summary>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                label={performance.xirrAnnualized === false ? "XIRR 기간 수익률" : "XIRR 연 수익률"}
+                value={formatPercent(performance.xirr)}
+                detail={`투자금 유입 시점 반영 · ${performance.since ?? "기록 없음"}부터`}
+              />
+              <MetricCard label="TWR (추적 시작 후 수익률)" value={formatPercent(performance.twr)} detail="기록 시점 사이의 순수 운용 수익률" />
+              <MetricCard label="실현손익" value={money(performance.realizedProfit)} detail={`평가손익 ${money(performance.unrealizedProfit)}`} />
+              <MetricCard label="분배금·배당" value={money(performance.dividendIncome)} detail={`누적 투자금 ${money(performance.netContribution)}`} />
             </div>
-          </>
-        )}
-      </Panel>
+            <p className="mt-3 text-xs text-zinc-500">기초잔고의 기준가를 바탕으로 계산합니다. 과거 매입 평단을 넣었다면 등록 전 손익도 포함되므로 증권사 기간 수익률과 다를 수 있습니다.</p>
+          </details>
 
-      {/* Non-Held US/KR Market Radar & Watchlist */}
-      <Suspense fallback={<TabPanelSkeleton />}>
-        <WatchlistRadarPanel
-          showDecimals={showDecimals}
-          onSelectInstrument={setInsightInstrumentId}
-          onCreateAlert={onCreateAlert}
-          onAskCoach={onAskCoach}
-        />
-      </Suspense>
+          {data.upcomingMaturities.length > 0 ? (
+            <Panel title="90일 내 만기">
+              <ul className="grid gap-2 text-sm">
+                {data.upcomingMaturities.map((maturity) => (
+                  <li key={maturity.accountId} className="flex flex-wrap justify-between gap-2 rounded-md border border-white/10 px-4 py-3">
+                    <span className="text-zinc-100">
+                      {maturity.name} <span className="text-xs text-zinc-500">{accountTypeLabels[maturity.accountType]}</span>
+                    </span>
+                    <span className="text-zinc-400">
+                      {maturity.maturityDate} (D-{maturity.daysLeft})
+                      {maturity.expectedInterestAfterTax != null ? ` · 예상 세후 이자 ${money(maturity.expectedInterestAfterTax)}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          ) : null}
+        </>
+      )}
 
-      {/* Allocation & Net Worth Trend Charts */}
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
-        <Panel
-          title="비중"
-          description={donutView === "group" ? "부채 차감 전 총자산 기준" : "보유 종목 기준 실제 노출 (국내 상장 해외 ETF 포함)"}
-          actions={<SegmentedControl options={DONUT_VIEWS} value={donutView} onChange={setDonutView} />}
-        >
-          <AllocationDonut slices={slicesFor(data, donutView)} hidden={hidden} showDecimals={showDecimals} />
-        </Panel>
-        <Panel
-          title="순자산 추이"
-          description="선: 순자산 · 영역: 총자산 (오늘은 최근 수집 시세로 평가)"
-          actions={<SegmentedControl options={RANGES.map((id) => ({ id, label: id }))} value={range} onChange={setRange} />}
-        >
-          <NetWorthChart points={data.history} hidden={hidden} />
-        </Panel>
-      </div>
-
-      {!empty ? (
-        <Suspense fallback={<TabPanelSkeleton />}>
-          <CashflowIsaPanel
-            hidden={hidden}
-            showDecimals={showDecimals}
-            onRecordDividend={onRecord}
-            onSelectInstrument={setInsightInstrumentId}
-          />
-        </Suspense>
-      ) : null}
-
-      <details className="rounded-xl border border-white/10 p-4 text-sm">
-        <summary className="cursor-pointer font-medium text-zinc-300">수익률과 누적 손익 자세히 보기</summary>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <MetricCard
-            label={performance.xirrAnnualized === false ? "XIRR 기간 수익률" : "XIRR 연 수익률"}
-            value={formatPercent(performance.xirr, showDecimals)}
-            detail={`투자금 유입 시점 반영 · ${performance.since ?? "기록 없음"}부터`}
-          />
-          <MetricCard label="TWR (추적 시작 후 수익률)" value={formatPercent(performance.twr, showDecimals)} detail="기록 시점 사이의 순수 운용 수익률" />
-          <MetricCard label="실현손익" value={money(performance.realizedProfit)} detail={`평가손익 ${money(performance.unrealizedProfit)}`} />
-          <MetricCard label="분배금·배당" value={money(performance.dividendIncome)} detail={`누적 투자금 ${money(performance.netContribution)}`} />
-        </div>
-        <p className="mt-3 text-xs text-zinc-500">기초잔고의 기준가를 바탕으로 계산합니다. 과거 매입 평단을 넣었다면 등록 전 손익도 포함되므로 증권사 기간 수익률과 다를 수 있습니다.</p>
-      </details>
-
-      {data.upcomingMaturities.length > 0 ? (
-        <Panel title="90일 내 만기">
-          <ul className="grid gap-2 text-sm">
-            {data.upcomingMaturities.map((maturity) => (
-              <li key={maturity.accountId} className="flex flex-wrap justify-between gap-2 rounded-md border border-white/10 px-4 py-3">
-                <span className="text-zinc-100">
-                  {maturity.name} <span className="text-xs text-zinc-500">{accountTypeLabels[maturity.accountType]}</span>
-                </span>
-                <span className="text-zinc-400">
-                  {maturity.maturityDate} (D-{maturity.daysLeft})
-                  {maturity.expectedInterestAfterTax != null ? ` · 예상 세후 이자 ${money(maturity.expectedInterestAfterTax)}` : ""}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      ) : null}
       {insightInstrumentId != null ? (
         <Suspense fallback={null}>
           <InstrumentInsightModal

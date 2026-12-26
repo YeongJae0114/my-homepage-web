@@ -197,3 +197,13 @@ a {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* :where keeps the specificity low, so a button with its own min-h-* keeps it. */
+@layer base {
+  @media (max-width: 767px) {
+    :where(.touch-targets) button {
+      min-width: 2.25rem;
+      min-height: 2.25rem;
+    }
+  }
+}

@@ -107,6 +107,35 @@ export function Panel({ title, description, actions, children }: PanelProps) {
   );
 }
 
+type GroupSwitchProps<T extends string> = {
+  label: string;
+  options: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+};
+
+/** Chooses between the owner's own stocks and the market. */
+export function GroupSwitch<T extends string>({ label, options, value, onChange }: GroupSwitchProps<T>) {
+  return (
+    <div role="group" aria-label={label} className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-1 sm:w-96">
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          aria-pressed={option.id === value}
+          onClick={() => onChange(option.id)}
+          className={cn(
+            "min-h-11 rounded-md px-3 text-sm font-semibold transition",
+            option.id === value ? "bg-white/10 text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function EmptyState({ children }: { children: ReactNode }) {
   return <p className="rounded-md border border-dashed border-white/10 px-4 py-8 text-center text-sm text-zinc-500">{children}</p>;
 }

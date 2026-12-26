@@ -9,6 +9,7 @@ import type {
   StructuredReportContent,
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
+import { GroupSwitch } from "./fields";
 import { formatPercent } from "./labels";
 
 type ReportProps = {
@@ -92,22 +93,7 @@ export function ReportTabs(props: ReportProps) {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <div role="group" aria-label="리포트 구분" className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-white/[0.02] p-1">
-        {groups.map((group) => (
-          <button
-            key={group.id}
-            type="button"
-            aria-pressed={group === activeGroup}
-            onClick={() => setSelectedGroup(group.id)}
-            className={cn(
-              "min-h-11 rounded-md px-3 text-sm font-semibold transition",
-              group === activeGroup ? "bg-white/10 text-zinc-50" : "text-zinc-400 hover:text-zinc-100",
-            )}
-          >
-            {group.label}
-          </button>
-        ))}
-      </div>
+      <GroupSwitch label="리포트 구분" options={groups} value={activeGroup.id} onChange={setSelectedGroup} />
       <div role="tablist" aria-label={`${activeGroup.label} 주제`} onKeyDown={onKeyDown} className="flex min-w-0 overflow-x-auto border-b border-white/10 [scrollbar-width:none]">
         {tabs.map((tab) => (
           <button
@@ -458,7 +444,7 @@ function OpinionResults({ results }: { results: OpinionResult[] }) {
         {results.map((result) => (
           <li key={`${result.positive}-${result.weeks}`}>
             <strong className="font-medium text-zinc-100">{result.positive ? "긍정" : "주의"} 의견 {result.weeks}주 뒤</strong>
-            {" · "}{result.count}건 중 {result.matched}건 맞음 · 평균 {formatPercent(result.averageChangePct, true)}
+            {" · "}{result.count}건 중 {result.matched}건 맞음 · 평균 {formatPercent(result.averageChangePct)}
             {result.count < 10 ? <span className="text-zinc-500"> (표본 적음)</span> : null}
           </li>
         ))}
@@ -490,10 +476,10 @@ function DirectionCard({ bullish, side }: { bullish: boolean; side: BriefingSide
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                 <h5 className="font-semibold text-zinc-50">{item.name} <span className="text-xs text-zinc-400">{item.symbol}</span></h5>
                 <span className={cn("font-mono tabular-nums", bullish ? "text-rose-400" : "text-sky-400")}>
-                  {formatPercent(item.changePct, true)}
+                  {formatPercent(item.changePct)}
                 </span>
               </div>
-              {item.comparisonPct != null && <p className="text-xs text-zinc-400">비교 · {item.comparisonName} {formatPercent(item.comparisonPct, true)}</p>}
+              {item.comparisonPct != null && <p className="text-xs text-zinc-400">비교 · {item.comparisonName} {formatPercent(item.comparisonPct)}</p>}
               {item.event && <p><strong>확인된 사건</strong> · {item.event}</p>}
               <p><strong>{item.event ? "가능한 영향" : "관측된 흐름"}</strong> · {item.explanation}</p>
               {item.watchPoint && <p className="text-xs text-zinc-400">확인할 조건 · {item.watchPoint}</p>}
