@@ -13,6 +13,7 @@ type BlogPreviewProps = {
   isLoading?: boolean;
   isLoadingMore?: boolean;
   hasMore?: boolean;
+  error?: string | null;
   onLoadMore?: () => Promise<void>;
 };
 
@@ -22,6 +23,7 @@ export function BlogPreview({
   isLoading = false,
   isLoadingMore = false,
   hasMore = false,
+  error = null,
   onLoadMore,
 }: BlogPreviewProps) {
   const authorName = profile?.displayName ?? siteConfig.nickname;
@@ -34,7 +36,7 @@ export function BlogPreview({
           <SectionTitle
             eyebrow="Blog"
             title="기술 기록과 트러블슈팅 노트"
-            description="Velog GraphQL API에서 가져온 최신 글을 1단 리스트로 보여줍니다."
+            description="Velog에 쓴 최신 글입니다."
           />
         </div>
 
@@ -78,6 +80,15 @@ export function BlogPreview({
           ))}
         </div>
 
+        {error ? (
+          <div role="alert" className="mt-8 grid justify-items-center gap-3 text-center">
+            <p className="text-sm text-zinc-300">글을 불러오지 못했습니다. Velog에서 바로 볼 수 있습니다.</p>
+            <Button href={siteConfig.blogUrl} target="_blank" rel="noreferrer">
+              Velog에서 보기
+            </Button>
+          </div>
+        ) : null}
+
         <div className="mt-8 flex justify-center">
           {hasMore ? (
             <Button
@@ -91,7 +102,7 @@ export function BlogPreview({
             >
               {isLoadingMore ? "불러오는 중..." : "더보기"}
             </Button>
-          ) : (
+          ) : error ? null : (
             <p className="text-sm text-zinc-500">{isLoading ? "글을 불러오는 중입니다." : "표시할 수 있는 글을 모두 불러왔습니다."}</p>
           )}
         </div>

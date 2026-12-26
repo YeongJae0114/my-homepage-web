@@ -38,10 +38,10 @@ export default defineConfig(({ mode }) => {
           secure: true,
         },
         "/velog/graphql": {
-          target: "https://v2.velog.io",
+          target: "https://v3.velog.io",
           changeOrigin: true,
           secure: true,
-          rewrite: () => "/graphql",
+          rewrite: (path) => path.replace("/velog/graphql", "/graphql"),
         },
       },
     },

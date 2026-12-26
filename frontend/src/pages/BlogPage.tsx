@@ -2,16 +2,17 @@ import { BlogPreview } from "../components/sections/BlogPreview";
 import { useVelogBlogData } from "../hooks/useVelogBlogData";
 
 export function BlogPage() {
-  const { data, profile, isLoading, isLoadingMore, hasMore, loadMore } = useVelogBlogData();
+  const { posts, profile, isLoading, isLoadingMore, hasMore, error, loadMore } = useVelogBlogData();
 
   return (
     <>
       <BlogPreview
-        posts={data.posts}
+        posts={posts}
         profile={profile}
         isLoading={isLoading}
         isLoadingMore={isLoadingMore}
         hasMore={hasMore}
+        error={error}
         onLoadMore={loadMore}
       />
     </>

@@ -6,8 +6,8 @@ const defaultVelogUsername = "yjl8628";
 const defaultPostLimit = 10;
 
 const postsQuery = `
-  query Posts($username: String!, $limit: Int, $cursor: ID) {
-    posts(username: $username, limit: $limit, cursor: $cursor) {
+  query Posts($input: GetPostsInput!) {
+    posts(input: $input) {
       id
       title
       short_description
@@ -19,8 +19,8 @@ const postsQuery = `
 `;
 
 const userQuery = `
-  query User($username: String!) {
-    user(username: $username) {
+  query User($input: GetUserInput!) {
+    user(input: $input) {
       id
       username
       profile {
@@ -44,15 +44,10 @@ function getVelogConfig() {
   return { username, limit, endpoint };
 }
 
-async function requestVelog<T>(body: object, endpoint: string): Promise<T> {
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+/** GET, because velog answers a request that carries another site's Origin header (any browser POST) with an empty body. */
+async function requestVelog<T>(query: string, input: object, endpoint: string): Promise<T> {
+  const params = new URLSearchParams({ query, variables: JSON.stringify({ input }) });
+  const response = await fetch(`${endpoint}?${params}`, { headers: { Accept: "application/json" } });
 
   if (!response.ok) {
     throw new Error(`Velog API request failed: ${response.status} ${response.statusText}`);
@@ -63,17 +58,7 @@ async function requestVelog<T>(body: object, endpoint: string): Promise<T> {
 
 export async function getVelogPostsPage(cursor?: string | null) {
   const { username, limit, endpoint } = getVelogConfig();
-  const json = await requestVelog<VelogPostsResponse>(
-    {
-      query: postsQuery,
-      variables: {
-        username,
-        limit,
-        cursor,
-      },
-    },
-    endpoint,
-  );
+  const json = await requestVelog<VelogPostsResponse>(postsQuery, { username, limit, cursor }, endpoint);
 
   if (json.errors?.length) {
     throw new Error(json.errors.map((error) => error.message).join(", "));
@@ -90,15 +75,7 @@ export async function getVelogPostsPage(cursor?: string | null) {
 
 export async function getVelogProfile() {
   const { username, endpoint } = getVelogConfig();
-  const json = await requestVelog<VelogUserResponse>(
-    {
-      query: userQuery,
-      variables: {
-        username,
-      },
-    },
-    endpoint,
-  );
+  const json = await requestVelog<VelogUserResponse>(userQuery, { username }, endpoint);
 
   if (json.errors?.length) {
     throw new Error(json.errors.map((error) => error.message).join(", "));

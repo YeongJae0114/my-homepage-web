@@ -1,5 +1,5 @@
 import type { ContactLink, CtaLink } from "./site";
-import type { ContentItem, Experience, LabFeature, Post, Project, SkillCategory } from "./content";
+import type { ContentItem, Experience, LabFeature, Project, SkillCategory } from "./content";
 import type { Server, Service } from "./infra";
 
 export type AboutSectionViewModel = {
@@ -58,17 +58,11 @@ export type ProjectPageViewModel = {
   labFeatures: LabFeature[];
 };
 
-export type BlogPageViewModel = {
-  posts: Post[];
-  mediaItems: ContentItem[];
-};
-
 export type AboutPageApiResponse = AboutPageViewModel;
 export type ServicePageApiResponse = ServicePageViewModel;
 export type MonitoringServersApiResponse = MonitoringServersViewModel;
 export type MonitoringServicesApiResponse = MonitoringServicesViewModel;
 export type ProjectPageApiResponse = ProjectPageViewModel;
-export type BlogPageApiResponse = BlogPageViewModel;
 
 export type SiteApiResponse = {
   name: string;

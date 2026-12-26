@@ -1,28 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
-import { blogPageFallback } from "../data/pageFallbacks";
 import { getVelogPostsPage, getVelogProfile } from "../services/velogApi";
-import type { BlogPageViewModel } from "../types/pages";
+import type { Post } from "../types/content";
 import type { VelogBlogProfile } from "../types/velog";
 
 type VelogBlogDataState = {
-  data: BlogPageViewModel;
+  posts: Post[];
   profile: VelogBlogProfile | null;
   isLoading: boolean;
   isLoadingMore: boolean;
-  isFallback: boolean;
   hasMore: boolean;
   error: string | null;
   loadMore: () => Promise<void>;
 };
 
 export function useVelogBlogData(): VelogBlogDataState {
-  const [data, setData] = useState<BlogPageViewModel>(blogPageFallback);
+  const [posts, setPosts] = useState<Post[]>([]);
   const [profile, setProfile] = useState<VelogBlogProfile | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [isFallback, setIsFallback] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -30,31 +27,22 @@ export function useVelogBlogData(): VelogBlogDataState {
 
     async function loadInitialData() {
       try {
-        const [profileResult, postsResult] = await Promise.all([getVelogProfile(), getVelogPostsPage()]);
+        const [profileResult, postsResult] = await Promise.all([getVelogProfile().catch(() => null), getVelogPostsPage()]);
 
         if (!isMounted) {
           return;
         }
 
         setProfile(profileResult);
-        setData({
-          posts: postsResult.posts,
-          mediaItems: blogPageFallback.mediaItems,
-        });
+        setPosts(postsResult.posts);
         setCursor(postsResult.nextCursor);
         setHasMore(postsResult.hasMore);
-        setIsFallback(false);
         setError(null);
       } catch (unknownError) {
         if (!isMounted) {
           return;
         }
 
-        setData(blogPageFallback);
-        setProfile(null);
-        setCursor(null);
-        setHasMore(false);
-        setIsFallback(true);
         setError(unknownError instanceof Error ? unknownError.message : "Unknown Velog API error");
       } finally {
         if (isMounted) {
@@ -80,10 +68,7 @@ export function useVelogBlogData(): VelogBlogDataState {
     try {
       const result = await getVelogPostsPage(cursor);
 
-      setData((current) => ({
-        ...current,
-        posts: [...current.posts, ...result.posts],
-      }));
+      setPosts((current) => [...current, ...result.posts]);
       setCursor(result.nextCursor);
       setHasMore(result.hasMore);
       setError(null);
@@ -95,11 +80,10 @@ export function useVelogBlogData(): VelogBlogDataState {
   }, [cursor, hasMore, isLoadingMore]);
 
   return {
-    data,
+    posts,
     profile,
     isLoading,
     isLoadingMore,
-    isFallback,
     hasMore,
     error,
     loadMore,

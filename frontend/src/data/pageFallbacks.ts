@@ -2,7 +2,6 @@ import { siteConfig } from "../config/site";
 import { experiences } from "./experiences";
 import { labFeatures } from "./lab";
 import { mediaItems } from "./media";
-import { posts } from "./posts";
 import { profile } from "./profile";
 import { projects } from "./projects";
 import { servers } from "./servers";
@@ -10,7 +9,6 @@ import { services } from "./services";
 import { skillCategories } from "./skills";
 import type {
   AboutPageViewModel,
-  BlogPageViewModel,
   ContactViewModel,
   MonitoringPageViewModel,
   ProjectPageViewModel,
@@ -56,9 +54,4 @@ export const monitoringPageFallback: MonitoringPageViewModel = {
 export const projectPageFallback: ProjectPageViewModel = {
   projects,
   labFeatures,
-};
-
-export const blogPageFallback: BlogPageViewModel = {
-  posts,
-  mediaItems,
 };

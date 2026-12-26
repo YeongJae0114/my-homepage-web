@@ -1,8 +1,6 @@
 import type {
   AboutPageApiResponse,
   AboutPageViewModel,
-  BlogPageApiResponse,
-  BlogPageViewModel,
   MonitoringServersApiResponse,
   MonitoringServersViewModel,
   MonitoringServicesApiResponse,
@@ -47,12 +45,5 @@ export function mapProjectApiToViewModel(response: ProjectPageApiResponse): Proj
   return {
     projects: response.projects,
     labFeatures: response.labFeatures,
-  };
-}
-
-export function mapBlogApiToViewModel(response: BlogPageApiResponse): BlogPageViewModel {
-  return {
-    posts: response.posts,
-    mediaItems: response.mediaItems,
   };
 }
