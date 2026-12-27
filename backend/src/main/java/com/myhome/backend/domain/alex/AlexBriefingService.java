@@ -147,6 +147,7 @@ public class AlexBriefingService {
 	private final InstrumentRepository instrumentRepository;
 	private final JdbcClient jdbcClient;
 	private final AlexWeatherService weatherService;
+	private final AlexVoiceService voiceService;
 	private final JsonMapper jsonMapper;
 	private final Clock clock;
 	private final long callIntervalMs;
@@ -155,21 +156,28 @@ public class AlexBriefingService {
 	@Autowired
 	public AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
 			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
-			AlexWeatherService weatherService, JsonMapper jsonMapper) {
-		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, jsonMapper,
+			AlexWeatherService weatherService, AlexVoiceService voiceService, JsonMapper jsonMapper) {
+		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, voiceService, jsonMapper,
 				Clock.systemUTC(), DEFAULT_CALL_INTERVAL_MS);
 	}
 
 	AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
 			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
 			AlexWeatherService weatherService, JsonMapper jsonMapper, Clock clock) {
-		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, jsonMapper,
+		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, null, jsonMapper,
 				clock, 0L);
 	}
 
 	AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
 			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
 			AlexWeatherService weatherService, JsonMapper jsonMapper, Clock clock, long callIntervalMs) {
+		this(kisClient, newsClient, geminiClient, dashboardService, instrumentRepository, jdbcClient, weatherService, null, jsonMapper,
+				clock, callIntervalMs);
+	}
+
+	private AlexBriefingService(KisClient kisClient, MarketNewsRssClient newsClient, GeminiReportClient geminiClient,
+			DashboardService dashboardService, InstrumentRepository instrumentRepository, JdbcClient jdbcClient,
+			AlexWeatherService weatherService, AlexVoiceService voiceService, JsonMapper jsonMapper, Clock clock, long callIntervalMs) {
 		this.kisClient = kisClient;
 		this.newsClient = newsClient;
 		this.geminiClient = geminiClient;
@@ -177,6 +185,7 @@ public class AlexBriefingService {
 		this.instrumentRepository = instrumentRepository;
 		this.jdbcClient = jdbcClient;
 		this.weatherService = weatherService;
+		this.voiceService = voiceService;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
 		this.callIntervalMs = callIntervalMs;
@@ -187,6 +196,7 @@ public class AlexBriefingService {
 	public void prepare() {
 		if (kisClient.isConfigured()) {
 			briefing(true);
+			prewarmVoice(today(false));
 		}
 	}
 
@@ -198,11 +208,20 @@ public class AlexBriefingService {
 		BriefingResponse briefing = briefing(false, forceRefresh);
 		// Not stored with the rest: the briefing may be heard hours after it was made.
 		Optional<AlexWeatherService.Weather> weatherOpt = forceRefresh ? weatherService.weather(true) : weatherService.weather();
-		return weatherOpt.map(weather -> {
+		BriefingResponse full = weatherOpt.map(weather -> {
 			List<Part> parts = new ArrayList<>(briefing.parts());
 			parts.add(1, new Part(0, weather.caption(), weather.speech(), weather.focus()));
 			return new BriefingResponse(briefing.date(), parts);
 		}).orElse(briefing);
+		prewarmVoice(full);
+		return full;
+	}
+
+	private void prewarmVoice(BriefingResponse response) {
+		if (voiceService == null || response == null || response.parts() == null) {
+			return;
+		}
+		voiceService.prewarmAsync(response.parts().stream().map(Part::speech).toList());
 	}
 
 	/** ponytail: one lock, so a phone asking while the briefing is being made waits for it; there is one phone. */

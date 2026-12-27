@@ -90,6 +90,12 @@ class AlexVoiceServiceTest {
 		assertThat(new String(wav.get().bytes(), 8, 4, StandardCharsets.US_ASCII)).isEqualTo("WAVE");
 		assertThat(service.getSettings().monthlyUsedChars()).isEqualTo("안녕하세요 대표님".length());
 
+		// Second call with the same text hits the same-day in-memory cache without calling Gemini again
+		Optional<SynthesizedAudio> cachedWav = service.synthesize("안녕하세요 대표님");
+		assertThat(cachedWav).isPresent();
+		assertThat(cachedWav.get().bytes()).isEqualTo(wav.get().bytes());
+		assertThat(service.getSettings().monthlyUsedChars()).isEqualTo("안녕하세요 대표님".length());
+
 		// 2. Switch to CLOUD_TTS from app settings -> voice stays unified as Kore
 		VoiceSettingsResponse updated = service.updateSettings(new UpdateVoiceSettingsRequest(
 				true, TtsProvider.CLOUD_TTS, "Charon", null, new BigDecimal("1.10")));

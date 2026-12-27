@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
@@ -19,7 +20,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -62,6 +65,7 @@ public class AlexVoiceService {
 	private static final long RETRY_DELAY_MS = 1_500L;
 	private static final int MAX_GEMINI_ATTEMPTS = 3;
 	private static final int MAX_CLOUD_ATTEMPTS = 2;
+	private static final int MAX_CACHE_ENTRIES = 64;
 	private static final double GEMINI_TTS_TEMPERATURE = 0.5;
 	private static final Pattern RATE_PATTERN = Pattern.compile("rate=(\\d+)");
 	private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -125,6 +129,8 @@ public class AlexVoiceService {
 	private final TtsProvider defaultProvider;
 	private final long retryDelayMs;
 	private final Object geminiSynthesisLock = new Object();
+	private final Map<String, SynthesizedAudio> audioCache = new ConcurrentHashMap<>();
+	private volatile LocalDate cacheDate = LocalDate.now(SEOUL);
 
 	@Autowired
 	public AlexVoiceService(AlexProperties properties, AlexCounter counter, JdbcClient jdbcClient) {
@@ -203,12 +209,35 @@ public class AlexVoiceService {
 					.params(enabled, provider.name(), voiceName, stylePrompt, speakingRate, now)
 					.update();
 		}
+		audioCache.clear();
 		return toResponse(new StoredSettings(enabled, provider, voiceName, stylePrompt, speakingRate));
 	}
 
 	/** Convenience wrapper returning raw audio bytes. */
 	public Optional<byte[]> speak(String text) {
 		return synthesize(text).map(SynthesizedAudio::bytes);
+	}
+
+	/** Best-effort background pre-warming so morning briefings start with near-zero TTS latency. */
+	public void prewarmAsync(List<String> texts) {
+		if (!StringUtils.hasText(properties.ttsApiKey()) || texts == null || texts.isEmpty()) {
+			return;
+		}
+		List<String> copy = texts.stream().filter(StringUtils::hasText).toList();
+		if (copy.isEmpty()) {
+			return;
+		}
+		Thread thread = new Thread(() -> {
+			for (String text : copy) {
+				try {
+					synthesize(text);
+				} catch (RuntimeException exception) {
+					log.debug("TTS prewarm skipped: {}", exception.getMessage());
+				}
+			}
+		}, "alex-tts-prewarm");
+		thread.setDaemon(true);
+		thread.start();
 	}
 
 	/** Audio bytes + MIME type, or empty when disabled, unconfigured, over monthly cap, or Google fails. */
@@ -220,13 +249,36 @@ public class AlexVoiceService {
 		if (!settings.enabled()) {
 			return Optional.empty();
 		}
+		LocalDate today = LocalDate.now(SEOUL);
+		if (!today.equals(cacheDate)) {
+			audioCache.clear();
+			cacheDate = today;
+		}
+		String key = cacheKey(settings, text);
+		SynthesizedAudio cached = audioCache.get(key);
+		if (cached != null) {
+			return Optional.of(cached);
+		}
 		if (!counter.take(monthlyCounterKey(), text.length(), MONTHLY_CHARACTERS)) {
 			return Optional.empty();
 		}
-		return switch (settings.provider()) {
+		Optional<SynthesizedAudio> result = switch (settings.provider()) {
 			case GEMINI_TTS -> synthesizeWithGemini(text, settings);
 			case CLOUD_TTS -> synthesizeWithCloudTts(text, settings);
 		};
+		result.ifPresent(audio -> {
+			if (audioCache.size() >= MAX_CACHE_ENTRIES) {
+				audioCache.clear();
+			}
+			audioCache.put(key, audio);
+		});
+		return result;
+	}
+
+	private static String cacheKey(StoredSettings settings, String text) {
+		return settings.provider() + "|" + settings.voiceName() + "|"
+				+ Objects.toString(settings.stylePrompt(), "") + "|"
+				+ settings.speakingRate() + "|" + text.trim();
 	}
 
 	private Optional<SynthesizedAudio> synthesizeWithGemini(String text, StoredSettings settings) {
