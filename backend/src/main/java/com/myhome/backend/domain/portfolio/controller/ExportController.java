@@ -1,7 +1,7 @@
 package com.myhome.backend.domain.portfolio.controller;
 
 import com.myhome.backend.domain.portfolio.service.ExportPdf;
-import com.myhome.backend.domain.portfolio.service.ExportPdf.Export;
+import com.myhome.backend.domain.portfolio.service.PortfolioAnalysisService;
 import com.myhome.backend.domain.portfolio.service.PortfolioExportService;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -21,22 +21,29 @@ import org.springframework.web.bind.annotation.RestController;
 public class ExportController {
 
 	private final PortfolioExportService exportService;
+	private final PortfolioAnalysisService analysisService;
 
 	@GetMapping("/portfolio")
 	public ResponseEntity<byte[]> exportPortfolio() {
-		return pdf("portfolio-data", exportService.portfolio());
+		return pdf("portfolio-data", ExportPdf.write(exportService.portfolio()));
 	}
 
 	@GetMapping("/prices")
 	public ResponseEntity<byte[]> exportPrices() {
-		return pdf("portfolio-prices", exportService.prices());
+		return pdf("portfolio-prices", ExportPdf.write(exportService.prices()));
 	}
 
-	private static ResponseEntity<byte[]> pdf(String name, Export export) {
+	/** The one meant for reading: a page per held stock. */
+	@GetMapping("/analysis")
+	public ResponseEntity<byte[]> exportAnalysis() {
+		return pdf("portfolio-analysis", ExportPdf.writeDocument("내 종목 분석", analysisService.stocks()));
+	}
+
+	private static ResponseEntity<byte[]> pdf(String name, byte[] content) {
 		String filename = name + "-" + LocalDate.now(ZoneId.of("Asia/Seoul")) + ".pdf";
 		return ResponseEntity.ok()
 				.contentType(MediaType.APPLICATION_PDF)
 				.header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(filename).build().toString())
-				.body(ExportPdf.write(export));
+				.body(content);
 	}
 }

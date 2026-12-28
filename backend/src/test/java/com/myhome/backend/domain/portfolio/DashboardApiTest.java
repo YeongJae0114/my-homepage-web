@@ -119,6 +119,13 @@ class DashboardApiTest {
 		send(put("/api/portfolio/transactions/" + bankDeposit), cash(bank, "DEPOSIT", "600000", START))
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.detail", containsString("스냅샷")));
+		// Only its memo can: the reason for a purchase is often written down later.
+		send(put("/api/portfolio/transactions/%d/memo".formatted(bankDeposit)), "{\"memo\":\" 비상금 \"}")
+				.andExpect(status().isNoContent());
+		mockMvc.perform(get("/api/portfolio/transactions").param("accountId", String.valueOf(bank)))
+				.andExpect(jsonPath("$.items[0].memo").value("비상금"))
+				.andExpect(jsonPath("$.items[0].amount").value(500000));
+		send(put("/api/portfolio/transactions/999999/memo"), "{\"memo\":\"x\"}").andExpect(status().isNotFound());
 
 		// A new backdated entry is accepted and stays editable, but never rewrites the frozen snapshot.
 		long late = create("/api/portfolio/transactions", cash(bank, "DEPOSIT", "100000", START.plusDays(10)));

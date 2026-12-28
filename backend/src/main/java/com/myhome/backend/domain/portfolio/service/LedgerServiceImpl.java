@@ -375,6 +375,15 @@ public class LedgerServiceImpl implements LedgerService {
 	/** Deleting either leg of a transfer deletes both. */
 	@Override
 	@Transactional
+	public void updateTransactionMemo(Long transactionId, String memo) {
+		String cleaned = memo == null || memo.isBlank() ? null : memo.strip();
+		if (transactionRepository.updateMemo(transactionId, cleaned) == 0) {
+			throw notFound("거래를 찾을 수 없습니다");
+		}
+	}
+
+	@Override
+	@Transactional
 	public void deleteTransaction(Long transactionId) {
 		accountRepository.lockAllForLedgerWrite();
 		LedgerTransaction transaction = findTransaction(transactionId);

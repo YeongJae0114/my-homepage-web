@@ -264,9 +264,8 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 		}
 		LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
 		LocalDate from = today.minusDays(120);
-		List<KisDailyPrice> prices = fromKis("benchmark:" + benchmark.symbol(), benchmark.market(), () -> benchmark.market() == Market.KRX
-				? kisClient.fetchDomesticDailyPrices(benchmark.symbol(), from, today)
-				: kisClient.fetchOverseasDailyPrices(benchmark.market(), benchmark.symbol(), from, today));
+		List<KisDailyPrice> prices = fromKis("benchmark:" + benchmark.symbol(), benchmark.market(),
+				() -> dailyPrices(benchmark.market(), benchmark.symbol(), from, today));
 		if (prices == null) {
 			return null;
 		}
@@ -282,6 +281,39 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				metrics.return60dPct() == null || market.return60dPct() == null
 						? null
 						: metrics.return60dPct().subtract(market.return60dPct()));
+	}
+
+	@Override
+	public IndexHistory indexHistory(Instrument instrument, LocalDate from) {
+		Benchmark benchmark = benchmarkFor(instrument);
+		return benchmark == null
+				? null
+				: new IndexHistory(benchmark.label(), closes(benchmark.market(), benchmark.symbol(), from));
+	}
+
+	@Override
+	public NavigableMap<LocalDate, BigDecimal> closes(Market market, String symbol, LocalDate from) {
+		NavigableMap<LocalDate, BigDecimal> found = fromKis("closes:" + symbol + ":" + from, market, () -> {
+			NavigableMap<LocalDate, BigDecimal> closes = new TreeMap<>();
+			LocalDate to = LocalDate.ofInstant(clock.instant(), SEOUL);
+			// KIS answers with about 100 days at a time, newest first. Start early so a holiday still has a price before it.
+			while (closes.isEmpty() || closes.firstKey().isAfter(from)) {
+				int before = closes.size();
+				dailyPrices(market, symbol, from.minusDays(10), to).forEach(price -> closes.put(price.date(), price.closePrice()));
+				if (closes.size() == before) {
+					break;
+				}
+				to = closes.firstKey().minusDays(1);
+			}
+			return closes;
+		});
+		return found == null ? new TreeMap<>() : found;
+	}
+
+	private List<KisDailyPrice> dailyPrices(Market market, String symbol, LocalDate from, LocalDate to) {
+		return market == Market.KRX
+				? kisClient.fetchDomesticDailyPrices(symbol, from, to)
+				: kisClient.fetchOverseasDailyPrices(market, symbol, from, to);
 	}
 
 	/**
@@ -351,7 +383,7 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 			trades.add(0, new TradeRecord(entry.getId(), entry.getTradeDate(), entry.getType(), entry.getAccountId(),
 					PortfolioNumbers.plain(entry.getQuantity()), PortfolioNumbers.plain(entry.getPrice()),
 					after.quantity() == null ? BigDecimal.ZERO : PortfolioNumbers.plain(after.quantity()),
-					averagePrice(after)));
+					averagePrice(after), entry.getMemo()));
 		}
 		return trades;
 	}

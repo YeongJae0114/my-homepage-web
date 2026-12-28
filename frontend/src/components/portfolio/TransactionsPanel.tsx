@@ -401,7 +401,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                   >
                     <NumberInput required={!priced} value={form.amount} onChange={(event) => update("amount", event.target.value)} />
                   </Field> : null}
-                  <Field label="메모" className="sm:col-span-2">
+                  <Field label={type === "BUY" ? "왜 샀나요? (메모)" : "메모"} className="sm:col-span-2">
                     <TextInput value={form.memo} maxLength={automaticOpening ? 480 : 500} onChange={(event) => update("memo", event.target.value)} />
                   </Field>
                 </div>

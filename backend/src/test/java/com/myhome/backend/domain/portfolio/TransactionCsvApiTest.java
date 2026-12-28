@@ -136,6 +136,19 @@ class TransactionCsvApiTest {
 	}
 
 	@Test
+	void anOlderFileStillMatchesATradeWhoseMemoWasEditedLater() throws Exception {
+		long account = account("BANK");
+		CsvRequest file = new CsvRequest(download("template")
+				+ row("2026-01-15", "" + account, "입금", "", "", "", "", "10000", "", "", "", "예전 메모"));
+		ledgerService.importTransactionsCsv(file);
+		long id = ledgerService.getTransactions(account, null, null, null, 0, 1).items().get(0).id();
+		ledgerService.updateTransactionMemo(id, "새 메모");
+
+		assertThat(ledgerService.importTransactionsCsv(file).duplicateRows()).isEqualTo(1);
+		assertCount(account, 1);
+	}
+
+	@Test
 	void requiresOwnerAndCsrf() throws Exception {
 		mockMvc.perform(get(CSV + "/export").with(anonymous())).andExpect(status().isUnauthorized());
 		mockMvc.perform(post(CSV + "/import").contentType(MediaType.APPLICATION_JSON).content("{}"))

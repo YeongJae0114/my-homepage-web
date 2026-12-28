@@ -53,6 +53,9 @@ public interface LedgerService {
 
 	TransactionResponse updateTransaction(Long transactionId, TransactionRequest request);
 
+	/** Allowed on locked entries too: a memo changes no figure. */
+	void updateTransactionMemo(Long transactionId, String memo);
+
 	void deleteTransaction(Long transactionId);
 
 	List<TransactionResponse> createTransfer(TransferRequest request);

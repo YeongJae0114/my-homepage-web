@@ -1,6 +1,6 @@
 import { fetchBlob, fetchJson, sendRequest } from "./apiClient";
 
-export type ExportKind = "portfolio" | "prices";
+export type ExportKind = "analysis" | "portfolio" | "prices";
 
 export type AccountType =
   | "BROKERAGE"
@@ -409,6 +409,7 @@ export type TradeRecord = {
   price: number;
   quantityAfter: number;
   avgPriceAfter: number | null;
+  memo: string | null;
 };
 export type InsightRange = "3M" | "6M" | "1Y" | "ALL";
 export type InstrumentInsight = {
@@ -684,6 +685,8 @@ export const portfolioApi = {
     return fetchJson<TransactionPage>(`/portfolio/transactions?${query}`);
   },
   getTransactionCsvTemplate: () => fetchJson<TransactionCsvFile>("/portfolio/transactions/csv/template"),
+  updateTransactionMemo: (id: number, memo: string) =>
+    sendRequest(`/portfolio/transactions/${id}/memo`, json("PUT", { memo })),
   exportPdf: (kind: ExportKind) => fetchBlob(`/portfolio/export/${kind}`),
   exportTransactionsCsv: () => fetchJson<TransactionCsvFile>("/portfolio/transactions/csv/export"),
   previewTransactionsCsv: (content: string) =>

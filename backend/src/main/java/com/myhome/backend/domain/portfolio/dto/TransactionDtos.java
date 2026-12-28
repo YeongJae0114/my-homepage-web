@@ -34,6 +34,9 @@ public final class TransactionDtos {
 	) {
 	}
 
+	public record MemoRequest(@Size(max = 500) String memo) {
+	}
+
 	/** Moves cash between two of the owner's accounts; stored as a TRANSFER_OUT / TRANSFER_IN pair. */
 	public record TransferRequest(
 			@NotNull Long fromAccountId,

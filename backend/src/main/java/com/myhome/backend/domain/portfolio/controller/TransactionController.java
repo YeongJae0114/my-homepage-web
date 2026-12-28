@@ -4,6 +4,7 @@ import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvFile;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.ImportResult;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.HoldingsResponse;
+import com.myhome.backend.domain.portfolio.dto.TransactionDtos.MemoRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionPage;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionResponse;
@@ -78,6 +79,12 @@ public class TransactionController {
 			@Valid @RequestBody TransactionRequest request
 	) {
 		return ledgerService.updateTransaction(transactionId, request);
+	}
+
+	@PutMapping("/transactions/{transactionId}/memo")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	public void updateTransactionMemo(@PathVariable Long transactionId, @Valid @RequestBody MemoRequest request) {
+		ledgerService.updateTransactionMemo(transactionId, request.memo());
 	}
 
 	@DeleteMapping("/transactions/{transactionId}")

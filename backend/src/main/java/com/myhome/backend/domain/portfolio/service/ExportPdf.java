@@ -1,6 +1,9 @@
 package com.myhome.backend.domain.portfolio.service;
 
 import com.lowagie.text.Document;
+import com.lowagie.text.Font;
+import com.lowagie.text.PageSize;
+import com.lowagie.text.Paragraph;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
 import com.lowagie.text.pdf.PdfContentByte;
@@ -57,6 +60,31 @@ public final class ExportPdf {
 			int columns = section.columns().size();
 			List<String> lines = section.rows().stream().map(row -> line(row, columns, font)).toList();
 			writePages(document, writer, font, intro, line(section.columns(), columns, font), lines);
+		}
+		document.close();
+		return out.toByteArray();
+	}
+
+	/** A4 pages for reading. "# " starts a new page with a title and "## " is a heading; long lines wrap. */
+	public static byte[] writeDocument(String title, List<String> lines) {
+		BaseFont font = loadFont();
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		Document document = new Document(PageSize.A4, 50, 50, 50, 50);
+		PdfWriter.getInstance(document, out);
+		document.addTitle(title);
+		document.open();
+		boolean first = true;
+		for (String line : lines) {
+			boolean pageTitle = line.startsWith("# ");
+			boolean heading = line.startsWith("## ");
+			if (pageTitle && !first) {
+				document.newPage();
+			}
+			first = false;
+			float size = pageTitle ? 17 : heading ? 13 : 10.5f;
+			Paragraph paragraph = new Paragraph(size * 1.6f, clean(line.replaceFirst("^##? ", ""), font), new Font(font, size));
+			paragraph.setSpacingBefore(heading ? 12 : 0);
+			document.add(paragraph);
 		}
 		document.close();
 		return out.toByteArray();

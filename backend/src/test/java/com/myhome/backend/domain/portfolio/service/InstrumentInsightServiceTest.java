@@ -102,6 +102,20 @@ class InstrumentInsightServiceTest {
 		verify(kis, times(1)).fetchValuation(any(), any());
 	}
 
+	@Test
+	void asksForOlderPricesUntilTheFirstPurchaseIsCovered() {
+		LocalDate from = LAST_DAY.minusDays(150);
+		when(kis.fetchDomesticDailyPrices(eq("069500"), any(), any())).thenAnswer(call -> {
+			LocalDate start = call.getArgument(1);
+			LocalDate end = call.getArgument(2);
+			return IntStream.range(0, 100).mapToObj(end::minusDays).filter(date -> !date.isBefore(start))
+					.map(date -> new KisDailyPrice(date, BigDecimal.TEN)).toList();
+		});
+
+		assertThat(service.closes(Market.KRX, "069500", from)).containsKeys(from, LAST_DAY);
+		verify(kis, times(2)).fetchDomesticDailyPrices(any(), any(), any());
+	}
+
 	/** Flat, then 3% higher on the stock's last day and 50% higher on any day after it. */
 	private void benchmark(String symbol, LocalDate lastDay) {
 		List<KisDailyPrice> closes = IntStream.rangeClosed(0, 80).mapToObj(day -> lastDay.minusDays(80 - day))

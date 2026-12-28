@@ -66,8 +66,10 @@ final class TransactionCsv {
 			return incoming == null ? List.of(trade) : List.of(trade, incoming);
 		}
 
+		/** Without the memo: it can be edited later, and an older file must still match the same trade. */
 		List<String> key() {
-			return cells(trade.getAccountId().toString(), toAccountId(), text(trade.getInstrumentId()));
+			List<String> cells = cells(trade.getAccountId().toString(), toAccountId(), text(trade.getInstrumentId()));
+			return cells.subList(0, cells.size() - 1);
 		}
 
 		String label() {

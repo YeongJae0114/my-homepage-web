@@ -57,7 +57,8 @@ public final class InsightDtos {
 			BigDecimal quantity,
 			BigDecimal price,
 			BigDecimal quantityAfter,
-			BigDecimal avgPriceAfter
+			BigDecimal avgPriceAfter,
+			String memo
 	) {
 	}
 

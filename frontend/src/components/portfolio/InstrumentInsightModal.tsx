@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { usePortfolioResource } from "../../hooks/usePortfolioResource";
-import { portfolioApi, type CandlePoint, type InsightRange } from "../../services/portfolioApi";
+import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
+import { portfolioApi, type CandlePoint, type InsightRange, type TradeRecord } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { MetricCard } from "../common/MetricCard";
-import { ActionButton, EmptyState, FormMessage } from "./fields";
+import { ActionButton, EmptyState, FormMessage, TextInput } from "./fields";
 import { decimalHintNumber, formatNumber, formatPercent, profitClassName, transactionTypeLabels } from "./labels";
 
 type InstrumentInsightModalProps = {
@@ -24,10 +24,71 @@ const INSIGHT_RANGES: { id: InsightRange; label: string }[] = [
   { id: "ALL", label: "전체" },
 ];
 
+function TradeReason({ trade, onSaved }: { trade: TradeRecord; onSaved: () => Promise<void> }) {
+  const handleError = usePortfolioErrorHandler();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      await portfolioApi.updateTransactionMemo(trade.id, draft ?? "");
+      await onSaved();
+      setDraft(null);
+    } catch (caught) {
+      setError(handleError(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (draft === null) {
+    return (
+      <button
+        type="button"
+        className="min-h-9 w-full text-left text-zinc-400 transition [overflow-wrap:anywhere] hover:text-zinc-100"
+        onClick={() => setDraft(trade.memo ?? "")}
+      >
+        {trade.memo ? `이유: ${trade.memo} ✎` : "+ 이유 적기"}
+      </button>
+    );
+  }
+  return (
+    <form className="grid w-full gap-2" onSubmit={save}>
+      <TextInput
+        autoFocus
+        aria-label="사고판 이유"
+        placeholder="예: 실적 개선 기대, 20% 오르면 절반 매도"
+        maxLength={500}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setDraft(null);
+          }
+        }}
+      />
+      <div className="flex gap-2">
+        <ActionButton type="submit" variant="primary" disabled={saving}>
+          {saving ? "저장 중…" : "저장"}
+        </ActionButton>
+        <ActionButton disabled={saving} onClick={() => setDraft(null)}>
+          취소
+        </ActionButton>
+      </div>
+      <FormMessage error={error} />
+    </form>
+  );
+}
+
 export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = false, onClose, onCreateAlert, onAskCoach }: InstrumentInsightModalProps) {
   const [range, setRange] = useState<InsightRange>("3M");
   const loadInsight = useCallback(() => portfolioApi.getInstrumentInsight(instrumentId, range), [instrumentId, range]);
-  const { data, error, loading } = usePortfolioResource(loadInsight);
+  const { data, error, loading, reload } = usePortfolioResource(loadInsight);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -308,6 +369,7 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
                               ? "전량 매도"
                               : `평단 ${before != null && before !== after ? `${formatNumber(before, exact)} → ` : ""}${formatNumber(after, exact)}${unit}`}
                           </span>
+                          <TradeReason trade={trade} onSaved={reload} />
                         </li>
                       );
                     })}
