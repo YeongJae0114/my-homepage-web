@@ -139,20 +139,7 @@ public class DashboardServiceImpl implements DashboardService {
 		Xirr xirr = ReturnCalculator.xirr(flows, now.scopeValue(), today);
 		LocalDate since = flows.stream().map(CashFlow::date).min(Comparator.naturalOrder()).orElse(null);
 
-		// TWR points: every snapshot, then today's live value (replacing a snapshot taken earlier today).
-		List<Point> points = new ArrayList<>();
-		BigDecimal lastCumulative = BigDecimal.ZERO;
-		for (PortfolioSnapshot snapshot : snapshots) {
-			if (!snapshot.getSnapshotDate().isBefore(today)) {
-				break;
-			}
-			points.add(new Point(snapshot.getScopeValue(), snapshot.getScopeNetFlow()));
-			lastCumulative = snapshot.getScopeCumulativeFlow();
-		}
-		// Everything contributed since the last frozen snapshot, including backdated entries made after it.
-		points.add(new Point(now.scopeValue(), netContribution.subtract(lastCumulative)));
-		BigDecimal twr = ReturnCalculator.twr(points);
-
+		BigDecimal twr = twr(now, snapshots, today, netContribution);
 		BigDecimal unrealized = now.holdings().stream()
 				.map(holding -> holding.valuation().unrealizedKrw())
 				.reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -167,6 +154,22 @@ public class DashboardServiceImpl implements DashboardService {
 				krw(now.ledger().realizedProfit()),
 				krw(now.ledger().dividendIncome()),
 				krw(netContribution));
+	}
+
+	/** Not rounded. Points: every snapshot, then today's live value (replacing a snapshot taken earlier today). */
+	static BigDecimal twr(Result now, List<PortfolioSnapshot> snapshots, LocalDate today, BigDecimal netContribution) {
+		List<Point> points = new ArrayList<>();
+		BigDecimal lastCumulative = BigDecimal.ZERO;
+		for (PortfolioSnapshot snapshot : snapshots) {
+			if (!snapshot.getSnapshotDate().isBefore(today)) {
+				break;
+			}
+			points.add(new Point(snapshot.getScopeValue(), snapshot.getScopeNetFlow()));
+			lastCumulative = snapshot.getScopeCumulativeFlow();
+		}
+		// Everything contributed since the last frozen snapshot, including backdated entries made after it.
+		points.add(new Point(now.scopeValue(), netContribution.subtract(lastCumulative)));
+		return ReturnCalculator.twr(points);
 	}
 
 	private static List<Allocation> allocation(Result now) {

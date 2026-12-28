@@ -1,4 +1,6 @@
-import { fetchJson, sendRequest } from "./apiClient";
+import { fetchBlob, fetchJson, sendRequest } from "./apiClient";
+
+export type ExportKind = "portfolio" | "prices";
 
 export type AccountType =
   | "BROKERAGE"
@@ -682,6 +684,7 @@ export const portfolioApi = {
     return fetchJson<TransactionPage>(`/portfolio/transactions?${query}`);
   },
   getTransactionCsvTemplate: () => fetchJson<TransactionCsvFile>("/portfolio/transactions/csv/template"),
+  exportPdf: (kind: ExportKind) => fetchBlob(`/portfolio/export/${kind}`),
   exportTransactionsCsv: () => fetchJson<TransactionCsvFile>("/portfolio/transactions/csv/export"),
   previewTransactionsCsv: (content: string) =>
     fetchJson<TransactionCsvImport>("/portfolio/transactions/csv/preview", json("POST", { content })),

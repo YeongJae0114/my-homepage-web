@@ -3,16 +3,18 @@ import { cn } from "../../utils/cn";
 import { AccountsPanel } from "./AccountsPanel";
 import { AiStatusPanel } from "./AiStatusPanel";
 import { AlertsPanel } from "./AlertsPanel";
+import { ExportPanel } from "./ExportPanel";
 import { InstrumentsPanel } from "./InstrumentsPanel";
 import { MarketDataPanel } from "./MarketDataPanel";
 
-export type SettingsSection = "alerts" | "accounts" | "instruments" | "market" | "ai";
+export type SettingsSection = "alerts" | "accounts" | "instruments" | "market" | "export" | "ai";
 
 const sections: { id: SettingsSection; label: string }[] = [
   { id: "alerts", label: "🔔 Discord 알림" },
   { id: "accounts", label: "🏦 계좌 관리" },
   { id: "instruments", label: "🏷️ 종목 마스터" },
   { id: "market", label: "🔄 시세·환율·연동" },
+  { id: "export", label: "📄 내 데이터 내보내기" },
   { id: "ai", label: "🤖 AI 상태" },
 ];
 
@@ -57,6 +59,7 @@ export function SettingsHubPanel({
       {section === "accounts" ? <AccountsPanel onAddTransaction={onAddTransaction} /> : null}
       {section === "instruments" ? <InstrumentsPanel /> : null}
       {section === "market" ? <MarketDataPanel /> : null}
+      {section === "export" ? <ExportPanel /> : null}
       {section === "ai" ? <AiStatusPanel /> : null}
     </div>
   );

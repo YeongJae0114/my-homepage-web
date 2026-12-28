@@ -58,6 +58,11 @@ export async function fetchJson<T>(path: string, init?: RequestInit): Promise<T>
   return response.json() as Promise<T>;
 }
 
+export async function fetchBlob(path: string): Promise<Blob> {
+  const response = await request(path);
+  return response.blob();
+}
+
 /** For endpoints that answer 204 No Content. */
 export async function sendRequest(path: string, init?: RequestInit): Promise<void> {
   await request(path, init);

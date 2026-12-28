@@ -2,6 +2,7 @@ import { useState, type ChangeEvent } from "react";
 import { usePortfolioErrorHandler } from "../../hooks/usePortfolioResource";
 import { ApiError } from "../../services/apiClient";
 import { portfolioApi, type Account, type Instrument, type TransactionCsvFile, type TransactionCsvImport } from "../../services/portfolioApi";
+import { downloadBlob } from "../../utils/download";
 import { ActionButton, Field, FormMessage, Panel, TextInput } from "./fields";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -20,17 +21,6 @@ async function readCsv(file: File): Promise<string> {
       throw new Error("파일을 읽을 수 없습니다. CSV UTF-8 형식으로 다시 저장하세요.");
     }
   }
-}
-
-function downloadCsv({ filename, content }: TransactionCsvFile) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 type TransactionCsvPanelProps = {
@@ -56,7 +46,8 @@ export function TransactionCsvPanel({ accounts, instruments, onImported }: Trans
     setBusy(true);
     setMessage({});
     try {
-      downloadCsv(await load());
+      const { filename, content } = await load();
+      downloadBlob(new Blob([content], { type: "text/csv;charset=utf-8" }), filename);
     } catch (error) {
       showError(error);
     } finally {
