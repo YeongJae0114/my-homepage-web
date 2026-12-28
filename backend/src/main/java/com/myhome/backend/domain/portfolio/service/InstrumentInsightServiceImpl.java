@@ -8,12 +8,15 @@ import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.CandlePoint;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.MarketComparison;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.TradeRecord;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.Valuation;
 import com.myhome.backend.domain.portfolio.dto.PortfolioNumbers;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
+import com.myhome.backend.domain.portfolio.entity.LedgerTransaction;
+import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.entity.Price;
 import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
@@ -30,6 +33,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -101,7 +105,8 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "종목을 찾을 수 없습니다"));
 
 		String range = normalizeRange(rangeParam);
-		HoldingAggregate holding = holdingFor(instrumentId);
+		List<LedgerTransaction> ledger = transactionRepository.findByInstrumentIdOrderByTradeDateAscIdAsc(instrumentId);
+		HoldingAggregate holding = holdingAfter(ledger);
 		CachedMarketBundle market = loadMarketBundle(instrument, range);
 		CandleMetrics metrics = CandleMetricsCalculator.compute(market.candles());
 
@@ -149,7 +154,7 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				market.source(),
 				range,
 				holding.quantity() == null ? null : PortfolioNumbers.plain(holding.quantity()),
-				holding.avgLocalPrice() == null ? null : PortfolioNumbers.plain(holding.avgLocalPrice().setScale(4, RoundingMode.HALF_UP)),
+				averagePrice(holding),
 				returnFromAvgPct,
 				periodReturnPct,
 				periodHigh,
@@ -160,6 +165,7 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				valuationOf(instrument, metrics),
 				compareWithMarket(instrument, market.candles(), metrics),
 				sortedPoints,
+				tradesOf(ledger),
 				OffsetDateTime.ofInstant(market.fetchedAt(), SEOUL));
 	}
 
@@ -332,11 +338,36 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 		};
 	}
 
-	private HoldingAggregate holdingFor(Long instrumentId) {
+	/** Newest first. */
+	private static List<TradeRecord> tradesOf(List<LedgerTransaction> ledger) {
+		List<TradeRecord> trades = new ArrayList<>();
+		for (int i = 0; i < ledger.size(); i++) {
+			LedgerTransaction entry = ledger.get(i);
+			if (entry.getType() == TransactionType.DIVIDEND) {
+				continue;
+			}
+			// ponytail: replays from the start for every row; fine for hundreds of trades of one stock.
+			HoldingAggregate after = holdingAfter(ledger.subList(0, i + 1));
+			trades.add(0, new TradeRecord(entry.getId(), entry.getTradeDate(), entry.getType(), entry.getAccountId(),
+					PortfolioNumbers.plain(entry.getQuantity()), PortfolioNumbers.plain(entry.getPrice()),
+					after.quantity() == null ? BigDecimal.ZERO : PortfolioNumbers.plain(after.quantity()),
+					averagePrice(after)));
+		}
+		return trades;
+	}
+
+	private static BigDecimal averagePrice(HoldingAggregate holding) {
+		return holding.avgLocalPrice() == null
+				? null
+				: PortfolioNumbers.plain(holding.avgLocalPrice().setScale(4, RoundingMode.HALF_UP));
+	}
+
+	/** All accounts together. The ledger holds one stock's transactions in replay order. */
+	private static HoldingAggregate holdingAfter(List<LedgerTransaction> ledger) {
 		BigDecimal qty = BigDecimal.ZERO;
 		BigDecimal costLocal = BigDecimal.ZERO;
-		for (Position pos : HoldingsCalculator.replay(transactionRepository.findAllByOrderByTradeDateAscIdAsc()).positions().values()) {
-			if (instrumentId.equals(pos.instrumentId()) && pos.quantity().signum() > 0) {
+		for (Position pos : HoldingsCalculator.replay(ledger).positions().values()) {
+			if (pos.quantity().signum() > 0) {
 				qty = qty.add(pos.quantity());
 				costLocal = costLocal.add(pos.costLocal());
 			}

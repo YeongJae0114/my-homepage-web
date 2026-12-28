@@ -2,6 +2,7 @@ package com.myhome.backend.domain.portfolio.dto;
 
 import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.CandleMetrics;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.DailyCandle;
 import java.math.BigDecimal;
@@ -47,6 +48,19 @@ public final class InsightDtos {
 	public record MarketComparison(String benchmark, BigDecimal excess20dPct, BigDecimal excess60dPct) {
 	}
 
+	/** One buy, sell or opening balance. avgPriceAfter covers all accounts and is null once everything is sold. */
+	public record TradeRecord(
+			Long id,
+			LocalDate date,
+			TransactionType type,
+			Long accountId,
+			BigDecimal quantity,
+			BigDecimal price,
+			BigDecimal quantityAfter,
+			BigDecimal avgPriceAfter
+	) {
+	}
+
 	public record InstrumentInsightResponse(
 			Long instrumentId,
 			String symbol,
@@ -67,6 +81,7 @@ public final class InsightDtos {
 			Valuation valuation,
 			MarketComparison marketComparison,
 			List<CandlePoint> candles,
+			List<TradeRecord> trades,
 			OffsetDateTime fetchedAt
 	) {
 	}

@@ -829,6 +829,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
       {insightInstrumentId != null ? (
         <Suspense fallback={null}>
           <InstrumentInsightModal
+            accounts={data.accounts}
             instrumentId={insightInstrumentId}
             showDecimals={showDecimals}
             onClose={() => setInsightInstrumentId(null)}

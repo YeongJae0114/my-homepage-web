@@ -14,6 +14,8 @@ public interface LedgerTransactionRepository
 
 	List<LedgerTransaction> findByAccountIdOrderByTradeDateAscIdAsc(Long accountId);
 
+	List<LedgerTransaction> findByInstrumentIdOrderByTradeDateAscIdAsc(Long instrumentId);
+
 	List<LedgerTransaction> findByTransferGroupId(UUID transferGroupId);
 
 	boolean existsByAccountId(Long accountId);

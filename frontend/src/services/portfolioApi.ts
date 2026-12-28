@@ -397,6 +397,17 @@ export type CandlePoint = {
   close: number;
   volume: number | null;
 };
+/** avgPriceAfter covers all accounts; null once everything is sold. */
+export type TradeRecord = {
+  id: number;
+  date: string;
+  type: "OPENING" | "BUY" | "SELL";
+  accountId: number;
+  quantity: number;
+  price: number;
+  quantityAfter: number;
+  avgPriceAfter: number | null;
+};
 export type InsightRange = "3M" | "6M" | "1Y" | "ALL";
 export type InstrumentInsight = {
   instrumentId: number;
@@ -416,6 +427,8 @@ export type InstrumentInsight = {
   warnings: string[];
   investorFlow: InvestorFlow | null;
   candles: CandlePoint[];
+  /** Newest first. Missing while the backend is still on the previous version. */
+  trades?: TradeRecord[];
   fetchedAt: string;
 };
 

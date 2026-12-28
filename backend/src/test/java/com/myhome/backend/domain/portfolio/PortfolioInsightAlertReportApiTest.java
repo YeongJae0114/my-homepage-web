@@ -82,6 +82,27 @@ class PortfolioInsightAlertReportApiTest {
 				.andExpect(jsonPath("$.candles.length()").value(2))
 				.andExpect(jsonPath("$.metrics.latestClose").value(264500));
 
+		// Buying more at another price blends the average; each trade keeps its own price, newest first
+		send(post("/api/portfolio/transactions"), """
+				{"accountId":%d,"type":"OPENING","tradeDate":"%s","amount":2000000}"""
+				.formatted(isa, TODAY.minusDays(9)))
+				.andExpect(status().isCreated());
+		send(post("/api/portfolio/transactions"), """
+				{"accountId":%d,"type":"BUY","tradeDate":"%s","instrumentId":%d,
+				 "quantity":5,"price":263800,"amount":1319000}"""
+				.formatted(isa, TODAY.minusDays(1), hyundai))
+				.andExpect(status().isCreated());
+		mockMvc.perform(get("/api/portfolio/instruments/%d/insight".formatted(hyundai)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.avgBuyPriceLocal").value(413800))
+				.andExpect(jsonPath("$.trades.length()").value(2))
+				.andExpect(jsonPath("$.trades[0].type").value("BUY"))
+				.andExpect(jsonPath("$.trades[0].price").value(263800))
+				.andExpect(jsonPath("$.trades[0].quantityAfter").value(10))
+				.andExpect(jsonPath("$.trades[0].avgPriceAfter").value(413800))
+				.andExpect(jsonPath("$.trades[1].type").value("OPENING"))
+				.andExpect(jsonPath("$.trades[1].avgPriceAfter").value(563800));
+
 		// 2. Alert rule CRUD & validation
 		send(post("/api/portfolio/alerts"), """
 				{"ruleType":"PRICE_BELOW","thresholdValue":250000}""")

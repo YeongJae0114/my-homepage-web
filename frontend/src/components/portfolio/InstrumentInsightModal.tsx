@@ -5,10 +5,11 @@ import { portfolioApi, type CandlePoint, type InsightRange } from "../../service
 import { cn } from "../../utils/cn";
 import { MetricCard } from "../common/MetricCard";
 import { ActionButton, EmptyState, FormMessage } from "./fields";
-import { decimalHintNumber, formatNumber, formatPercent, profitClassName } from "./labels";
+import { decimalHintNumber, formatNumber, formatPercent, profitClassName, transactionTypeLabels } from "./labels";
 
 type InstrumentInsightModalProps = {
   instrumentId: number;
+  accounts: { id: number; name: string }[];
   showDecimals?: boolean;
   onClose: () => void;
   onCreateAlert: (instrumentId: number) => void;
@@ -23,7 +24,7 @@ const INSIGHT_RANGES: { id: InsightRange; label: string }[] = [
   { id: "ALL", label: "전체" },
 ];
 
-export function InstrumentInsightModal({ instrumentId, showDecimals = false, onClose, onCreateAlert, onAskCoach }: InstrumentInsightModalProps) {
+export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = false, onClose, onCreateAlert, onAskCoach }: InstrumentInsightModalProps) {
   const [range, setRange] = useState<InsightRange>("3M");
   const loadInsight = useCallback(() => portfolioApi.getInstrumentInsight(instrumentId, range), [instrumentId, range]);
   const { data, error, loading } = usePortfolioResource(loadInsight);
@@ -281,6 +282,38 @@ export function InstrumentInsightModal({ instrumentId, showDecimals = false, onC
                   외국인 {formatNumber(data.investorFlow.foreignerNetBuy)} · 기관 {formatNumber(data.investorFlow.institutionNetBuy)} · 개인{" "}
                   {formatNumber(data.investorFlow.individualNetBuy)}
                 </div>
+              ) : null}
+
+              {data.trades?.length ? (
+                <section className="rounded-lg border border-white/10 p-4" aria-label="내 매매 기록">
+                  <h3 className="text-sm font-medium text-zinc-100">내 매매 기록 ({data.trades.length}건)</h3>
+                  <ul className="mt-2 divide-y divide-white/5 text-xs">
+                    {data.trades.map((trade, index) => {
+                      const before = data.trades?.[index + 1]?.avgPriceAfter;
+                      const after = trade.avgPriceAfter;
+                      const exact = showDecimals || data.tradingCurrency !== "KRW";
+                      return (
+                        <li key={trade.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5">
+                          <span className="text-zinc-400">
+                            <span className="font-mono tabular-nums">{trade.date}</span>{" "}
+                            <span className="font-medium text-zinc-100">{transactionTypeLabels[trade.type]}</span>{" "}
+                            <span className="font-mono tabular-nums text-zinc-100">
+                              {formatNumber(trade.quantity, true)}주 × {formatNumber(trade.price, true)}
+                              {unit}
+                            </span>{" "}
+                            {accounts.find((account) => account.id === trade.accountId)?.name}
+                          </span>
+                          <span className="ml-auto font-mono tabular-nums text-amber-200">
+                            {after == null
+                              ? "전량 매도"
+                              : `평단 ${before != null && before !== after ? `${formatNumber(before, exact)} → ` : ""}${formatNumber(after, exact)}${unit}`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-2 text-xs text-zinc-500">평단은 모든 계좌를 합친 값이며 수수료는 빼고 계산합니다.</p>
+                </section>
               ) : null}
             </>
           ) : null}
