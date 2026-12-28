@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
@@ -57,13 +59,13 @@ public class AlexVoiceService {
 
 	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 	private static final String GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
-	private static final Duration TIMEOUT = Duration.ofSeconds(30);
+	private static final Duration TIMEOUT = Duration.ofSeconds(18);
 	private static final int DEFAULT_PCM_SAMPLE_RATE = 24_000;
 	/** Pre-roll silence prevents Samsung/Android audio amp ramp-in from making the first words start quiet. */
 	static final int WAV_LEAD_SILENCE_MS = 350;
 	static final int WAV_TRAIL_SILENCE_MS = 150;
-	private static final long RETRY_DELAY_MS = 1_500L;
-	private static final int MAX_GEMINI_ATTEMPTS = 3;
+	private static final long RETRY_DELAY_MS = 800L;
+	private static final int MAX_GEMINI_ATTEMPTS = 2;
 	private static final int MAX_CLOUD_ATTEMPTS = 2;
 	private static final int MAX_CACHE_ENTRIES = 64;
 	private static final double GEMINI_TTS_TEMPERATURE = 0.5;
@@ -130,6 +132,8 @@ public class AlexVoiceService {
 	private final long retryDelayMs;
 	private final Object geminiSynthesisLock = new Object();
 	private final Map<String, SynthesizedAudio> audioCache = new ConcurrentHashMap<>();
+	private final AtomicBoolean prewarming = new AtomicBoolean(false);
+	private final AtomicInteger activeLiveRequests = new AtomicInteger(0);
 	private volatile LocalDate cacheDate = LocalDate.now(SEOUL);
 
 	@Autowired
@@ -218,22 +222,30 @@ public class AlexVoiceService {
 		return synthesize(text).map(SynthesizedAudio::bytes);
 	}
 
-	/** Best-effort background pre-warming so morning briefings start with near-zero TTS latency. */
+	/** Best-effort background pre-warming (scheduled 06:15 job only) that immediately yields to any live request. */
 	public void prewarmAsync(List<String> texts) {
 		if (!StringUtils.hasText(properties.ttsApiKey()) || texts == null || texts.isEmpty()) {
 			return;
 		}
 		List<String> copy = texts.stream().filter(StringUtils::hasText).toList();
-		if (copy.isEmpty()) {
+		if (copy.isEmpty() || !prewarming.compareAndSet(false, true)) {
 			return;
 		}
 		Thread thread = new Thread(() -> {
-			for (String text : copy) {
-				try {
-					synthesize(text);
-				} catch (RuntimeException exception) {
-					log.debug("TTS prewarm skipped: {}", exception.getMessage());
+			try {
+				for (String text : copy) {
+					if (activeLiveRequests.get() > 0) {
+						log.debug("TTS prewarm yielding to live speech request");
+						break;
+					}
+					try {
+						synthesizeInternal(text);
+					} catch (RuntimeException exception) {
+						log.debug("TTS prewarm skipped: {}", exception.getMessage());
+					}
 				}
+			} finally {
+				prewarming.set(false);
 			}
 		}, "alex-tts-prewarm");
 		thread.setDaemon(true);
@@ -242,6 +254,15 @@ public class AlexVoiceService {
 
 	/** Audio bytes + MIME type, or empty when disabled, unconfigured, over monthly cap, or Google fails. */
 	public Optional<SynthesizedAudio> synthesize(String text) {
+		activeLiveRequests.incrementAndGet();
+		try {
+			return synthesizeInternal(text);
+		} finally {
+			activeLiveRequests.decrementAndGet();
+		}
+	}
+
+	private Optional<SynthesizedAudio> synthesizeInternal(String text) {
 		if (!StringUtils.hasText(text) || !StringUtils.hasText(properties.ttsApiKey())) {
 			return Optional.empty();
 		}

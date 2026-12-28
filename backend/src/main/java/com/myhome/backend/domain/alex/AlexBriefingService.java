@@ -208,13 +208,11 @@ public class AlexBriefingService {
 		BriefingResponse briefing = briefing(false, forceRefresh);
 		// Not stored with the rest: the briefing may be heard hours after it was made.
 		Optional<AlexWeatherService.Weather> weatherOpt = forceRefresh ? weatherService.weather(true) : weatherService.weather();
-		BriefingResponse full = weatherOpt.map(weather -> {
+		return weatherOpt.map(weather -> {
 			List<Part> parts = new ArrayList<>(briefing.parts());
 			parts.add(1, new Part(0, weather.caption(), weather.speech(), weather.focus()));
 			return new BriefingResponse(briefing.date(), parts);
 		}).orElse(briefing);
-		prewarmVoice(full);
-		return full;
 	}
 
 	private void prewarmVoice(BriefingResponse response) {
