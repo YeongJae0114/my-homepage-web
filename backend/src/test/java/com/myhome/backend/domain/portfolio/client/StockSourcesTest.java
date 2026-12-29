@@ -11,10 +11,15 @@ import com.myhome.backend.domain.portfolio.client.DartClient.DartFiling;
 import com.myhome.backend.domain.portfolio.client.SecClient.SecFiling;
 import com.myhome.backend.domain.portfolio.client.StockCalendarClient.CompanyEvent;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.EconomyResponse;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Indicator;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -118,27 +123,57 @@ class StockSourcesTest {
 	}
 
 	@Test
-	void showsTheOtherFiguresWhenOneFredSeriesFails() {
+	void showsTheOtherFigureWhenOneFredSeriesFails() {
 		RestClient.Builder fredBuilder = RestClient.builder();
 		MockRestServiceServer fred = MockRestServiceServer.bindTo(fredBuilder).ignoreExpectOrder(true).build();
-		fred.expect(ExpectedCount.once(), requestTo(containsString("series_id=UNRATE"))).andRespond(withStatus(HttpStatus.BAD_REQUEST));
-		fred.expect(ExpectedCount.times(8), requestTo(containsString("/series/observations"))).andRespond(json("""
+		fred.expect(ExpectedCount.once(), requestTo(containsString("series_id=VIXCLS"))).andRespond(withStatus(HttpStatus.BAD_REQUEST));
+		fred.expect(ExpectedCount.once(), requestTo(containsString("/series/observations"))).andRespond(json("""
 				{"observations":[{"date":"2026-12-25","value":"."},{"date":"2026-12-24","value":"4.12"},{"date":"2026-12-23","value":"4.05"}]}"""));
 		fred.expect(ExpectedCount.times(4), requestTo(containsString("/release/dates"))).andRespond(json("""
 				{"release_dates":[{"release_id":10,"date":"2027-01-13"}]}"""));
 
 		EconomyResponse economy = new FredClient(fredBuilder.build(), "https://fred", "key").fetch();
-		assertThat(economy.indicators()).hasSize(9).allSatisfy(item -> {
-			if (item.id().equals("UNRATE")) {
-				assertThat(item.value()).isNull();
-			} else {
-				assertThat(item.value()).isEqualByComparingTo("4.12");
-				assertThat(item.previous()).isEqualByComparingTo("4.05");
-				assertThat(item.date()).isEqualTo("2026-12-24");
-			}
+		assertThat(economy.indicators()).hasSize(2);
+		assertThat(economy.indicators().get(0)).satisfies(item -> {
+			assertThat(item.value()).isEqualByComparingTo("4.12");
+			assertThat(item.previous()).isEqualByComparingTo("4.05");
+			assertThat(item.date()).isEqualTo("2026-12-24");
 		});
+		assertThat(economy.indicators().get(1).value()).isNull();
 		assertThat(economy.releases()).hasSize(4).allMatch(release -> release.date().equals(LocalDate.parse("2027-01-13")));
-		assertThat(new FredClient(fredBuilder.build(), "https://fred", " ").fetch().configured()).isFalse();
+		assertThat(new FredClient(fredBuilder.build(), "https://fred", " ").fetch().indicators()).as("no key").isEmpty();
+	}
+
+	@Test
+	void readsTheAgenciesOwnFigures() {
+		RestClient.Builder agencyBuilder = RestClient.builder();
+		MockRestServiceServer agency = MockRestServiceServer.bindTo(agencyBuilder).build();
+		agency.expect(requestTo(containsString("markets.newyorkfed.org"))).andRespond(json("""
+				{"refRates":[{"effectiveDate":"2026-12-24","targetRateFrom":4.00,"targetRateTo":4.25},
+				 {"effectiveDate":"2026-12-23","targetRateFrom":4.00,"targetRateTo":4.25},{"effectiveDate":"2026-12-09","targetRateFrom":3.75,"targetRateTo":4.00},
+				 {"effectiveDate":"2025-12-23","targetRateFrom":3.50,"targetRateTo":3.75}]}"""));
+		agency.expect(requestTo(containsString("daily-treasury-rates.csv/2025/all"))).andRespond(withSuccess(
+				"Date,\"1 Mo\",\"2 Yr\",\"10 Yr\"\n12/29/2025,4.0,3.50,4.10\n12/24/2025,4.0,3.51,4.11\n", MediaType.TEXT_PLAIN));
+		agency.expect(requestTo(containsString("daily-treasury-rates.csv/2026/all"))).andRespond(withSuccess(
+				"Date,\"1 Mo\",\"1.5 Month\",\"2 Yr\",\"10 Yr\"\n12/28/2026,4.36,4.45,4.85,5.04\n12/24/2026,4.35,4.44,4.86,5.03\n", MediaType.TEXT_PLAIN));
+		agency.expect(requestTo("https://api.bls.gov/publicAPI/v1/timeseries/data/")).andRespond(json("""
+				{"status":"REQUEST_SUCCEEDED","Results":{"series":[
+				 {"seriesID":"CUUR0000SA0","data":[{"year":"2026","period":"M11","value":"336.040"},{"year":"2026","period":"M10","value":"337.511"},
+				  {"year":"2025","period":"M11","value":"324.122"},{"year":"2025","period":"M10","value":"-"},{"year":"2024","period":"M11","value":"315.493"}]},
+				 {"seriesID":"CUUR0000SA0L1E","data":[{"year":"2026","period":"M11","value":"103"},{"year":"2025","period":"M11","value":"100"}]},
+				 {"seriesID":"LNS14000000","data":[{"year":"2026","period":"M11","value":"4.0"},{"year":"2026","period":"M10","value":"4.1"}]},
+				 {"seriesID":"CES0000000001","data":[{"year":"2026","period":"M11","value":"159209"},{"year":"2026","period":"M10","value":"159215"}]}]}}"""));
+
+		UsEconomyClient economy = new UsEconomyClient(agencyBuilder.build(), Clock.fixed(Instant.parse("2026-12-29T09:00:00Z"), ZoneOffset.UTC));
+		List<Indicator> items = economy.fetch();
+		assertThat(items).extracting(item -> item.value().toPlainString()).containsExactly("4.25", "4.85", "5.04", "3.7", "3.0", "4.0", "-6");
+		assertThat(items).extracting(Indicator::previous).as("October 2025 was never published, so October 2026 has no yearly change")
+				.containsExactly(new BigDecimal("4.0"), new BigDecimal("4.86"), new BigDecimal("5.03"), null, null, new BigDecimal("4.1"), null);
+		assertThat(items.get(0).yearAgo()).isEqualByComparingTo("3.75");
+		assertThat(items.get(1).yearAgo()).as("last trading day on or before").isEqualByComparingTo("3.51");
+		assertThat(items.get(3).yearAgo()).isEqualByComparingTo("2.7");
+		assertThat(economy.fetch()).as("kept: another request would fail the test").isEqualTo(items);
+		agency.verify();
 	}
 
 	private static byte[] zip(byte[] content) throws IOException {

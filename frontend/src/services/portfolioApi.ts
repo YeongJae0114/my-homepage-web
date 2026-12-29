@@ -210,6 +210,8 @@ export type PeriodAttribution = {
   marketGain: number;
   incomeGain: number;
   investmentGain: number;
+  boughtAmount: number;
+  soldAmount: number;
   returnRate: number | null;
   holdings: HoldingContribution[];
   accounts: AccountContribution[];
@@ -539,15 +541,21 @@ export type BriefingSide = {
 };
 
 export type EconomyIndicator = {
-  id: string;
   name: string;
   unit: string;
+  meaning: string;
+  monthly: boolean;
   value: number | null;
   previous: number | null;
+  yearAgo: number | null;
   date: string | null;
 };
+export type Commentary = {
+  summary: string;
+  comments: { label: string; value: string; comment: string }[];
+  writtenAt: string;
+};
 export type EconomyResponse = {
-  configured: boolean;
   indicators: EconomyIndicator[];
   releases: { name: string; date: string }[];
 };
@@ -736,6 +744,8 @@ export const portfolioApi = {
   getMarketRadar: (refresh = false) =>
     fetchJson<MarketRadarResponse>(`/portfolio/market-radar?refresh=${refresh}`),
   getEconomy: () => fetchJson<EconomyResponse>("/portfolio/economy"),
+  getEconomyComment: () => fetchJson<Commentary>("/portfolio/economy/comment"),
+  getInstrumentComment: (instrumentId: number) => fetchJson<Commentary>(`/portfolio/instruments/${instrumentId}/comment`),
   getWatchlist: () => fetchJson<WatchlistItem[]>("/portfolio/watchlist"),
   quickAddWatch: (input: QuickWatchInput) =>
     fetchJson<WatchlistItem>("/portfolio/watchlist/quick-add", json("POST", input)),

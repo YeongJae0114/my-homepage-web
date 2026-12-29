@@ -21,30 +21,24 @@ import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 
 /**
- * US rates, prices and jobs from FRED. FRED's terms forbid storing its data and using it with AI, so it is fetched when
- * the owner opens the screen, and must not be saved, cached or put into a report or prompt.
+ * What the agencies behind UsEconomyClient do not offer without a key: PCE prices, the VIX and release dates. FRED's terms
+ * forbid storing its data and using it with AI, so it is fetched when the owner opens the screen, and must not be saved,
+ * cached or put into a report or prompt.
  */
 @Slf4j
 @Component
 public class FredClient {
 
-	private record Series(String id, String units, String name, String unit) {
+	private record Series(String id, String units, String name, String unit, String meaning, boolean monthly) {
 	}
 
 	private record Calendar(int id, String name) {
 	}
 
-	/** units: lin as published, pc1 change from a year ago in percent, chg change from the month before. */
+	/** units: lin as published, pc1 change from a year ago in percent. */
 	private static final List<Series> SERIES = List.of(
-			new Series("DFEDTARU", "lin", "기준금리 (상단)", "%"),
-			new Series("DGS2", "lin", "국채 2년물 금리", "%"),
-			new Series("DGS10", "lin", "국채 10년물 금리", "%"),
-			new Series("CPIAUCSL", "pc1", "소비자물가 (1년 전 대비)", "%"),
-			new Series("CPILFESL", "pc1", "근원 소비자물가 (식품·에너지 제외)", "%"),
-			new Series("PCEPILFE", "pc1", "근원 PCE 물가 (연준이 보는 물가)", "%"),
-			new Series("UNRATE", "lin", "실업률", "%"),
-			new Series("PAYEMS", "chg", "새 일자리 (한 달 증가)", "천 명"),
-			new Series("VIXCLS", "lin", "VIX 공포지수", ""));
+			new Series("PCEPILFE", "pc1", "근원 PCE 물가 (1년 전 대비)", "%", "연준이 금리를 정할 때 가장 중요하게 보는 물가입니다. 목표는 2%입니다.", true),
+			new Series("VIXCLS", "lin", "VIX 공포지수", "", "시장이 예상하는 출렁임입니다. 보통 20 아래면 차분하고 30을 넘으면 불안이 큰 상태로 봅니다.", false));
 	private static final List<Calendar> RELEASES = List.of(
 			new Calendar(10, "소비자물가 (CPI)"), new Calendar(50, "고용 (실업률·일자리)"),
 			new Calendar(54, "PCE 물가"), new Calendar(53, "경제성장률 (GDP)"));
@@ -67,10 +61,10 @@ public class FredClient {
 
 	public EconomyResponse fetch() {
 		if (key.isEmpty()) {
-			return new EconomyResponse(false, List.of(), List.of());
+			return new EconomyResponse(List.of(), List.of());
 		}
 		LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
-		return new EconomyResponse(true,
+		return new EconomyResponse(
 				SERIES.parallelStream().map(this::indicator).toList(),
 				RELEASES.parallelStream().map(release -> nextRelease(release, today)).filter(Objects::nonNull)
 						.sorted(Comparator.comparing(Release::date)).toList());
@@ -91,7 +85,7 @@ public class FredClient {
 			// The message would contain the address, and with it the key.
 			log.warn("FRED {} unavailable: {}", series.id(), exception.getClass().getSimpleName());
 		}
-		return new Indicator(series.id(), series.name(), series.unit(), value(rows, 0), value(rows, 1),
+		return new Indicator(series.name(), series.unit(), series.meaning(), series.monthly(), value(rows, 0), value(rows, 1), null,
 				rows.isEmpty() ? null : LocalDate.parse(rows.get(0).path("date").asString()));
 	}
 

@@ -169,11 +169,11 @@ export function AttributionPanel({
           <div className="grid gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 sm:p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-xs font-medium text-zinc-400">
-                {active.currentPeriod ? `${periodMeta.shortLabel} 순자산 변동` : `${active.periodLabel} 순자산 변동`}
+                {active.currentPeriod ? periodMeta.shortLabel : active.periodLabel} 투자로 번 돈
               </span>
               <div className="flex items-baseline gap-2 font-mono tabular-nums">
-                <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(active.netWorthChange))}>
-                  {signedMoney(active.netWorthChange)}
+                <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(active.investmentGain))}>
+                  {signedMoney(active.investmentGain)}
                 </span>
                 {active.returnRate != null ? (
                   <span
@@ -185,13 +185,7 @@ export function AttributionPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 border-t border-white/[0.07] pt-3 text-xs">
-              <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
-                <span className="block text-xs text-zinc-400">💵 순입금</span>
-                <span className="mt-1 block truncate font-mono font-semibold tabular-nums text-zinc-100">
-                  {signedMoney(active.netContribution)}
-                </span>
-              </div>
+            <div className="grid grid-cols-2 gap-2 border-t border-white/[0.07] pt-3 text-xs">
               <div className="rounded-lg bg-white/[0.03] px-2.5 py-2">
                 <span className="block text-xs text-zinc-400">📈 주가·환율</span>
                 <span className={cn("mt-1 block truncate font-mono font-semibold tabular-nums", profitClassName(active.marketGain))}>
@@ -205,6 +199,25 @@ export function AttributionPanel({
                 </span>
               </div>
             </div>
+          </div>
+
+          <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 text-xs sm:p-4">
+            <span className="font-medium text-zinc-400">내가 움직인 돈 (번 돈에 넣지 않음)</span>
+            <dl className="grid gap-2 sm:grid-cols-3">
+              {[
+                { label: "💵 넣고 뺀 돈", value: signedMoney(active.netContribution) },
+                { label: "🛒 산 금액", value: money(active.boughtAmount) },
+                { label: "🏷️ 판 금액", value: money(active.soldAmount) },
+              ].map((item) => (
+                <div key={item.label} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded-lg bg-white/[0.03] px-2.5 py-2">
+                  <dt className="text-zinc-400">{item.label}</dt>
+                  <dd className="font-mono font-semibold tabular-nums text-zinc-100">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="leading-relaxed text-zinc-400">
+              순자산 {signedMoney(active.netWorthChange)} = 넣고 뺀 돈 {signedMoney(active.netContribution)} + 번 돈 {signedMoney(active.investmentGain)}
+            </p>
           </div>
 
           {/* Per-Holding Contribution Ranking (Consolidated Across Accounts) */}

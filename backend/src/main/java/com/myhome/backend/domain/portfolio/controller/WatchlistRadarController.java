@@ -1,10 +1,11 @@
 package com.myhome.backend.domain.portfolio.controller;
 
-import com.myhome.backend.domain.portfolio.client.FredClient;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Commentary;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.EconomyResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.QuickWatchRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.WatchlistItem;
+import com.myhome.backend.domain.portfolio.service.EasyCommentService;
 import com.myhome.backend.domain.portfolio.service.MarketRadarService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -25,12 +26,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class WatchlistRadarController {
 
 	private final MarketRadarService marketRadarService;
-	private final FredClient fredClient;
+	private final EasyCommentService commentService;
 
-	/** Fetched from FRED on every call: its terms do not allow keeping the data. */
 	@GetMapping("/economy")
 	public EconomyResponse getEconomy() {
-		return fredClient.fetch();
+		return commentService.economy();
+	}
+
+	/** Apart from the figures, because the AI takes several seconds. */
+	@GetMapping("/economy/comment")
+	public Commentary getEconomyComment() {
+		return commentService.explainEconomy();
 	}
 
 	@GetMapping("/market-radar")

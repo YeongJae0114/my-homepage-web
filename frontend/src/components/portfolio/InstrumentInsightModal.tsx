@@ -5,6 +5,7 @@ import { portfolioApi, type CandlePoint, type InsightRange, type TradeRecord } f
 import { cn } from "../../utils/cn";
 import { MetricCard } from "../common/MetricCard";
 import { ActionButton, EmptyState, FormMessage, TextInput } from "./fields";
+import { StockComment } from "./StockComment";
 import { StockEventsSection } from "./StockEventsSection";
 import { decimalHintNumber, formatNumber, formatPercent, profitClassName, transactionTypeLabels } from "./labels";
 
@@ -345,6 +346,8 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
                   {formatNumber(data.investorFlow.individualNetBuy)}
                 </div>
               ) : null}
+
+              <StockComment key={`comment-${instrumentId}`} instrumentId={instrumentId} />
 
               <StockEventsSection key={instrumentId} instrumentId={instrumentId} />
 

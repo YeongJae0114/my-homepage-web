@@ -22,6 +22,7 @@ import com.myhome.backend.domain.portfolio.dto.AiReportDtos.StructuredReportCont
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Holding;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodChange;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
 import com.myhome.backend.domain.portfolio.dto.PortfolioNumbers;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
@@ -740,7 +741,7 @@ public class AiReportServiceImpl implements AiReportService {
 				tossClient != null && tossClient.isConfigured() ? ReportDataSource.TOSS_AND_KIS : ReportDataSource.KIS_ONLY,
 				root,
 				dashboard.summary().netWorth(),
-				dashboard.summary().dayChange() == null ? null : dashboard.summary().dayChange().netWorthChange(),
+				dashboard.summary().dayChange(),
 				benchmarkLines,
 				List.of(),
 				List.of());
@@ -902,6 +903,8 @@ public class AiReportServiceImpl implements AiReportService {
 			attr.put("netContributionKrw", dashboard.attribution().netContribution());
 			attr.put("marketGainKrw", dashboard.attribution().marketGain());
 			attr.put("incomeGainKrw", dashboard.attribution().incomeGain());
+			attr.put("investmentGainKrw", dashboard.attribution().investmentGain());
+			attr.put("note", "번 돈은 investmentGainKrw뿐입니다. netWorthChangeKrw에는 새로 넣은 돈(netContributionKrw)이 섞여 있으니 번 돈이라고 쓰지 마세요.");
 			attr.put("returnRatePct", dashboard.attribution().returnRate());
 			attr.put("topHoldingContributors", dashboard.attribution().holdings().stream()
 					.map(hc -> Map.of(
@@ -1010,7 +1013,7 @@ public class AiReportServiceImpl implements AiReportService {
 				anyToss ? ReportDataSource.TOSS_AND_KIS : ReportDataSource.KIS_ONLY,
 				root,
 				dashboard.summary().netWorth(),
-				dashboard.summary().dayChange() == null ? null : dashboard.summary().dayChange().netWorthChange(),
+				dashboard.summary().dayChange(),
 				krBenchmarkLines,
 				opinionResults,
 				ReportSections.build(new ReportSections.Source(dashboard.holdings(), insights)));
@@ -1642,7 +1645,7 @@ public class AiReportServiceImpl implements AiReportService {
 			ReportDataSource dataSource,
 			Map<String, Object> payload,
 			BigDecimal netWorthKrw,
-			BigDecimal dayNetWorthChange,
+			PeriodChange dayChange,
 			List<String> benchmarkLines,
 			List<OpinionResult> opinionResults,
 			List<ReportSection> sections

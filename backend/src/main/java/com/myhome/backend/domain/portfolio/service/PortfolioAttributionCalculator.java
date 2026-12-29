@@ -105,7 +105,7 @@ public final class PortfolioAttributionCalculator {
 					today, today, null, false, true, null, null,
 					krw(todayResult.netWorth()), krw(todayResult.netWorth()),
 					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-					null, List.of(), List.of());
+					BigDecimal.ZERO, BigDecimal.ZERO, null, List.of(), List.of());
 			return new AttributionComputation(empty, Map.of());
 		}
 
@@ -135,6 +135,8 @@ public final class PortfolioAttributionCalculator {
 
 		BigDecimal netContribution = BigDecimal.ZERO;
 		BigDecimal incomeGain = BigDecimal.ZERO;
+		BigDecimal bought = BigDecimal.ZERO;
+		BigDecimal sold = BigDecimal.ZERO;
 
 		Map<Long, BigDecimal> instrumentBuys = new HashMap<>();
 		Map<Long, BigDecimal> instrumentSells = new HashMap<>();
@@ -181,12 +183,14 @@ public final class PortfolioAttributionCalculator {
 					}
 				}
 				case BUY -> {
+					bought = bought.add(amt);
 					if (instId != null) {
 						instrumentBuys.merge(instId, amt, BigDecimal::add);
 						positionBuys.merge(posKey, amt, BigDecimal::add);
 					}
 				}
 				case SELL -> {
+					sold = sold.add(amt);
 					if (instId != null) {
 						instrumentSells.merge(instId, amt, BigDecimal::add);
 						positionSells.merge(posKey, amt, BigDecimal::add);
@@ -354,6 +358,8 @@ public final class PortfolioAttributionCalculator {
 				krw(marketGain),
 				krw(incomeGain),
 				krw(investmentGain),
+				krw(bought),
+				krw(sold),
 				periodReturnRate,
 				holdingContributions,
 				accountContributions);

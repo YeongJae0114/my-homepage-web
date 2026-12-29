@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodChange;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.MarketNewsRssClient.StockNewsQuery;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
@@ -102,7 +103,8 @@ class ReportSectionsTest {
 						new ReportSection("rates", "금리", ReportGroup.MARKET, facts)), "내 계좌 이야기");
 
 		List<DiscordEmbedMessage> messages = BriefingMessages.of(7L, ReportType.WEEKLY, new SnapshotPayload(
-				LocalDate.of(2026, 12, 26), ReportDataSource.KIS_ONLY, Map.of(), new BigDecimal("1000000"), null,
+				LocalDate.of(2026, 12, 26), ReportDataSource.KIS_ONLY, Map.of(), new BigDecimal("1000000"),
+				new PeriodChange(LocalDate.of(2026, 12, 25), new BigDecimal("490000"), new BigDecimal("490000"), new BigDecimal("500000"), new BigDecimal("-10000")),
 				List.of(), List.of(), List.of()), content);
 
 		assertThat(messages).extracting(DiscordEmbedMessage::title).containsExactly(
@@ -112,7 +114,7 @@ class ReportSectionsTest {
 		assertThat(messages).extracting(DiscordEmbedMessage::marketResearch).containsExactly(true, true, true, true, false, false, false);
 		assertThat(messages.get(0).fields()).isEmpty();
 		assertThat(messages.get(4).description()).isEqualTo("내 계좌 이야기");
-		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000"));
+		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000\n전일 대비 투자로 번 돈 -₩10,000\n새로 넣거나 뺀 돈 +₩500,000"));
 		assertThat(messages.get(5).fields()).singleElement().satisfies(field -> {
 			assertThat(field.name()).isEqualTo("가상전자 · 주의");
 			assertThat(field.value()).isEqualTo("설명\n포인트: 확인할 점");

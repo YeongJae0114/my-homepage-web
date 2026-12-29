@@ -64,46 +64,51 @@ final class ReportSections {
 			if (!seen.add(holding.instrumentId()) || insight == null || insight.metrics() == null) {
 				continue;
 			}
-			CandleMetrics m = insight.metrics();
-			String currency = holding.tradingCurrency();
-			List<SectionFact> facts = new ArrayList<>();
-			add(facts, "현재가", price(m.latestClose(), currency));
-			add(facts, "등락", joined(labeled("1일", percent(m.return1dPct())), labeled("5일", percent(m.return5dPct())),
-					labeled("20일", percent(m.return20dPct())), labeled("60일", percent(m.return60dPct()))));
-			add(facts, "20일 평균 대비", percent(m.ma20DisparityPct()));
-			if (m.high60d() != null && m.low60d() != null) {
-				add(facts, "60일 가격 범위", price(m.low60d(), currency) + " ~ " + price(m.high60d(), currency));
-			}
-			add(facts, "60일 최고가 대비", percent(m.drawdownFromHigh60dPct()));
-			MarketComparison market = insight.marketComparison();
-			if (market != null) {
-				add(facts, "시장 대비 (" + market.benchmark() + ")",
-						joined(labeled("20일", points(market.excess20dPct())), labeled("60일", points(market.excess60dPct()))));
-			}
-			Valuation valuation = insight.valuation();
-			if (valuation != null) {
-				if (valuation.high52w() != null && valuation.low52w() != null) {
-					add(facts, "52주 가격 범위", price(valuation.low52w(), currency) + " ~ " + price(valuation.high52w(), currency));
-				}
-				add(facts, "52주 위치 (최저 0, 최고 100)", valuation.positionIn52wPct() == null
-						? null : valuation.positionIn52wPct().setScale(0, RoundingMode.HALF_UP).toPlainString());
-				add(facts, "이익 대비 주가 (PER)", times(valuation.per()));
-				add(facts, "자산 대비 주가 (PBR)", times(valuation.pbr()));
-			}
+			List<SectionFact> facts = stockFacts(insight, holding.tradingCurrency());
 			BigDecimal cost = sum(source, holding, Holding::costKrw);
 			add(facts, "내 수익률 구성", joined(labeled("주가", percent(PortfolioNumbers.share(sum(source, holding, Holding::priceEffect), cost))),
 					labeled("환율", percent(PortfolioNumbers.share(sum(source, holding, Holding::fxEffect), cost)))));
-			add(facts, "거래량", m.volumeRatio20d() == null ? null : "20일 평균의 " + m.volumeRatio20d().toPlainString() + "배");
-			if (insight.investorFlow() != null) {
-				var flow = insight.investorFlow();
-				add(facts, "순매수" + (flow.date() == null ? "" : " (" + flow.date() + ")"),
-						joined(labeled("외국인", signed(flow.foreignerNetBuy())), labeled("기관", signed(flow.institutionNetBuy())),
-								labeled("개인", signed(flow.individualNetBuy()))));
-			}
-			add(facts, "유의사항", insight.warnings() == null ? null : String.join(", ", insight.warnings()));
 			items.add(new SectionItem(holding.name(), facts));
 		}
 		return new ReportSection("numbers", "숫자 점검", ReportGroup.MINE, items);
+	}
+
+	/** Public figures of a stock, nothing about what the owner holds. metrics must not be null. */
+	static List<SectionFact> stockFacts(InstrumentInsightResponse insight, String currency) {
+		CandleMetrics m = insight.metrics();
+		List<SectionFact> facts = new ArrayList<>();
+		add(facts, "현재가", price(m.latestClose(), currency));
+		add(facts, "등락", joined(labeled("1일", percent(m.return1dPct())), labeled("5일", percent(m.return5dPct())),
+				labeled("20일", percent(m.return20dPct())), labeled("60일", percent(m.return60dPct()))));
+		add(facts, "20일 평균 대비", percent(m.ma20DisparityPct()));
+		if (m.high60d() != null && m.low60d() != null) {
+			add(facts, "60일 가격 범위", price(m.low60d(), currency) + " ~ " + price(m.high60d(), currency));
+		}
+		add(facts, "60일 최고가 대비", percent(m.drawdownFromHigh60dPct()));
+		MarketComparison market = insight.marketComparison();
+		if (market != null) {
+			add(facts, "시장 대비 (" + market.benchmark() + ")",
+					joined(labeled("20일", points(market.excess20dPct())), labeled("60일", points(market.excess60dPct()))));
+		}
+		Valuation valuation = insight.valuation();
+		if (valuation != null) {
+			if (valuation.high52w() != null && valuation.low52w() != null) {
+				add(facts, "52주 가격 범위", price(valuation.low52w(), currency) + " ~ " + price(valuation.high52w(), currency));
+			}
+			add(facts, "52주 위치 (최저 0, 최고 100)", valuation.positionIn52wPct() == null
+					? null : valuation.positionIn52wPct().setScale(0, RoundingMode.HALF_UP).toPlainString());
+			add(facts, "이익 대비 주가 (PER)", times(valuation.per()));
+			add(facts, "자산 대비 주가 (PBR)", times(valuation.pbr()));
+		}
+		add(facts, "거래량", m.volumeRatio20d() == null ? null : "20일 평균의 " + m.volumeRatio20d().toPlainString() + "배");
+		if (insight.investorFlow() != null) {
+			var flow = insight.investorFlow();
+			add(facts, "순매수" + (flow.date() == null ? "" : " (" + flow.date() + ")"),
+					joined(labeled("외국인", signed(flow.foreignerNetBuy())), labeled("기관", signed(flow.institutionNetBuy())),
+							labeled("개인", signed(flow.individualNetBuy()))));
+		}
+		add(facts, "유의사항", insight.warnings() == null ? null : String.join(", ", insight.warnings()));
+		return facts;
 	}
 
 	/** Totals a stock over every account that holds it; null when an account has no figure, as for won-traded stocks. */

@@ -49,6 +49,8 @@ public final class DashboardDtos {
 			BigDecimal marketGain,
 			BigDecimal incomeGain,
 			BigDecimal investmentGain,
+			BigDecimal boughtAmount,
+			BigDecimal soldAmount,
 			BigDecimal returnRate,
 			List<HoldingContribution> holdings,
 			List<AccountContribution> accounts

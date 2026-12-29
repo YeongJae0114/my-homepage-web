@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodChange;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.EmbedField;
@@ -17,6 +18,7 @@ import com.myhome.backend.domain.portfolio.dto.AiReportDtos.WatchlistSignal;
 import com.myhome.backend.domain.portfolio.entity.AiReport.ReportType;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.service.AiReportServiceImpl.SnapshotPayload;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -107,14 +109,25 @@ final class BriefingMessages {
 		boolean marketBriefing = report.type() == ReportType.MORNING_BRIEF || report.type() == ReportType.DAILY_BRIEF;
 		if (!marketBriefing && snapshot.netWorthKrw() != null) {
 			NumberFormat format = NumberFormat.getInstance(Locale.KOREA);
-			String change = snapshot.dayNetWorthChange() == null ? "" : " (전일 대비 %s₩%s)".formatted(
-					snapshot.dayNetWorthChange().signum() > 0 ? "+" : "", format.format(snapshot.dayNetWorthChange()));
-			add(fields, "💰 내 현재 순자산", "₩" + format.format(snapshot.netWorthKrw()) + change);
+			String text = "₩" + format.format(snapshot.netWorthKrw());
+			PeriodChange day = snapshot.dayChange();
+			if (day != null) {
+				// Money put in or taken out is not a gain, so it never shares a figure with one.
+				text += "\n전일 대비 투자로 번 돈 " + signed(format, day.investmentGain());
+				if (day.netContribution().signum() != 0) {
+					text += "\n새로 넣거나 뺀 돈 " + signed(format, day.netContribution());
+				}
+			}
+			add(fields, "💰 내 현재 순자산", text);
 		}
 		add(fields, "🔗 시장 주목주와 내 계좌", bullets(content.marketSpotlights().stream()
 				.filter(item -> item != null && StringUtils.hasText(item.relationToMe()))
 				.map(item -> item.name() + ": " + item.relationToMe()).toList()));
 		return new Body(content.mySummary(), fields);
+	}
+
+	private static String signed(NumberFormat format, BigDecimal value) {
+		return (value.signum() > 0 ? "+" : value.signum() < 0 ? "-" : "") + "₩" + format.format(value.abs());
 	}
 
 	private static Body direction(StructuredReportContent content, boolean bearish) {

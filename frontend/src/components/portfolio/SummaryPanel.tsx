@@ -242,6 +242,14 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
   const empty = data.accounts.length === 0;
   const { summary, performance, attribution } = data;
   const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
+  // Only what the investments earned. Money put in, taken out or traded is listed apart and never added to it.
+  const periodGain = attribution?.investmentGain ?? summary.dayChange?.investmentGain ?? null;
+  const flow = attribution?.netContribution ?? 0;
+  const moneyMoves = [
+    { label: flow < 0 ? "뺀 돈" : "새로 넣은 돈", amount: Math.abs(flow) },
+    { label: "산 금액", amount: attribution?.boughtAmount ?? 0 },
+    { label: "판 금액", amount: attribution?.soldAmount ?? 0 },
+  ].filter((move) => move.amount > 0);
   const canSyncMarket = data.integrations.kis.configured || data.integrations.kexim.configured;
   const latestBrief = recentReports?.find((r) => r.status === "READY" && r.headline);
 
@@ -380,9 +388,9 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
             <div className="relative mt-3 flex flex-wrap gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-                <span className="text-zinc-400">{periodLabel}</span>
-                <span className={cn("font-mono font-medium tabular-nums", profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null))}>
-                  {attribution ? changeMoney(attribution.netWorthChange) : summary.dayChange ? changeMoney(summary.dayChange.netWorthChange) : "대기"}
+                <span className="text-zinc-400">{periodLabel} 번 돈</span>
+                <span className={cn("font-mono font-medium tabular-nums", profitClassName(periodGain))}>
+                  {periodGain == null ? "대기" : changeMoney(periodGain)}
                 </span>
                 {attribution?.returnRate != null ? (
                   <span
@@ -392,8 +400,14 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                   </span>
                 ) : null}
               </span>
+              {moneyMoves.map((move) => (
+                <span key={move.label} className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                  <span className="text-zinc-400">{move.label}</span>
+                  <span className="font-mono font-medium tabular-nums text-zinc-100">{money(move.amount)}</span>
+                </span>
+              ))}
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-                <span className="text-zinc-400">누적</span>
+                <span className="text-zinc-400">누적 평가손익</span>
                 <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
                   {changeMoney(performance.unrealizedProfit)}
                 </span>
@@ -512,16 +526,17 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               <MetricCard label="현재 추정 순자산" value={money(summary.netWorth)} detail="총자산에서 부채를 뺀 금액" />
               <MetricCard label="총자산" value={money(summary.totalAssets)} detail={`부채 ${money(summary.totalLiabilities)}`} />
               <MetricCard
-                label={`${periodLabel} 순자산 변동`}
-                value={attribution ? changeMoney(attribution.netWorthChange) : changeMoney(summary.dayChange?.netWorthChange)}
+                label={`${periodLabel} 투자로 번 돈`}
+                value={changeMoney(periodGain)}
                 detail={
                   attribution
-                    ? attribution.clampedToTrackingStart
-                      ? `기록 시작 ${attribution.baseDate.slice(5)}~ · 투자손익 ${changeMoney(attribution.investmentGain)}`
-                      : `${attribution.baseDate} 대비 · 투자손익 ${changeMoney(attribution.investmentGain)}`
+                    ? [
+                        attribution.clampedToTrackingStart ? `기록 시작 ${attribution.baseDate.slice(5)}~` : `${attribution.baseDate} 대비`,
+                        ...moneyMoves.map((move) => `${move.label} ${money(move.amount)}`),
+                      ].join(" · ")
                     : "이전 날짜 기록이 쌓이면 표시"
                 }
-                valueClassName={profitClassName(attribution?.netWorthChange ?? summary.dayChange?.netWorthChange ?? null)}
+                valueClassName={profitClassName(periodGain)}
               />
               <MetricCard
                 label="매입 평단 대비 누적 평가손익"

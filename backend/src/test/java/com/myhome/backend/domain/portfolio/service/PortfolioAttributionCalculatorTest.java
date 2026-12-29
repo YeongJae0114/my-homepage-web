@@ -129,6 +129,9 @@ class PortfolioAttributionCalculatorTest {
 		assertThat(attr.netContribution()).isEqualByComparingTo("500000");
 		assertThat(attr.incomeGain()).isEqualByComparingTo("15000");
 		assertThat(attr.marketGain()).isEqualByComparingTo("150000");
+		assertThat(attr.investmentGain()).as("neither the deposit nor the buy is a gain").isEqualByComparingTo("165000");
+		assertThat(attr.boughtAmount()).isEqualByComparingTo("500000");
+		assertThat(attr.soldAmount()).isEqualByComparingTo("0");
 		// Identity check: netWorthChange == netContribution + marketGain + incomeGain
 		assertThat(attr.netContribution().add(attr.marketGain()).add(attr.incomeGain()))
 				.isEqualByComparingTo(attr.netWorthChange());
