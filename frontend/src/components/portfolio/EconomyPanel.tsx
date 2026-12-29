@@ -1,5 +1,6 @@
 import { usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { portfolioApi, type EconomyIndicator } from "../../services/portfolioApi";
+import { QuestionMark } from "./FactRows";
 import { FormMessage, Panel } from "./fields";
 import { AI_NOTE } from "./StockJudgementSection";
 
@@ -29,20 +30,20 @@ export function EconomyPanel() {
   const comments = new Map(comment.data?.comments.map((item) => [item.label, item.comment]));
 
   return (
-    <Panel title="미국 경제 지표" description="금리·물가·고용입니다. 주식 시장 전체에 영향을 주는 숫자입니다.">
+    <Panel title="미국 경제 지표" description="금리 · 물가 · 고용">
       <FormMessage error={error} />
       {!data && loading ? <div className="h-40 animate-pulse rounded-xl bg-white/[0.04]" /> : null}
       {data ? (
         <div className="grid gap-4">
           <div className="rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] p-3.5" aria-live="polite">
-            <h3 className="text-xs font-semibold text-emerald-200">주식 시장에 부담일까, 도움일까? (AI 분석)</h3>
+            <h3 className="text-xs font-semibold text-emerald-200">AI 분석</h3>
             {comment.data ? (
               <>
                 <p className="mt-1.5 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{comment.data.summary}</p>
                 <p className="mt-1.5 text-[11px] text-zinc-400">{AI_NOTE}</p>
               </>
             ) : comment.loading ? (
-              <p className="mt-1.5 text-sm text-zinc-400">AI가 숫자를 분석하는 중…</p>
+              <p className="mt-1.5 text-sm text-zinc-400">분석 중…</p>
             ) : (
               <p className="mt-1.5 text-sm text-zinc-400">
                 {comment.error}{" "}
@@ -55,8 +56,16 @@ export function EconomyPanel() {
           <dl className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {data.indicators.map((item) => (
               <div key={item.name} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
-                <dt className="text-xs text-zinc-400">{item.name}</dt>
-                <dd className="mt-1">
+                <dt className="text-xs text-zinc-400">
+                  <details className="group">
+                    <summary className="flex min-h-9 cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
+                      {item.name}
+                      <QuestionMark />
+                    </summary>
+                    <p className="pb-1.5 leading-relaxed text-zinc-300">{item.meaning}</p>
+                  </details>
+                </dt>
+                <dd>
                   {item.value == null ? (
                     <p className="text-xs text-amber-200">불러오지 못했습니다</p>
                   ) : (
@@ -65,12 +74,6 @@ export function EconomyPanel() {
                       <span className="text-xs text-zinc-400">{context(item)}</span>
                     </p>
                   )}
-                  <details className="group mt-1 text-xs text-zinc-400">
-                    <summary className="flex min-h-9 cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
-                      무슨 뜻인가요? <span aria-hidden="true" className="ml-1 transition group-open:rotate-180">▾</span>
-                    </summary>
-                    <p className="pb-1 leading-relaxed text-zinc-300">{item.meaning}</p>
-                  </details>
                   {comments.get(item.name) ? (
                     <p className="mt-2 border-t border-white/[0.06] pt-2 text-[13px] leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">
                       💬 {comments.get(item.name)}

@@ -5,7 +5,7 @@ import { cn } from "../../utils/cn";
 import { FactRows } from "./FactRows";
 import { ActionButton, FormMessage } from "./fields";
 
-export const AI_NOTE = "AI가 이 숫자들만 보고 쓴 의견입니다. 틀릴 수 있고, 사거나 팔라는 뜻이 아닙니다.";
+export const AI_NOTE = "AI 의견, 틀릴 수 있음";
 
 const LEVEL_COLORS: Record<string, string> = {
   "싼 편": "border-emerald-300/40 text-emerald-200",
@@ -53,10 +53,10 @@ export function StockJudgementSection({ instrumentId, facts }: { instrumentId: n
     <>
       <section className="rounded-lg border border-white/10 p-4" aria-live="polite">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-medium text-zinc-100">지금 가격, 적절할까요?</h3>
+          <h3 className="text-sm font-medium text-zinc-100">가격 판단</h3>
           {data ? null : (
             <ActionButton disabled={loading} onClick={() => void load()}>
-              {loading ? "AI가 분석하는 중…" : "AI 분석 보기"}
+              {loading ? "분석 중…" : "AI 분석"}
             </ActionButton>
           )}
         </div>
@@ -76,16 +76,14 @@ export function StockJudgementSection({ instrumentId, facts }: { instrumentId: n
             ) : null}
             <p className="text-[11px] leading-relaxed text-zinc-400">
               {new Date(data.writtenAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}{" "}
-              숫자 기준. 업종 평균과 이익 성장률은 아직 없어서 빠져 있습니다. {AI_NOTE}
+              기준 · 업종 평균·이익 성장률 미반영 · {AI_NOTE}
             </p>
           </div>
         ) : null}
       </section>
       {facts.length > 0 ? (
         <section className="rounded-lg border border-white/10 p-4">
-          <h3 className="mb-1 text-sm font-medium text-zinc-100">
-            숫자와 뜻 <span className="text-xs font-normal text-zinc-400">누르면 뜻이 펼쳐집니다</span>
-          </h3>
+          <h3 className="mb-1 text-sm font-medium text-zinc-100">지표</h3>
           <FactRows facts={[...facts, ...(data?.longRun ?? [])]} />
         </section>
       ) : null}

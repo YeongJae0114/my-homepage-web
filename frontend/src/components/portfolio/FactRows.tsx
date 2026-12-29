@@ -2,25 +2,37 @@ import type { ReportFact } from "../../services/portfolioApi";
 
 /** Fixed explanations, matched by how the label starts because some labels carry a date or an index name. */
 const MEANINGS: [string, string][] = [
-  ["현재가", "가장 최근에 거래된 가격입니다."],
-  ["등락", "1일, 5일, 20일, 60일 전 가격보다 얼마나 오르내렸는지입니다. 날짜는 주식 시장이 열린 날만 셉니다."],
-  ["20일 평균 대비", "최근 20거래일(약 한 달) 평균 가격과 지금 가격의 차이입니다. 크게 플러스면 짧은 기간에 많이 오른 것이고, 크게 마이너스면 많이 내린 것입니다."],
-  ["60일 가격 범위", "최근 60거래일(약 석 달) 동안 가장 쌌던 가격과 가장 비쌌던 가격입니다."],
-  ["60일 최고가 대비", "최근 석 달 중 가장 비쌌던 가격에서 얼마나 내려왔는지입니다. 0%에 가까우면 최고가 근처입니다."],
-  ["시장 대비", "같은 기간에 시장 전체보다 몇 %p 더 올랐는지입니다. 플러스면 시장보다 잘한 것입니다."],
-  ["52주 가격 범위", "최근 1년 동안 가장 쌌던 가격과 가장 비쌌던 가격입니다."],
-  ["52주 위치", "최근 1년 최저가를 0, 최고가를 100으로 봤을 때 지금 위치입니다. 높다고 꼭 비싼 것은 아닙니다."],
-  ["이익 대비 주가", "주가가 회사가 1년에 버는 이익(1주 기준)의 몇 배인지입니다. 20배면 지금 이익으로 20년 치라는 뜻입니다. 빨리 크는 회사는 높은 편이라 같은 업종끼리 비교합니다."],
-  ["자산 대비 주가", "주가가 회사 순자산(가진 것에서 빚을 뺀 것, 1주 기준)의 몇 배인지입니다. 공장이 많은 회사는 낮고, 기술 회사는 높은 편입니다."],
-  ["거래량", "오늘 사고판 양이 최근 20거래일 평균의 몇 배인지입니다. 평소보다 많으면 관심이 몰렸다는 뜻이며, 오르는 쪽인지 내리는 쪽인지는 등락과 함께 봐야 합니다."],
-  ["순매수", "그날 산 양에서 판 양을 뺀 것입니다. 플러스면 더 많이 샀고, 마이너스면 더 많이 팔았습니다."],
-  ["유의사항", "거래소나 증권사가 조심하라고 표시한 내용입니다."],
-  ["장기 가격 위치", "그 기간의 최저가를 0, 최고가를 100으로 봤을 때 지금 위치입니다."],
-  ["장기 등락", "그 기간이 시작될 때 샀다면 지금 몇 % 오르거나 내렸는지입니다. 배당은 빼고 계산합니다."],
-  ["1년 최대 하락폭", "최근 1년 안에서 가장 비쌀 때 사서 가장 쌀 때까지 들고 있었다면 본 손실입니다. 클수록 버티기 힘든 주식입니다."],
-  ["하루 평균 움직임", "하루에 보통 몇 % 오르거나 내리는지입니다. 시장보다 크면 그만큼 출렁임이 큽니다."],
-  ["내 수익률 구성", "내 수익률 중 주가가 올라서 번 부분과 환율이 변해서 번 부분입니다."],
+  ["현재가", "마지막 거래 가격"],
+  ["등락", "1·5·20·60거래일 전 가격과 비교"],
+  ["20일 평균 대비", "최근 한 달 평균 가격과의 차이. 크게 +면 단기 급등, 크게 -면 단기 급락"],
+  ["60일 가격 범위", "최근 석 달 최저가 ~ 최고가"],
+  ["60일 최고가 대비", "석 달 최고가에서 내려온 정도. 0%에 가까우면 최고가 근처"],
+  ["시장 대비", "같은 기간 지수보다 더 오른 정도. +면 시장보다 잘함"],
+  ["52주 가격 범위", "최근 1년 최저가 ~ 최고가"],
+  ["52주 위치", "1년 최저가 0, 최고가 100일 때 지금 위치"],
+  ["이익 대비 주가", "주가 ÷ 1주당 1년 이익. 20배 = 지금 이익으로 20년 치. 같은 업종끼리 비교"],
+  ["자산 대비 주가", "주가 ÷ 1주당 순자산(자산 - 빚). 공장 많은 회사는 낮고 기술 회사는 높은 편"],
+  ["거래량", "오늘 거래량 ÷ 20일 평균. 크면 관심이 몰린 것. 방향은 등락과 함께"],
+  ["순매수", "산 양 - 판 양. +면 더 많이 삼"],
+  ["유의사항", "거래소·증권사의 주의 표시"],
+  ["장기 가격 위치", "그 기간 최저가 0, 최고가 100일 때 지금 위치"],
+  ["장기 등락", "그 기간 처음에 샀을 때의 수익률. 배당 제외"],
+  ["1년 최대 하락폭", "1년 안에서 고점에 사서 저점까지 들고 있었을 때의 손실"],
+  ["하루 평균 움직임", "하루에 보통 오르내리는 폭. 지수보다 크면 그만큼 출렁임"],
+  ["내 수익률 구성", "수익률 중 주가로 번 부분과 환율로 번 부분"],
 ];
+
+/** Marks a word that opens its meaning. Goes inside the summary of a details element with the class "group". */
+export function QuestionMark() {
+  return (
+    <span
+      aria-hidden="true"
+      className="ml-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/20 align-middle text-[10px] leading-none text-zinc-400 transition group-open:border-emerald-300/50 group-open:text-emerald-200"
+    >
+      ?
+    </span>
+  );
+}
 
 /** Figures as rows. A row with a known term opens to say what the term means. */
 export function FactRows({ facts }: { facts: ReportFact[] }) {
@@ -32,7 +44,7 @@ export function FactRows({ facts }: { facts: ReportFact[] }) {
           <>
             <span className="min-w-0 text-zinc-400 [overflow-wrap:anywhere]">
               {label}
-              {meaning ? <span aria-hidden="true" className="ml-1 inline-block text-zinc-500 transition group-open:rotate-180">▾</span> : null}
+              {meaning ? <QuestionMark /> : null}
             </span>
             <span className="max-w-[60%] shrink-0 break-keep text-right tabular-nums text-zinc-100">{value}</span>
           </>
