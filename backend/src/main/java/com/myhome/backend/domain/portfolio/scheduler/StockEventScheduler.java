@@ -21,7 +21,7 @@ public class StockEventScheduler {
 	private final StockEventNotifier notifier;
 	private final RateDecisionNotifier rateDecisionNotifier;
 
-	/** Every ten minutes, starting at :05 so that filings held overnight go out at 07:05 KST. */
+	/** Every ten minutes, starting at :05 so that filings held overnight go out at 07:05 KST (09:35 on weekends). */
 	@Scheduled(cron = "${portfolio.schedule.stock-filings:0 5/10 * * * *}", zone = "Asia/Seoul")
 	public void checkFilings() {
 		collector.refreshNewStocks();
@@ -51,15 +51,26 @@ public class StockEventScheduler {
 		collector.refreshAll();
 	}
 
-	/** The repeats only matter if Discord was down. */
-	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-9 * * *}", zone = "Asia/Seoul")
+	/** 07:30, and 09:30 on weekends when the quiet hours last longer. The repeats only matter if Discord was down. */
+	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-10 * * *}", zone = "Asia/Seoul")
 	public void sendDigest() {
 		notifier.sendDigest();
 	}
 
-	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-9 * * *}", zone = "Asia/Seoul")
+	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-10 * * *}", zone = "Asia/Seoul")
+	public void announceRateDecision() {
+		rateDecisionNotifier.remind(7);
+	}
+
+	/** Before the US market opens. The repeats only matter if Discord was down. */
+	@Scheduled(cron = "${portfolio.schedule.tonight:0 0 21-23 * * *}", zone = "Asia/Seoul")
+	public void sendTonight() {
+		notifier.sendTonight();
+	}
+
+	@Scheduled(cron = "${portfolio.schedule.tonight:0 0 21-23 * * *}", zone = "Asia/Seoul")
 	public void remindRateDecision() {
-		rateDecisionNotifier.remind();
+		rateDecisionNotifier.remind(1);
 	}
 
 	/** Sectors rarely change, and finding them takes many calls. */

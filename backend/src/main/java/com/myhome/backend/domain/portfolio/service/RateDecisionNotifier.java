@@ -19,7 +19,7 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-/** Tells the owner a week and a day before the Fed announces its rate. */
+/** Tells the owner when the Fed is about to announce its rate. */
 @Service
 public class RateDecisionNotifier {
 
@@ -46,8 +46,8 @@ public class RateDecisionNotifier {
 		this.clock = clock;
 	}
 
-	/** Safe to call again the same morning: what was sent is not sent twice. */
-	public void remind() {
+	/** Sends only when the decision is that many days away in Seoul, and never the same message twice. */
+	public void remind(int daysBefore) {
 		if (!discordSender.isConfigured() || discordSender.isQuietNow()) {
 			return;
 		}
@@ -59,10 +59,10 @@ public class RateDecisionNotifier {
 		// 14:00 in New York is 03:00 or 04:00 the next day in Seoul.
 		ZonedDateTime decision = next.atZone(StockEventCollector.SEOUL);
 		long days = ChronoUnit.DAYS.between(LocalDate.ofInstant(now, StockEventCollector.SEOUL), decision.toLocalDate());
-		if (days != 1 && days != 7) {
+		if (days != daysBefore) {
 			return;
 		}
-		String title = "🏦 %s 새벽 %d시 미국 금리 결정 (%d/%d)".formatted(days == 1 ? "내일" : "7일 뒤", decision.getHour(),
+		String title = "🏦 %s 새벽 %d시 미국 금리 결정 (%d/%d)".formatted(days == 1 ? "내일" : days + "일 뒤", decision.getHour(),
 				decision.getMonthValue(), decision.getDayOfMonth());
 		if (logRepository.existsByTitleAndStatusAndSentAtAfter(title, DeliveryStatus.SENT, now.minus(Duration.ofDays(2)))) {
 			return;

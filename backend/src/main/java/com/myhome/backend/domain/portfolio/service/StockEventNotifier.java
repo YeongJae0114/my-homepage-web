@@ -53,6 +53,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class StockEventNotifier {
 
 	private static final BigDecimal SHARP_MOVE_PCT = BigDecimal.valueOf(5);
+	/** A held stock that moves this much wakes the owner. */
+	private static final BigDecimal NIGHT_MOVE_PCT = BigDecimal.valueOf(10);
 	private static final int ASK_OWNER_AFTER_DAYS = 7;
 	private static final int MAX_FIELD = 1000;
 	private static final String SUMMARY_INSTRUCTION = """
@@ -256,6 +258,39 @@ public class StockEventNotifier {
 		profileRepository.saveAll(failing);
 	}
 
+	/** In the evening, before the US market opens: what the US stocks have on tonight. */
+	public void sendTonight() {
+		if (!discordSender.isConfigured() || discordSender.isQuietNow()) {
+			return;
+		}
+		Instant now = clock.instant();
+		LocalDate today = LocalDate.ofInstant(now, StockEventCollector.NEW_YORK);
+		String title = "🌙 오늘 밤 미국 일정 (%d/%d)".formatted(today.getMonthValue(), today.getDayOfMonth());
+		if (alreadySent(title, now)) {
+			return;
+		}
+		Map<Long, Tracked> tracked = trackedStocks.load();
+		Map<Long, StockProfile> profiles = profiles(tracked);
+		List<String> lines = new ArrayList<>();
+		for (StockEvent event : eventRepository.findByInstrumentIdInOrderByIdAsc(tracked.keySet())) {
+			StockProfile profile = profiles.get(event.getInstrumentId());
+			Instrument instrument = tracked.get(event.getInstrumentId()).instrument();
+			if (profile != null && profile.isAlertsEnabled() && !event.isMuted() && instrument.getMarket() != Market.KRX
+					&& today.equals(event.getDateFrom()) && event.getStatus() != Status.DONE && event.getStatus() != Status.OVERDUE) {
+				lines.add(instrument.getName() + " · " + event.getTitle() + " [" + StockEventCollector.describe(event) + "]" + checklist(event));
+			}
+		}
+		if (!lines.isEmpty()) {
+			discordSender.send(new DiscordEmbedMessage(EventType.STOCK_SCHEDULE, null, null, title, null,
+					DiscordNotificationSender.COLOR_REPORT_EMERALD,
+					split(lines).stream().map(value -> new EmbedField("내 종목", value, false)).toList()), false);
+		}
+	}
+
+	private boolean alreadySent(String title, Instant now) {
+		return logRepository.existsByTitleAndStatusAndSentAtAfter(title, DeliveryStatus.SENT, now.minus(Duration.ofHours(12)));
+	}
+
 	private static String upcoming(long days, StockProfile profile) {
 		if (days == 0) {
 			return "📅 오늘";
@@ -291,22 +326,49 @@ public class StockEventNotifier {
 		}
 	}
 
+	/** During the quiet hours the price alerts wait for the morning, but not a very large move of a held stock. Once a night. */
+	private void announceNightMoves(List<QuotedInstrument> quotes, Map<Long, Tracked> tracked, Instant now) {
+		Map<Long, StockProfile> profiles = profiles(tracked);
+		for (QuotedInstrument quote : quotes) {
+			Tracked stock = tracked.get(quote.instrument().getId());
+			StockProfile profile = profiles.get(quote.instrument().getId());
+			if (stock == null || !stock.held() || (profile != null && !profile.isAlertsEnabled())
+					|| quote.dailyChangePct().abs().compareTo(NIGHT_MOVE_PCT) < 0) {
+				continue;
+			}
+			boolean up = quote.dailyChangePct().signum() > 0;
+			String title = "🚨 %s 하루 10%% 이상 %s".formatted(stock.instrument().getName(), up ? "상승" : "하락");
+			if (!alreadySent(title, now)) {
+				discordSender.send(new DiscordEmbedMessage(EventType.STOCK_MOVE, null, null, title, null,
+						up ? DiscordNotificationSender.COLOR_GAIN_RED : DiscordNotificationSender.COLOR_LOSS_BLUE,
+						List.of(new EmbedField(stock.label(), "지금 **%s%s%%** · 가격 %s %s".formatted(up ? "+" : "",
+								quote.dailyChangePct().setScale(2, RoundingMode.HALF_UP), quote.price().stripTrailingZeros().toPlainString(),
+								stock.instrument().getTradingCurrency()), false))), true);
+			}
+		}
+	}
+
 	/** A stock that moves a lot with no known event or filing behind it. Once per stock and trading day. */
 	public void checkSharpMoves(List<QuotedInstrument> quotes) {
 		if (!discordSender.isConfigured()) {
 			return;
 		}
 		List<QuotedInstrument> sharp = quotes.stream()
-				.filter(quote -> quote.instrument().getInstrumentType() == InstrumentType.STOCK
-						&& quote.dailyChangePct() != null && quote.dailyChangePct().abs().compareTo(SHARP_MOVE_PCT) >= 0)
+				.filter(quote -> quote.dailyChangePct() != null && quote.dailyChangePct().abs().compareTo(SHARP_MOVE_PCT) >= 0)
 				.toList();
 		if (sharp.isEmpty()) {
 			return;
 		}
 		Instant now = clock.instant();
 		Map<Long, Tracked> tracked = trackedStocks.load();
+		if (discordSender.isQuietNow()) {
+			announceNightMoves(sharp, tracked, now);
+		}
 		for (QuotedInstrument quote : sharp) {
 			Instrument instrument = quote.instrument();
+			if (instrument.getInstrumentType() != InstrumentType.STOCK) {
+				continue;
+			}
 			Tracked stock = tracked.get(instrument.getId());
 			boolean domestic = instrument.getMarket() == Market.KRX;
 			LocalDate day = LocalDate.ofInstant(now, domestic ? StockEventCollector.SEOUL : StockEventCollector.NEW_YORK);

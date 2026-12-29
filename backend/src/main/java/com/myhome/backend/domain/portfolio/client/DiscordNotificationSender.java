@@ -6,6 +6,7 @@ import com.myhome.backend.domain.portfolio.entity.NotificationLog.Channel;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.DeliveryStatus;
 import com.myhome.backend.domain.portfolio.entity.NotificationLog.EventType;
 import com.myhome.backend.domain.portfolio.repository.NotificationLogRepository;
+import com.myhome.backend.domain.portfolio.service.PortfolioMarketCalendar;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -34,7 +35,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 /**
  * Sends mobile push notifications via Discord Webhook Embeds.
- * Enforces Discord character limits, quiet hours (22:00-07:00 KST unless bypassed),
+ * Enforces Discord character limits, quiet hours (00:00-07:00 KST, to 09:30 on weekends, unless bypassed),
  * redacts webhook tokens from errors, and logs every delivery attempt independently.
  */
 @Slf4j
@@ -48,8 +49,9 @@ public class DiscordNotificationSender {
 	public static final int COLOR_MORNING_CYAN = 0x22D3EE;
 
 	private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
-	private static final LocalTime QUIET_START = LocalTime.of(22, 0);
+	/** From midnight, so that the US open (22:30 or 23:30 in Seoul) still gets through. */
 	private static final LocalTime QUIET_END = LocalTime.of(7, 0);
+	private static final LocalTime QUIET_END_WEEKEND = LocalTime.of(9, 30);
 	private static final int MAX_TITLE = 256;
 	private static final int MAX_DESCRIPTION = 3800;
 	private static final int MAX_FIELD_NAME = 256;
@@ -106,8 +108,8 @@ public class DiscordNotificationSender {
 			return saveLog(message, DeliveryStatus.SUPPRESSED, "Discord Webhook 미설정", now);
 		}
 		if (!bypassQuietHours && isQuietNow()) {
-			integrationStatus.record(IntegrationStatus.DISCORD, true, "방해금지 시간(22:00~07:00) 발송 보류");
-			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간(22:00~07:00 KST) 억제", now);
+			integrationStatus.record(IntegrationStatus.DISCORD, true, "방해금지 시간 발송 보류");
+			return saveLog(message, DeliveryStatus.SUPPRESSED, "방해금지 시간 억제", now);
 		}
 
 		try {
@@ -223,8 +225,8 @@ public class DiscordNotificationSender {
 	}
 
 	static boolean isQuietHours(Instant instant) {
-		LocalTime time = ZonedDateTime.ofInstant(instant, SEOUL_ZONE).toLocalTime();
-		return !time.isBefore(QUIET_START) || time.isBefore(QUIET_END);
+		ZonedDateTime seoul = ZonedDateTime.ofInstant(instant, SEOUL_ZONE);
+		return seoul.toLocalTime().isBefore(PortfolioMarketCalendar.isWeekend(seoul.toLocalDate()) ? QUIET_END_WEEKEND : QUIET_END);
 	}
 
 	static String redactWebhook(String text) {

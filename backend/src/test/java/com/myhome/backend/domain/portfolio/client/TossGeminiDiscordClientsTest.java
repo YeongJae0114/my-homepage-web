@@ -281,8 +281,8 @@ class TossGeminiDiscordClientsTest {
 
 	@Test
 	void discordSuppressesQuietHoursUnlessBypassedAndRedactsWebhookUrls() {
-		// 23:30 KST = quiet hours
-		Clock quietNightKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T23:30:00+09:00").toInstant(), ZoneOffset.UTC);
+		// 00:30 KST = quiet hours
+		Clock quietNightKst = Clock.fixed(ZonedDateTime.parse("2026-12-16T00:30:00+09:00").toInstant(), ZoneOffset.UTC);
 		RestClient.Builder builder = RestClient.builder();
 		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
 		// Only the bypassed TEST send should reach Discord
@@ -306,6 +306,15 @@ class TossGeminiDiscordClientsTest {
 		assertThat(DiscordNotificationSender.redactWebhook("POST https://discord.com/api/webhooks/999/top-secret failed"))
 				.doesNotContain("top-secret");
 		server.verify();
+	}
+
+	@Test
+	void quietHoursStartAtMidnightAndLastLongerOnWeekends() {
+		// 1 January 2027 is a Friday.
+		List<String> times = List.of("2026-12-31T23:59", "2027-01-01T00:00", "2027-01-01T06:59", "2027-01-01T07:00",
+				"2027-01-02T09:29", "2027-01-02T09:30", "2027-01-03T07:05", "2027-01-04T07:05");
+		assertThat(times).filteredOn(time -> DiscordNotificationSender.isQuietHours(ZonedDateTime.parse(time + ":00+09:00").toInstant()))
+				.containsExactly("2027-01-01T00:00", "2027-01-01T06:59", "2027-01-02T09:29", "2027-01-03T07:05");
 	}
 
 	@Test

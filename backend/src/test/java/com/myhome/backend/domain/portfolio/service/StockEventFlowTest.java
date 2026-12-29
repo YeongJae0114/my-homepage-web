@@ -45,6 +45,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -118,8 +119,7 @@ class StockEventFlowTest {
 	}
 
 	private boolean quiet() {
-		int hour = now.atZone(ZoneId.of("Asia/Seoul")).getHour();
-		return hour >= 22 || hour < 7;
+		return now.atZone(ZoneId.of("Asia/Seoul")).getHour() < 7;
 	}
 
 	private StockEvent earnings() {
@@ -190,6 +190,19 @@ class StockEventFlowTest {
 			assertThat(field.name()).isEqualTo("📅 내일");
 			assertThat(field.value()).contains("Investor and Financial Analyst Q&A");
 		});
+
+		// 21:00 in Seoul on 5 and 6 January.
+		now = Instant.parse("2027-01-05T12:00:00Z");
+		notifier.sendTonight();
+		assertThat(sent).as("nothing on that night").hasSize(1);
+		now = Instant.parse("2027-01-06T12:00:00Z");
+		notifier.sendTonight();
+		assertThat(sent).hasSize(2);
+		assertThat(sent.get(1).title()).isEqualTo("🌙 오늘 밤 미국 일정 (1/6)");
+		assertThat(sent.get(1).fields().get(0).value()).contains("엔비디아 · Investor and Financial Analyst Q&A").doesNotContain("4th Quarter");
+		remember(sent.get(1).title());
+		notifier.sendTonight();
+		assertThat(sent).as("once a night").hasSize(2);
 
 		// A source that is down for a day must not turn the confirmed date back into an estimate.
 		doThrow(new IllegalStateException("회사 일정 중단")).when(calendar).companyEvents("NVDA");
@@ -294,6 +307,35 @@ class StockEventFlowTest {
 		doThrow(new IllegalStateException("DART: 등록되지 않은 키입니다.")).when(dart).fetchFilings(anyString(), any(), isNull());
 		collector.pollDomesticFilings();
 		assertThat(profiles.findById(company.getId()).orElseThrow().getFilingsError()).isEqualTo("DART: 등록되지 않은 키입니다.");
+	}
+
+	@Test
+	void wakesTheOwnerOnlyForAVeryLargeMoveOfAHeldStock() {
+		TrackedStocks held = mock(TrackedStocks.class);
+		when(held.load()).thenReturn(Map.of(nvidia.getId(), new TrackedStocks.Tracked(nvidia, BigDecimal.TEN)));
+		StockEventNotifier night = new StockEventNotifier(held, events, filings, profiles, logs, discord, sec, dart, gemini, news,
+				mock(DashboardService.class), Clock.systemUTC());
+		// 03:00 in Seoul.
+		now = Instant.parse("2026-12-29T18:00:00Z");
+		night.checkSharpMoves(List.of(new QuotedInstrument(nvidia, new BigDecimal("130"), new BigDecimal("-9.99"))));
+		assertThat(sent).isEmpty();
+		List<QuotedInstrument> crash = List.of(new QuotedInstrument(nvidia, new BigDecimal("120.50"), new BigDecimal("-10.4")));
+		notifier.checkSharpMoves(crash);
+		assertThat(sent).as("only watched").isEmpty();
+		night.checkSharpMoves(crash);
+		assertThat(sent).hasSize(1);
+		assertThat(sent.get(0).title()).isEqualTo("🚨 엔비디아 하루 10% 이상 하락");
+		assertThat(sent.get(0).fields().get(0).value()).contains("-10.40%", "120.5 USD");
+		logs.save(NotificationLog.builder().channel(NotificationLog.Channel.DISCORD).eventType(NotificationLog.EventType.STOCK_MOVE)
+				.title(sent.get(0).title()).status(DeliveryStatus.SENT).sentAt(Instant.now()).build());
+		night.checkSharpMoves(crash);
+		assertThat(sent).as("once a night").hasSize(1);
+	}
+
+	/** What the real sender writes down after a delivery. */
+	private void remember(String title) {
+		logs.save(NotificationLog.builder().channel(NotificationLog.Channel.DISCORD).eventType(NotificationLog.EventType.STOCK_SCHEDULE)
+				.title(title).status(DeliveryStatus.SENT).sentAt(now).build());
 	}
 
 	private static DartFiling dartFiling(String receiptNo, String name, String date) {

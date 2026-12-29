@@ -82,8 +82,11 @@ public class PortfolioCollectScheduler {
 		syncService.collectScheduledPrices(PriceSyncScope.US);
 	}
 
-	/** From 07:05 KST, every day: Saturday carries Friday's US session. The repeats only matter if Discord was down. */
-	@Scheduled(cron = "${portfolio.schedule.held-alerts:0 5/30 7-9 * * *}", zone = SEOUL)
+	/**
+	 * 07:05 KST, and 09:35 on weekends when the quiet hours last longer: Saturday carries Friday's US session. The other
+	 * runs only matter if Discord was down.
+	 */
+	@Scheduled(cron = "${portfolio.schedule.held-alerts:0 5/30 7-10 * * *}", zone = SEOUL)
 	public void sendHeldAlerts() {
 		if (alertService != null) {
 			alertService.sendHeldAlerts();
