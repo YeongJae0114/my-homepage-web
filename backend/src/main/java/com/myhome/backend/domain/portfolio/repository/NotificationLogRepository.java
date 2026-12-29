@@ -12,4 +12,6 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
 
 	List<NotificationLog> findByStatusAndErrorMessageAndSentAtAfterOrderByIdAsc(
 			DeliveryStatus status, String errorMessage, Instant sentAt);
+
+	boolean existsByTitleAndStatusAndSentAtAfter(String title, DeliveryStatus status, Instant sentAt);
 }

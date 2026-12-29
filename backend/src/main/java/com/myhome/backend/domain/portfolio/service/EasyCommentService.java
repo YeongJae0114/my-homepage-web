@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.client.FomcCalendar;
 import com.myhome.backend.domain.portfolio.client.FredClient;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.UsEconomyClient;
@@ -11,6 +12,7 @@ import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Indicator;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.StockJudgement;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.service.InstrumentInsightService.IndexHistory;
 import java.math.BigDecimal;
@@ -58,6 +60,7 @@ public class EasyCommentService {
 			  서로 엇갈리는 지표가 있으면 그것도 말합니다.
 			JSON 하나로만 답합니다: {"summary":"...","comments":{"1":"...","2":"..."}}
 			""";
+	private static final Set<String> RATES = Set.of(UsEconomyClient.TARGET_NAME, UsEconomyClient.TEN_YEARS_NAME);
 	private static final String UNSURE = "판단 어려움";
 	private static final Set<String> PRICE_LEVELS = Set.of("싼 편", "보통", "비싼 편");
 	private static final Set<String> RISK_LEVELS = Set.of("낮음", "보통", "높음");
@@ -67,6 +70,9 @@ public class EasyCommentService {
 			판단하는 법:
 			- priceLevel: "싼 편", "보통", "비싼 편", "판단 어려움" 중 하나. PER, PBR, 52주와 장기 가격 위치, 20일 평균 대비를 함께 봅니다.
 			  둘 이상이 같은 쪽을 가리킬 때만 "싼 편"이나 "비싼 편"으로 합니다. 많이 내렸다고 싼 것이 아니고, 많이 올랐다고 비싼 것이 아닙니다.
+			- 이익수익률이 있으면 미국 국채 10년물 금리와 비교해 priceReasons에 넣습니다. 국채보다 낮으면 앞으로 이익이 늘어야 맞는 가격이라
+			  부담 쪽, 높으면 여유 쪽입니다. 이익수익률은 PER을 뒤집은 값이므로 둘을 합쳐 근거 하나로 셉니다.
+			  국내 종목이면 국내 금리가 아니므로 참고로만 쓰고, 이 비교를 근거로 세지 않습니다.
 			- 이익 성장률과 업종 평균은 입력에 없습니다. PER과 PBR이 없거나 근거가 가격 위치뿐이면 "판단 어려움"으로 합니다.
 			- riskLevel: "낮음", "보통", "높음", "판단 어려움" 중 하나. 시장보다 얼마나 크게 움직이는지, 1년 최대 하락폭, 짧은 기간의 급등락, 유의사항을 봅니다.
 			규칙:
@@ -84,6 +90,7 @@ public class EasyCommentService {
 	private final InstrumentRepository instrumentRepository;
 	private final UsEconomyClient economyClient;
 	private final FredClient fredClient;
+	private final FomcCalendar fomcCalendar;
 	private final GeminiReportClient geminiClient;
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
 	private final Map<Long, StockJudgement> judgements = new ConcurrentHashMap<>();
@@ -95,7 +102,8 @@ public class EasyCommentService {
 	/** FRED adds what the agencies do not offer freely. Its figures are shown but never handed to explainEconomy. */
 	public EconomyResponse economy() {
 		EconomyResponse fred = fredClient.fetch();
-		return new EconomyResponse(Stream.concat(economyClient.fetch().stream(), fred.indicators().stream()).toList(), fred.releases());
+		return new EconomyResponse(Stream.concat(economyClient.fetch().stream(), fred.indicators().stream()).toList(), fred.releases(),
+				fomcCalendar.next());
 	}
 
 	public Commentary explainEconomy() {
@@ -132,11 +140,13 @@ public class EasyCommentService {
 		List<SectionFact> longRun = longRunFacts(
 				insightService.closes(instrument.getMarket(), instrument.getSymbol(), today.minusYears(5)),
 				insightService.indexHistory(instrument, today.minusYears(1)));
-		List<SectionFact> facts = Stream.concat(insight.facts().stream(), longRun.stream()).toList();
+		List<SectionFact> facts = Stream.of(insight.facts(), longRun,
+				rateFacts(insight.valuation() == null ? null : insight.valuation().per(), economyClient.fetch())).flatMap(List::stream).toList();
 		if (before != null && before.facts().equals(facts)) {
 			return before;
 		}
-		JsonNode answer = ask(JUDGE_INSTRUCTION, insight.name() + " (" + insight.symbol() + ")", facts);
+		JsonNode answer = ask(JUDGE_INSTRUCTION, insight.name() + " (" + insight.symbol() + ", "
+				+ (instrument.getMarket() == Market.KRX ? "국내" : "미국") + " 종목)", facts);
 		StockJudgement judgement = new StockJudgement(answer.path("summary").asString("").trim(),
 				level(answer.path("priceLevel"), PRICE_LEVELS), reasons(answer.path("priceReasons")),
 				level(answer.path("riskLevel"), RISK_LEVELS), reasons(answer.path("riskReasons")),
@@ -144,6 +154,17 @@ public class EasyCommentService {
 				insight.candles().isEmpty() ? null : insight.candles().get(insight.candles().size() - 1).date(), OffsetDateTime.now());
 		judgements.put(instrumentId, judgement);
 		return judgement;
+	}
+
+	/** What the stock earns on its price, next to what a safe bond pays. A loss has no yield. */
+	static List<SectionFact> rateFacts(BigDecimal per, List<Indicator> economy) {
+		List<SectionFact> facts = new ArrayList<>();
+		if (per != null && per.signum() > 0) {
+			facts.add(new SectionFact("이익수익률 (1 ÷ PER)", String.format(Locale.ROOT, "%.2f%%", 100 / per.doubleValue())));
+		}
+		economy.stream().filter(item -> item.value() != null && RATES.contains(item.name()))
+				.forEach(item -> facts.add(new SectionFact("미국 " + item.name(), figure(item))));
+		return facts;
 	}
 
 	/** Where the price stands over the years and how hard it falls and swings. Leaves out what the history is too short for. */

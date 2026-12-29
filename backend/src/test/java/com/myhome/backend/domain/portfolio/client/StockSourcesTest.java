@@ -3,6 +3,8 @@ package com.myhome.backend.domain.portfolio.client;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
@@ -138,6 +140,7 @@ class StockSourcesTest {
 			assertThat(item.value()).isEqualByComparingTo("4.12");
 			assertThat(item.previous()).isEqualByComparingTo("4.05");
 			assertThat(item.date()).isEqualTo("2026-12-24");
+			assertThat(item.history()).extracting(point -> point.date().toString()).containsExactly("2026-12-23", "2026-12-24");
 		});
 		assertThat(economy.indicators().get(1).value()).isNull();
 		assertThat(economy.releases()).hasSize(4).allMatch(release -> release.date().equals(LocalDate.parse("2027-01-13")));
@@ -172,8 +175,32 @@ class StockSourcesTest {
 		assertThat(items.get(0).yearAgo()).isEqualByComparingTo("3.75");
 		assertThat(items.get(1).yearAgo()).as("last trading day on or before").isEqualByComparingTo("3.51");
 		assertThat(items.get(3).yearAgo()).isEqualByComparingTo("2.7");
+		assertThat(items.get(0).history()).extracting(point -> point.date().toString())
+				.as("a year, oldest first").containsExactly("2026-12-09", "2026-12-23", "2026-12-24");
+		assertThat(items.get(3).history()).extracting(point -> point.date().toString()).containsExactly("2025-11-01", "2026-11-01");
 		assertThat(economy.fetch()).as("kept: another request would fail the test").isEqualTo(items);
 		agency.verify();
+	}
+
+	@Test
+	void readsTheFedsMeetingDates() {
+		RestClient.Builder fedBuilder = RestClient.builder();
+		MockRestServiceServer fed = MockRestServiceServer.bindTo(fedBuilder).build();
+		String row = "<div class=\"fomc-meeting__month col\"><strong>%s</strong></div>\n <div class=\"fomc-meeting__date col\">%s</div>";
+		fed.expect(ExpectedCount.once(), requestTo(containsString("fomccalendars.htm"))).andRespond(withSuccess(
+				"<h4>2027 FOMC Meetings</h4>" + row.formatted("October", "26-27") + "<p>Monetary Policy Strategy Meeting</p>"
+						+ row.formatted("November", "16-17*") + "<h4>2026 FOMC Meetings</h4>" + row.formatted("April/May", "30-1")
+						+ row.formatted("August", "22 (notation vote)"), MediaType.TEXT_HTML));
+		fed.expect(ExpectedCount.times(2), requestTo(containsString("fomccalendars.htm"))).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+		Clock clock = mock(Clock.class);
+		FomcCalendar calendar = new FomcCalendar(fedBuilder.build(), clock);
+		when(clock.instant()).thenReturn(Instant.parse("2026-04-30T17:00:00Z"));
+		assertThat(calendar.next()).isEqualTo("2026-05-01T18:00:00Z");
+		when(clock.instant()).thenReturn(Instant.parse("2026-05-01T18:00:00Z"));
+		assertThat(calendar.next()).as("page down: the known dates stay, October decides nothing, winter time is an hour later").isEqualTo("2027-11-17T19:00:00Z");
+		when(clock.instant()).thenReturn(Instant.parse("2027-11-18T00:00:00Z"));
+		assertThat(calendar.next()).as("no later date known").isNull();
+		fed.verify();
 	}
 
 	private static byte[] zip(byte[] content) throws IOException {

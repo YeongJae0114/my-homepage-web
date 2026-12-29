@@ -3,6 +3,7 @@ package com.myhome.backend.domain.portfolio.client;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.EconomyResponse;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Indicator;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Point;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Release;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -61,22 +62,22 @@ public class FredClient {
 
 	public EconomyResponse fetch() {
 		if (key.isEmpty()) {
-			return new EconomyResponse(List.of(), List.of());
+			return new EconomyResponse(List.of(), List.of(), null);
 		}
 		LocalDate today = LocalDate.now(ZoneId.of("America/New_York"));
 		return new EconomyResponse(
 				SERIES.parallelStream().map(this::indicator).toList(),
 				RELEASES.parallelStream().map(release -> nextRelease(release, today)).filter(Objects::nonNull)
-						.sorted(Comparator.comparing(Release::date)).toList());
+						.sorted(Comparator.comparing(Release::date)).toList(), null);
 	}
 
 	/** One figure that cannot be read is shown as missing; the others still appear. */
 	private Indicator indicator(Series series) {
 		List<JsonNode> rows = new ArrayList<>();
 		try {
-			// Holidays come as ".", so ask for a few more than the two that are shown.
-			for (JsonNode row : get("/series/observations?series_id={id}&units={units}&sort_order=desc&limit=10&file_type=json&api_key={key}",
-					series.id(), series.units(), key).path("observations")) {
+			// A year for the chart. Holidays come as ".", so a few more than the trading days of a year.
+			for (JsonNode row : get("/series/observations?series_id={id}&units={units}&sort_order=desc&limit={limit}&file_type=json&api_key={key}",
+					series.id(), series.units(), series.monthly() ? 13 : 262, key).path("observations")) {
 				if (!".".equals(row.path("value").asString("."))) {
 					rows.add(row);
 				}
@@ -86,7 +87,9 @@ public class FredClient {
 			log.warn("FRED {} unavailable: {}", series.id(), exception.getClass().getSimpleName());
 		}
 		return new Indicator(series.name(), series.unit(), series.meaning(), series.monthly(), value(rows, 0), value(rows, 1), null,
-				rows.isEmpty() ? null : LocalDate.parse(rows.get(0).path("date").asString()));
+				rows.isEmpty() ? null : date(rows.get(0)),
+				rows.stream().map(row -> new Point(date(row), new BigDecimal(row.path("value").asString())))
+						.sorted(Comparator.comparing(Point::date)).toList());
 	}
 
 	private Release nextRelease(Calendar release, LocalDate today) {
@@ -98,6 +101,10 @@ public class FredClient {
 			log.warn("FRED release {} unavailable: {}", release.id(), exception.getClass().getSimpleName());
 			return null;
 		}
+	}
+
+	private static LocalDate date(JsonNode row) {
+		return LocalDate.parse(row.path("date").asString());
 	}
 
 	private static BigDecimal value(List<JsonNode> rows, int index) {

@@ -2,6 +2,7 @@ package com.myhome.backend.domain.portfolio.client;
 
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Indicator;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Point;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
@@ -34,16 +35,20 @@ import tools.jackson.databind.JsonNode;
 @Component
 public class UsEconomyClient {
 
+	public static final String TARGET_NAME = "기준금리 (상단)";
+	public static final String TEN_YEARS_NAME = "국채 10년물 금리";
+	public static final String PRICES_NAME = "소비자물가 (1년 전 대비)";
+
 	private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 	/** The labor bureau answers 25 calls a day without a key. */
 	private static final Duration KEEP = Duration.ofHours(3);
 	private static final Duration RETRY = Duration.ofMinutes(20);
 	private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
-	private static final Indicator TARGET = blank("기준금리 (상단)", "%", "미국 중앙은행이 정하는 금리입니다. 오르면 빌리는 돈이 비싸져 주식에는 보통 부담입니다.", false);
+	private static final Indicator TARGET = blank(TARGET_NAME, "%", "미국 중앙은행이 정하는 금리입니다. 오르면 빌리는 돈이 비싸져 주식에는 보통 부담입니다.", false);
 	private static final Indicator TWO_YEARS = blank("국채 2년물 금리", "%", "앞으로 1~2년의 기준금리를 시장이 어떻게 보는지 담겨 있습니다.", false);
-	private static final Indicator TEN_YEARS = blank("국채 10년물 금리", "%", "안전한 투자의 수익률입니다. 높을수록 주식, 특히 성장주의 매력이 줄어듭니다.", false);
-	private static final Indicator PRICES = blank("소비자물가 (1년 전 대비)", "%", "생활 물가가 1년 동안 오른 정도입니다. 연준의 목표는 2% 근처입니다.", true);
+	private static final Indicator TEN_YEARS = blank(TEN_YEARS_NAME, "%", "안전한 투자의 수익률입니다. 높을수록 주식, 특히 성장주의 매력이 줄어듭니다.", false);
+	private static final Indicator PRICES = blank(PRICES_NAME, "%", "생활 물가가 1년 동안 오른 정도입니다. 연준의 목표는 2% 근처입니다.", true);
 	private static final Indicator CORE_PRICES = blank("근원 소비자물가 (식품·에너지 제외)", "%", "출렁임이 큰 식품과 에너지를 뺀 물가입니다. 물가의 진짜 흐름을 봅니다.", true);
 	private static final Indicator UNEMPLOYMENT = blank("실업률", "%", "일자리를 찾는데 못 구한 사람의 비율입니다. 빠르게 오르면 경기가 나빠진다는 신호입니다.", true);
 	private static final Indicator PAYROLLS = blank("새 일자리 (한 달 증가)", "천 명", "농업을 뺀 일자리가 한 달 동안 늘어난 수입니다. 경기가 얼마나 활발한지 봅니다.", true);
@@ -100,7 +105,7 @@ public class UsEconomyClient {
 		BigDecimal now = targets.lastEntry().getValue();
 		// The rate stays put for weeks, so the one before it is the last different one.
 		BigDecimal before = targets.descendingMap().values().stream().filter(rate -> rate.compareTo(now) != 0).findFirst().orElse(null);
-		return filled(TARGET, now, before, yearAgo(targets), targets.lastKey());
+		return filled(TARGET, now, before, yearAgo(targets), targets.lastKey(), lastYear(targets));
 	}
 
 	private List<Indicator> yields(LocalDate today) {
@@ -126,7 +131,11 @@ public class UsEconomyClient {
 
 	private static Indicator latest(Indicator blank, TreeMap<LocalDate, BigDecimal> values) {
 		var before = values.lowerEntry(values.lastKey());
-		return filled(blank, values.lastEntry().getValue(), before == null ? null : before.getValue(), yearAgo(values), values.lastKey());
+		return filled(blank, values.lastEntry().getValue(), before == null ? null : before.getValue(), yearAgo(values), values.lastKey(), lastYear(values));
+	}
+
+	private static List<Point> lastYear(TreeMap<LocalDate, BigDecimal> values) {
+		return values.tailMap(values.lastKey().minusYears(1)).entrySet().stream().map(entry -> new Point(entry.getKey(), entry.getValue())).toList();
 	}
 
 	private static BigDecimal yearAgo(TreeMap<LocalDate, BigDecimal> values) {
@@ -170,15 +179,18 @@ public class UsEconomyClient {
 
 	private static Indicator monthly(Indicator blank, TreeMap<YearMonth, BigDecimal> values) {
 		YearMonth last = values.lastKey();
-		return filled(blank, values.get(last), values.get(last.minusMonths(1)), values.get(last.minusYears(1)), last.atDay(1));
+		TreeMap<LocalDate, BigDecimal> days = new TreeMap<>();
+		values.forEach((month, value) -> days.put(month.atDay(1), value));
+		return filled(blank, values.get(last), values.get(last.minusMonths(1)), values.get(last.minusYears(1)), last.atDay(1), lastYear(days));
 	}
 
 	private static Indicator blank(String name, String unit, String meaning, boolean monthly) {
-		return new Indicator(name, unit, meaning, monthly, null, null, null, null);
+		return new Indicator(name, unit, meaning, monthly, null, null, null, null, List.of());
 	}
 
-	private static Indicator filled(Indicator blank, BigDecimal value, BigDecimal previous, BigDecimal yearAgo, LocalDate date) {
-		return new Indicator(blank.name(), blank.unit(), blank.meaning(), blank.monthly(), value, previous, yearAgo, date);
+	private static Indicator filled(Indicator blank, BigDecimal value, BigDecimal previous, BigDecimal yearAgo, LocalDate date,
+			List<Point> history) {
+		return new Indicator(blank.name(), blank.unit(), blank.meaning(), blank.monthly(), value, previous, yearAgo, date, history);
 	}
 
 	private <T> T get(String url, Class<T> type, Object... values) {

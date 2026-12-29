@@ -552,6 +552,8 @@ export type EconomyIndicator = {
   previous: number | null;
   yearAgo: number | null;
   date: string | null;
+  /** The past year, oldest first. */
+  history: { date: string; value: number }[];
 };
 export type Commentary = {
   summary: string;
@@ -573,6 +575,8 @@ export type StockJudgement = {
 export type EconomyResponse = {
   indicators: EconomyIndicator[];
   releases: { name: string; date: string }[];
+  /** When the Fed next announces its rate. */
+  nextRateDecision: string | null;
 };
 export type RadarQuoteItem = {
   symbol: string;

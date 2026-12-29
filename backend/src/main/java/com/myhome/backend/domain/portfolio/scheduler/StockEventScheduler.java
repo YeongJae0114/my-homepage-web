@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.scheduler;
 
+import com.myhome.backend.domain.portfolio.service.RateDecisionNotifier;
 import com.myhome.backend.domain.portfolio.service.StockEventCollector;
 import com.myhome.backend.domain.portfolio.service.StockEventNotifier;
 import java.time.DayOfWeek;
@@ -18,6 +19,7 @@ public class StockEventScheduler {
 
 	private final StockEventCollector collector;
 	private final StockEventNotifier notifier;
+	private final RateDecisionNotifier rateDecisionNotifier;
 
 	/** Every ten minutes, starting at :05 so that filings held overnight go out at 07:05 KST. */
 	@Scheduled(cron = "${portfolio.schedule.stock-filings:0 5/10 * * * *}", zone = "Asia/Seoul")
@@ -53,6 +55,11 @@ public class StockEventScheduler {
 	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-9 * * *}", zone = "Asia/Seoul")
 	public void sendDigest() {
 		notifier.sendDigest();
+	}
+
+	@Scheduled(cron = "${portfolio.schedule.stock-digest:0 30 7-9 * * *}", zone = "Asia/Seoul")
+	public void remindRateDecision() {
+		rateDecisionNotifier.remind();
 	}
 
 	/** Sectors rarely change, and finding them takes many calls. */

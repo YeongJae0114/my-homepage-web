@@ -75,6 +75,47 @@ export function AllocationDonut({ slices, hidden }: { slices: DonutSlice[]; hidd
   );
 }
 
+type TrendChartProps = {
+  points: { date: string; value: number }[];
+  label: string;
+  format: (value: number) => string;
+  /** For a figure that stays put and then jumps, such as a central bank's rate. */
+  steps?: boolean;
+};
+
+export function TrendChart({ points, label, format, steps = false }: TrendChartProps) {
+  return (
+    <div className="h-36 w-full" role="img" aria-label={`${label} 1년 흐름`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+          <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+          <XAxis
+            dataKey="date"
+            tickFormatter={(date: string) => `${date.slice(2, 4)}.${date.slice(5, 7)}`}
+            tick={{ fill: "#a1a1aa", fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            minTickGap={32}
+          />
+          <YAxis width={56} domain={["auto", "auto"]} tick={{ fill: "#a1a1aa", fontSize: 11 }} tickFormatter={format} axisLine={false} tickLine={false} />
+          <Tooltip
+            content={({ active, payload }) => {
+              const point = payload?.[0]?.payload as TrendChartProps["points"][number] | undefined;
+              if (!active || !point) return null;
+              return (
+                <div className={tooltipStyle}>
+                  <span className="text-zinc-400">{point.date}</span> {format(point.value)}
+                </div>
+              );
+            }}
+          />
+          <Line type={steps ? "stepAfter" : "linear"} dataKey="value" stroke="#6ee7b7" strokeWidth={2} dot={points.length <= 13} isAnimationActive={false} />
+        </ComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 type HistoryPoint = { date: string; totalAssets: number; totalLiabilities: number; netWorth: number };
 
 export function NetWorthChart({ points, hidden }: { points: HistoryPoint[]; hidden: boolean }) {

@@ -257,6 +257,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
       {group === "MARKET" ? (
         <>
+          <EconomyPanel />
+
           {/* Latest Coach Briefing Compact Strip */}
           {latestBrief ? (
             <div
@@ -320,7 +322,6 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               onAskCoach={onAskCoach}
             />
           </Suspense>
-          <EconomyPanel />
         </>
       ) : (
         <>
