@@ -7,10 +7,12 @@ import com.myhome.backend.domain.portfolio.client.KisTokenStore.CachedToken;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -23,11 +25,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -38,6 +44,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.util.UriBuilder;
 
 /**
  * Korea Investment & Securities Open API, QUOTES ONLY.
@@ -343,6 +350,90 @@ public class KisClient {
 			return body == null ? null : new RankingEnvelope(body.rtCd(), body.msgCd(), body.msg1(), body.output2());
 		});
 		return parseOverseasRankedStocks(rows, market, safeLimit);
+	}
+
+	/** A dividend, meeting, split or the like. Title is Korean, as the broker words it. */
+	public record KisCorporateEvent(boolean dividend, String title, LocalDate date, String note) {
+	}
+
+	/** Dividends, splits and other rights of a US-listed stock or ETF, about three months ahead. */
+	public List<KisCorporateEvent> fetchOverseasCorporateEvents(String symbol, LocalDate from, LocalDate to) {
+		List<Map<String, Object>> rows = fetchOutput1("rights " + symbol, "HHDFS78330900",
+				uri -> uri.path("/uapi/overseas-price/v1/quotations/rights-by-ice")
+						.queryParam("NCOD", "US")
+						.queryParam("SYMB", symbol)
+						.queryParam("ST_YMD", from.format(KIS_DATE))
+						.queryParam("ED_YMD", to.format(KIS_DATE)).build());
+		List<KisCorporateEvent> events = new ArrayList<>();
+		for (Map<String, Object> row : rows) {
+			String title = rowText(row, "ca_title");
+			LocalDate exDividend = rowDate(row, "div_lock_dt");
+			if (exDividend != null) {
+				LocalDate paid = rowDate(row, "pay_dt");
+				events.add(new KisCorporateEvent(true, "배당락일", exDividend, paid == null ? null : "지급일 " + paid));
+				continue;
+			}
+			Stream.of("lock_dt", "effective_dt", "validity_dt", "delist_dt", "record_dt")
+					.map(key -> rowDate(row, key)).filter(Objects::nonNull).findFirst()
+					.ifPresent(date -> events.add(new KisCorporateEvent(false, title.isEmpty() ? "주주 권리 변동" : title, date, null)));
+		}
+		return events;
+	}
+
+	/** Dividend record dates and shareholder meetings of a KRX stock. */
+	public List<KisCorporateEvent> fetchDomesticCorporateEvents(String symbol, LocalDate from, LocalDate to) {
+		List<KisCorporateEvent> events = new ArrayList<>();
+		for (Map<String, Object> row : fetchOutput1("dividend " + symbol, "HHKDB669102C0",
+				uri -> uri.path("/uapi/domestic-stock/v1/ksdinfo/dividend")
+						.queryParam("CTS", "").queryParam("GB1", "0")
+						.queryParam("F_DT", from.format(KIS_DATE)).queryParam("T_DT", to.format(KIS_DATE))
+						.queryParam("SHT_CD", symbol).queryParam("HIGH_GB", "").build())) {
+			LocalDate date = rowDate(row, "record_date");
+			if (date != null) {
+				BigDecimal amount = decField(row, "per_sto_divi_amt");
+				LocalDate paid = rowDate(row, "divi_pay_dt");
+				events.add(new KisCorporateEvent(true, "배당 기준일", date, Stream.of(
+								amount == null || amount.signum() <= 0 ? null : "주당 " + amount.stripTrailingZeros().toPlainString() + "원",
+								paid == null ? null : "지급일 " + paid)
+						.filter(Objects::nonNull).collect(Collectors.joining(", "))));
+			}
+		}
+		for (Map<String, Object> row : fetchOutput1("meeting " + symbol, "HHKDB669111C0",
+				uri -> uri.path("/uapi/domestic-stock/v1/ksdinfo/sharehld-meet")
+						.queryParam("CTS", "")
+						.queryParam("F_DT", from.format(KIS_DATE)).queryParam("T_DT", to.format(KIS_DATE))
+						.queryParam("SHT_CD", symbol).build())) {
+			LocalDate date = rowDate(row, "gen_meet_dt");
+			if (date != null) {
+				events.add(new KisCorporateEvent(false, "주주총회", date, rowText(row, "agenda")));
+			}
+		}
+		return events;
+	}
+
+	private List<Map<String, Object>> fetchOutput1(String label, String trId, Function<UriBuilder, URI> uri) {
+		return executeRankingWithTokenRetry(label, () -> {
+			Output1Response body = restClient.get()
+					.uri(uri)
+					.headers(headers -> authorize(headers, trId))
+					.retrieve()
+					.body(Output1Response.class);
+			return body == null ? null : new RankingEnvelope(body.rtCd(), body.msgCd(), body.msg1(), body.output1());
+		});
+	}
+
+	private static String rowText(Map<String, Object> row, String key) {
+		return row.get(key) == null ? "" : row.get(key).toString().trim();
+	}
+
+	/** The broker writes 20270115, 2027/01/15 or an empty or all-zero value. */
+	static LocalDate rowDate(Map<String, Object> row, String key) {
+		String digits = rowText(row, key).replaceAll("\\D", "");
+		try {
+			return digits.length() < 8 ? null : LocalDate.parse(digits.substring(0, 8), KIS_DATE);
+		} catch (DateTimeException exception) {
+			return null;
+		}
 	}
 
 	private List<Map<String, Object>> executeRankingWithTokenRetry(String label, Supplier<RankingEnvelope> call) {
@@ -856,6 +947,15 @@ public class KisClient {
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	record TokenResponse(@JsonProperty("access_token") String accessToken, @JsonProperty("expires_in") Long expiresIn) {
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record Output1Response(
+			@JsonProperty("rt_cd") String rtCd,
+			@JsonProperty("msg_cd") String msgCd,
+			@JsonProperty("msg1") String msg1,
+			List<Map<String, Object>> output1
+	) {
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

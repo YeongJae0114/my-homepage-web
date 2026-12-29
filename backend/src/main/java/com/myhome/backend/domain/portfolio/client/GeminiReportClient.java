@@ -320,6 +320,15 @@ public class GeminiReportClient {
 	 * @param personal holds the owner's own words, which must not go to the free key: Google may learn from what it gets there
 	 */
 	public String writeForAlex(String instruction, String inputJson, boolean personal) {
+		return writeShort(instruction, inputJson, personal, AiUsageService.ALEX);
+	}
+
+	/** Same path for stock schedules and filings, but the paid fallback counts against the portfolio budget. */
+	public String writeForEvents(String instruction, String input, boolean personal) {
+		return writeShort(instruction, input, personal, IntegrationStatus.GEMINI);
+	}
+
+	private String writeShort(String instruction, String inputJson, boolean personal, String paidBudget) {
 		Map<String, Object> body = Map.of(
 				"systemInstruction", Map.of("parts", List.of(Map.of("text", instruction))),
 				"contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", inputJson)))),
@@ -329,12 +338,12 @@ public class GeminiReportClient {
 			try {
 				return stripCodeFence(callGenerateText(restClient, primaryModel, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
 			} catch (RuntimeException exception) {
-				log.info("Free Gemini key failed for Alex on {} ({}).", primaryModel, describeCause(exception));
+				log.info("Free Gemini key failed for {} on {} ({}).", paidBudget, primaryModel, describeCause(exception));
 				if (!primaryModel.equals(FLASH_LITE_MODEL)) {
 					try {
 						return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
 					} catch (RuntimeException liteEx) {
-						log.info("Free Gemini flash-lite also failed for Alex ({}).", describeCause(liteEx));
+						log.info("Free Gemini flash-lite also failed for {} ({}).", paidBudget, describeCause(liteEx));
 					}
 				}
 			}
@@ -343,14 +352,14 @@ public class GeminiReportClient {
 			throw new IllegalStateException("Gemini 유료 키가 없습니다");
 		}
 		if (usageService != null) {
-			usageService.requireBudget(AiUsageService.ALEX);
+			usageService.requireBudget(paidBudget);
 		}
 		try {
-			return stripCodeFence(callGenerateText(restClient, primaryModel, body, properties.apiKey(), AiUsageService.ALEX));
+			return stripCodeFence(callGenerateText(restClient, primaryModel, body, properties.apiKey(), paidBudget));
 		} catch (RuntimeException exception) {
 			if (!primaryModel.equals(FLASH_LITE_MODEL)) {
-				log.info("Primary Gemini model {} failed for Alex ({}), falling back to flash-lite.", primaryModel, describeCause(exception));
-				return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.apiKey(), AiUsageService.ALEX));
+				log.info("Primary Gemini model {} failed for {} ({}), falling back to flash-lite.", primaryModel, paidBudget, describeCause(exception));
+				return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.apiKey(), paidBudget));
 			}
 			throw exception;
 		}

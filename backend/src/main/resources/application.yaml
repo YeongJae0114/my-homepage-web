@@ -111,3 +111,7 @@ portfolio:
     market-webhook-url: ${DISCORD_MARKET_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}
     quiet-hours-enabled: ${DISCORD_QUIET_HOURS_ENABLED:true}
+  # Optional second source for US earnings dates (free key, one call a day).
+  alpha-vantage-key: ${ALPHA_VANTAGE_API_KEY:}
+  # How this server names itself to the SEC, which has no keys: a name and a contact. Empty uses a generic name.
+  sec-user-agent: ${SEC_USER_AGENT:}

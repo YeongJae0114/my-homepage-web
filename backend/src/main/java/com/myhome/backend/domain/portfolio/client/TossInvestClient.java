@@ -223,6 +223,56 @@ public class TossInvestClient {
 		}
 	}
 
+	/**
+	 * Sector names per symbol, most specific last. Toss lists the stocks of a sector, not the sectors of a stock, so
+	 * this walks down only the branches that contain one of the symbols.
+	 */
+	public Map<String, List<String>> fetchSectorNames(Collection<String> symbols, String marketCountry) {
+		Map<String, List<String>> names = new LinkedHashMap<>();
+		if (!isConfigured() || symbols.isEmpty()) {
+			return names;
+		}
+		List<Map<String, Object>> sectors = extractList(executeGet("/api/v1/sectors", () -> restClient.get()
+				.uri("/api/v1/sectors").headers(this::authorize).retrieve().body(MAP_TYPE)), "sectors");
+		List<String> parents = new ArrayList<>();
+		parents.add(null);
+		while (!parents.isEmpty()) {
+			List<String> matched = new ArrayList<>();
+			for (Map<String, Object> sector : sectors) {
+				if (!parents.contains(text(sector, "parentSectorId"))) {
+					continue;
+				}
+				String id = text(sector, "sectorId");
+				boolean found = false;
+				for (Map<String, Object> stock : extractList(executeGet("/api/v1/sectors/stocks:" + id, () -> restClient.get()
+						.uri(uri -> uri.path("/api/v1/sectors/{id}/stocks").queryParam("marketCountry", marketCountry).build(id))
+						.headers(this::authorize).retrieve().body(MAP_TYPE)), "stocks")) {
+					String symbol = text(stock, "symbol");
+					if (symbols.contains(symbol)) {
+						names.computeIfAbsent(symbol, key -> new ArrayList<>()).add(text(sector, "name"));
+						found = true;
+					}
+				}
+				if (found) {
+					matched.add(id);
+				}
+				// The limit is five calls a second.
+				pause(250);
+			}
+			parents = matched;
+		}
+		return names;
+	}
+
+	private static void pause(long millis) {
+		try {
+			Thread.sleep(millis);
+		} catch (InterruptedException exception) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("중단되었습니다", exception);
+		}
+	}
+
 	public boolean isKrMarketHoliday(LocalDate date) {
 		if (!isConfigured()) {
 			return false;

@@ -649,6 +649,55 @@ export type AdvisorThreadDetail = {
   updatedAt: string;
 };
 
+/** No dateFrom means it can be checked at any time. checklist: one item per line, "[x] " in front when finished. */
+export type StockEventInput = {
+  title: string;
+  dateFrom: string | null;
+  dateTo: string | null;
+  confirmed: boolean;
+  checklist: string | null;
+  muted: boolean;
+  done: boolean;
+};
+export type StockEvent = {
+  id: number;
+  instrumentId: number;
+  stockName: string;
+  type: "EARNINGS" | "DIVIDEND" | "MEETING" | "COMPANY" | "CUSTOM";
+  title: string;
+  dateFrom: string | null;
+  dateTo: string | null;
+  status: "CONFIRMED" | "LIKELY" | "ESTIMATED" | "UNKNOWN" | "OVERDUE" | "DONE";
+  source: string | null;
+  sourceUrl: string | null;
+  checklist: string | null;
+  muted: boolean;
+  automatic: boolean;
+};
+export type StockFiling = {
+  id: number;
+  form: string;
+  level: "URGENT" | "IMPORTANT" | "REFERENCE";
+  title: string;
+  summary: string | null;
+  url: string;
+  filedAt: string;
+};
+export type SourceCheck = { name: string; state: "OK" | "FAILED" | "WAITING" | "OFF"; okAt: string | null; note: string | null };
+export type ReminderSettings = { alertsEnabled: boolean; remindWeek: boolean; remindDay: boolean };
+export type StockEvents = {
+  tracked: boolean;
+  sectors: string | null;
+  settings: ReminderSettings | null;
+  sources: SourceCheck[];
+  events: StockEvent[];
+  filings: StockFiling[];
+};
+export type StockEventOverview = {
+  events: StockEvent[];
+  stocks: { instrumentId: number; stockName: string; sources: SourceCheck[] }[];
+};
+
 function json(method: "POST" | "PUT", body: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
 }
@@ -734,6 +783,17 @@ export const portfolioApi = {
 
   getInstrumentInsight: (instrumentId: number, range: InsightRange = "3M") =>
     fetchJson<InstrumentInsight>(`/portfolio/instruments/${instrumentId}/insight?range=${range}`),
+
+  getStockEventOverview: () => fetchJson<StockEventOverview>("/portfolio/stock-events"),
+  getStockEvents: (instrumentId: number) => fetchJson<StockEvents>(`/portfolio/instruments/${instrumentId}/events`),
+  addStockEvents: (instrumentId: number, events: StockEventInput[]) =>
+    sendRequest(`/portfolio/instruments/${instrumentId}/events`, json("POST", { events })),
+  parseStockEvents: (instrumentId: number, text: string) =>
+    fetchJson<StockEventInput[]>(`/portfolio/instruments/${instrumentId}/events/parse`, json("POST", { text })),
+  updateStockEvent: (id: number, input: StockEventInput) => sendRequest(`/portfolio/stock-events/${id}`, json("PUT", input)),
+  deleteStockEvent: (id: number) => sendRequest(`/portfolio/stock-events/${id}`, { method: "DELETE" }),
+  updateReminderSettings: (instrumentId: number, input: ReminderSettings) =>
+    sendRequest(`/portfolio/instruments/${instrumentId}/event-settings`, json("PUT", input)),
 
   getAlerts: () => fetchJson<AlertRule[]>("/portfolio/alerts"),
   createAlert: (input: AlertRuleInput) => fetchJson<AlertRule>("/portfolio/alerts", json("POST", input)),

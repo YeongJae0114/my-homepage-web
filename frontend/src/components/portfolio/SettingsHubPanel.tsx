@@ -6,6 +6,7 @@ import { AlertsPanel } from "./AlertsPanel";
 import { ExportPanel } from "./ExportPanel";
 import { InstrumentsPanel } from "./InstrumentsPanel";
 import { MarketDataPanel } from "./MarketDataPanel";
+import { EventSourcesPanel } from "./StockEventOverview";
 
 export type SettingsSection = "alerts" | "accounts" | "instruments" | "market" | "export" | "ai";
 
@@ -58,7 +59,12 @@ export function SettingsHubPanel({
       {section === "alerts" ? <AlertsPanel initialInstrumentId={initialAlertInstrumentId} /> : null}
       {section === "accounts" ? <AccountsPanel onAddTransaction={onAddTransaction} /> : null}
       {section === "instruments" ? <InstrumentsPanel /> : null}
-      {section === "market" ? <MarketDataPanel /> : null}
+      {section === "market" ? (
+        <>
+          <MarketDataPanel />
+          <EventSourcesPanel />
+        </>
+      ) : null}
       {section === "export" ? <ExportPanel /> : null}
       {section === "ai" ? <AiStatusPanel /> : null}
     </div>

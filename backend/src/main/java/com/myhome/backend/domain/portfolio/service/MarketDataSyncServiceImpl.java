@@ -69,6 +69,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 	private final long callIntervalMillis;
 	private final AtomicBoolean priceSyncing = new AtomicBoolean(false);
 	private final AtomicBoolean fxSyncing = new AtomicBoolean(false);
+	private StockEventNotifier stockEventNotifier;
 	private final Set<String> warnedUnconfigured = ConcurrentHashMap.newKeySet();
 
 	@Autowired
@@ -126,6 +127,12 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		this.alertService = alertService;
 		this.clock = clock;
 		this.callIntervalMillis = callIntervalMillis;
+	}
+
+	/** Optional: collection works without it. */
+	@Autowired(required = false)
+	void setStockEventNotifier(StockEventNotifier stockEventNotifier) {
+		this.stockEventNotifier = stockEventNotifier;
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
@@ -317,6 +324,14 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 				alertService.evaluateQuotes(collectedQuotes);
 			} catch (RuntimeException exception) {
 				log.warn("Alert evaluation failed after KIS sync: {}", exception.getMessage());
+			}
+		}
+
+		if (stockEventNotifier != null && !collectedQuotes.isEmpty()) {
+			try {
+				stockEventNotifier.checkSharpMoves(collectedQuotes);
+			} catch (RuntimeException exception) {
+				log.warn("Sharp move check failed after KIS sync: {}", exception.getMessage());
 			}
 		}
 

@@ -27,6 +27,7 @@ import {
 } from "./labels";
 import { EmptyState, FormMessage, GroupSwitch, Panel } from "./fields";
 import { TabPanelSkeleton } from "./PortfolioSkeleton";
+import { UpcomingEvents } from "./StockEventOverview";
 
 const CashflowIsaPanel = lazy(() => import("./CashflowIsaPanel").then((m) => ({ default: m.CashflowIsaPanel })));
 const WatchlistRadarPanel = lazy(() => import("./WatchlistRadarPanel").then((m) => ({ default: m.WatchlistRadarPanel })));
@@ -552,6 +553,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               onSelectInstrument={setInsightInstrumentId}
             />
           ) : null}
+
+          <UpcomingEvents onSelectInstrument={setInsightInstrumentId} />
 
           {/* Allocation & Net Worth Trend Charts */}
           <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
