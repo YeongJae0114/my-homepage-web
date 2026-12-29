@@ -53,8 +53,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class StockEventNotifier {
 
 	private static final BigDecimal SHARP_MOVE_PCT = BigDecimal.valueOf(5);
-	/** A held stock that moves this much wakes the owner. */
-	private static final BigDecimal NIGHT_MOVE_PCT = BigDecimal.valueOf(10);
+	/** A held stock that moves this much is reported at any hour. */
+	private static final BigDecimal LARGE_MOVE_PCT = BigDecimal.valueOf(10);
+	/** Right after the open a quote may still carry the change of the day before. */
+	private static final Duration JUST_OPENED = Duration.ofMinutes(5);
 	private static final int ASK_OWNER_AFTER_DAYS = 7;
 	private static final int MAX_FIELD = 1000;
 	private static final String SUMMARY_INSTRUCTION = """
@@ -287,8 +289,9 @@ public class StockEventNotifier {
 		}
 	}
 
+	/** The title must carry the day it is about. */
 	private boolean alreadySent(String title, Instant now) {
-		return logRepository.existsByTitleAndStatusAndSentAtAfter(title, DeliveryStatus.SENT, now.minus(Duration.ofHours(12)));
+		return logRepository.existsByTitleAndStatusAndSentAtAfter(title, DeliveryStatus.SENT, now.minus(Duration.ofDays(7)));
 	}
 
 	private static String upcoming(long days, StockProfile profile) {
@@ -326,18 +329,24 @@ public class StockEventNotifier {
 		}
 	}
 
-	/** During the quiet hours the price alerts wait for the morning, but not a very large move of a held stock. Once a night. */
-	private void announceNightMoves(List<QuotedInstrument> quotes, Map<Long, Tracked> tracked, Instant now) {
+	/** A very large move of a held stock goes out at any hour, explained or not. Once per stock, direction and trading day. */
+	private void announceLargeMoves(List<QuotedInstrument> quotes, Map<Long, Tracked> tracked, Instant now) {
 		Map<Long, StockProfile> profiles = profiles(tracked);
 		for (QuotedInstrument quote : quotes) {
 			Tracked stock = tracked.get(quote.instrument().getId());
 			StockProfile profile = profiles.get(quote.instrument().getId());
 			if (stock == null || !stock.held() || (profile != null && !profile.isAlertsEnabled())
-					|| quote.dailyChangePct().abs().compareTo(NIGHT_MOVE_PCT) < 0) {
+					|| quote.dailyChangePct().abs().compareTo(LARGE_MOVE_PCT) < 0) {
+				continue;
+			}
+			Market market = stock.instrument().getMarket();
+			LocalDate session = PortfolioMarketHours.lastSession(market, now.atZone(StockEventCollector.SEOUL));
+			if (!session.equals(PortfolioMarketHours.lastSession(market, now.minus(JUST_OPENED).atZone(StockEventCollector.SEOUL)))) {
 				continue;
 			}
 			boolean up = quote.dailyChangePct().signum() > 0;
-			String title = "🚨 %s 하루 10%% 이상 %s".formatted(stock.instrument().getName(), up ? "상승" : "하락");
+			String title = "🚨 %s 하루 10%% 이상 %s (%s%d/%d)".formatted(stock.instrument().getName(), up ? "상승" : "하락",
+					market == Market.KRX ? "" : "미국 ", session.getMonthValue(), session.getDayOfMonth());
 			if (!alreadySent(title, now)) {
 				discordSender.send(new DiscordEmbedMessage(EventType.STOCK_MOVE, null, null, title, null,
 						up ? DiscordNotificationSender.COLOR_GAIN_RED : DiscordNotificationSender.COLOR_LOSS_BLUE,
@@ -361,9 +370,7 @@ public class StockEventNotifier {
 		}
 		Instant now = clock.instant();
 		Map<Long, Tracked> tracked = trackedStocks.load();
-		if (discordSender.isQuietNow()) {
-			announceNightMoves(sharp, tracked, now);
-		}
+		announceLargeMoves(sharp, tracked, now);
 		for (QuotedInstrument quote : sharp) {
 			Instrument instrument = quote.instrument();
 			if (instrument.getInstrumentType() != InstrumentType.STOCK) {

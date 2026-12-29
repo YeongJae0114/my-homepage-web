@@ -310,26 +310,36 @@ class StockEventFlowTest {
 	}
 
 	@Test
-	void wakesTheOwnerOnlyForAVeryLargeMoveOfAHeldStock() {
+	void reportsAVeryLargeMoveOfAHeldStockAtAnyHourOncePerTradingDay() {
 		TrackedStocks held = mock(TrackedStocks.class);
 		when(held.load()).thenReturn(Map.of(nvidia.getId(), new TrackedStocks.Tracked(nvidia, BigDecimal.TEN)));
-		StockEventNotifier night = new StockEventNotifier(held, events, filings, profiles, logs, discord, sec, dart, gemini, news,
-				mock(DashboardService.class), Clock.systemUTC());
+		Clock clock = mock(Clock.class);
+		when(clock.instant()).thenAnswer(call -> now);
+		StockEventNotifier owner = new StockEventNotifier(held, events, filings, profiles, logs, discord, sec, dart, gemini, news,
+				mock(DashboardService.class), clock);
 		// 03:00 in Seoul.
 		now = Instant.parse("2026-12-29T18:00:00Z");
-		night.checkSharpMoves(List.of(new QuotedInstrument(nvidia, new BigDecimal("130"), new BigDecimal("-9.99"))));
+		owner.checkSharpMoves(List.of(new QuotedInstrument(nvidia, new BigDecimal("130"), new BigDecimal("-9.99"))));
 		assertThat(sent).isEmpty();
 		List<QuotedInstrument> crash = List.of(new QuotedInstrument(nvidia, new BigDecimal("120.50"), new BigDecimal("-10.4")));
 		notifier.checkSharpMoves(crash);
 		assertThat(sent).as("only watched").isEmpty();
-		night.checkSharpMoves(crash);
+		owner.checkSharpMoves(crash);
 		assertThat(sent).hasSize(1);
-		assertThat(sent.get(0).title()).isEqualTo("🚨 엔비디아 하루 10% 이상 하락");
+		assertThat(sent.get(0).title()).isEqualTo("🚨 엔비디아 하루 10% 이상 하락 (미국 12/29)");
 		assertThat(sent.get(0).fields().get(0).value()).contains("-10.40%", "120.5 USD");
-		logs.save(NotificationLog.builder().channel(NotificationLog.Channel.DISCORD).eventType(NotificationLog.EventType.STOCK_MOVE)
-				.title(sent.get(0).title()).status(DeliveryStatus.SENT).sentAt(Instant.now()).build());
-		night.checkSharpMoves(crash);
-		assertThat(sent).as("once a night").hasSize(1);
+		remember(sent.get(0).title());
+
+		// 20:00: the owner refreshes the prices while the market is closed. 23:32: the market has just opened.
+		for (String time : new String[] {"2026-12-30T11:00:00Z", "2026-12-30T14:32:00Z"}) {
+			now = Instant.parse(time);
+			owner.checkSharpMoves(crash);
+		}
+		assertThat(sent).as("still the move of 29 December").hasSize(1);
+		now = Instant.parse("2026-12-30T14:35:00Z");
+		owner.checkSharpMoves(crash);
+		assertThat(sent).as("in the evening, a new trading day").hasSize(2);
+		assertThat(sent.get(1).title()).endsWith("(미국 12/30)");
 	}
 
 	/** What the real sender writes down after a delivery. */
