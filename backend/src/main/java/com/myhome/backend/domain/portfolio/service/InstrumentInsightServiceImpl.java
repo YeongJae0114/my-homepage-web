@@ -71,6 +71,7 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 	private final Clock clock;
 	private final Map<Long, CachedMarketBundle> cache = new ConcurrentHashMap<>();
 	private final Map<String, CachedKis> kisCache = new ConcurrentHashMap<>();
+	private final Map<String, ClosedDays> closedDaysCache = new ConcurrentHashMap<>();
 
 	@Autowired
 	public InstrumentInsightServiceImpl(
@@ -300,23 +301,54 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 		return closes;
 	}
 
-	/** Empty when KIS is not set up or failed. */
+	/** Closed days from the cache plus the last few days as they stand now. Empty when KIS is not set up or failed. */
 	private NavigableMap<LocalDate, KisDailyPrice> history(Market market, String symbol, LocalDate from) {
-		NavigableMap<LocalDate, KisDailyPrice> found = fromKis("history:" + symbol + ":" + from, market, () -> {
-			NavigableMap<LocalDate, KisDailyPrice> days = new TreeMap<>();
-			LocalDate to = LocalDate.ofInstant(clock.instant(), SEOUL);
+		NavigableMap<LocalDate, KisDailyPrice> days = new TreeMap<>(closedDays(market, symbol, from).tailMap(from.minusDays(10), true));
+		LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
+		List<KisDailyPrice> recent = fromKis("recent:" + symbol, market, () -> dailyPrices(market, symbol, today.minusDays(10), today));
+		if (recent != null) {
+			recent.forEach(price -> days.put(price.date(), price));
+		}
+		return days;
+	}
+
+	/**
+	 * Kept until the market closes another day, and shared by every range: a longer one only asks for what is older.
+	 * Not stored for good, because a stock split changes past prices too.
+	 */
+	private NavigableMap<LocalDate, KisDailyPrice> closedDays(Market market, String symbol, LocalDate from) {
+		if (!kisClient.isConfigured()) {
+			return new TreeMap<>();
+		}
+		Instant now = clock.instant();
+		LocalDate lastClosed = MarketDataSyncServiceImpl.latestClosedTradingDay(market, now);
+		ClosedDays cached = closedDaysCache.get(symbol);
+		if (cached != null && !cached.lastClosed().equals(lastClosed)) {
+			cached = null;
+		}
+		if (cached != null && !cached.from().isAfter(from) && now.isBefore(cached.retryAt())) {
+			return cached.days();
+		}
+		NavigableMap<LocalDate, KisDailyPrice> days = new TreeMap<>(cached == null ? Map.of() : cached.days());
+		boolean failed = false;
+		try {
 			// KIS answers with about 100 days at a time, newest first. Start early so a holiday still has a price before it.
 			while (days.isEmpty() || days.firstKey().isAfter(from)) {
 				int before = days.size();
+				LocalDate to = days.isEmpty() ? lastClosed : days.firstKey().minusDays(1);
 				dailyPrices(market, symbol, from.minusDays(10), to).forEach(price -> days.put(price.date(), price));
 				if (days.size() == before) {
 					break;
 				}
-				to = days.firstKey().minusDays(1);
 			}
-			return days;
-		});
-		return found == null ? new TreeMap<>() : found;
+		} catch (RuntimeException exception) {
+			log.warn("KIS history lookup failed for {}: {}", symbol, exception.getMessage());
+			failed = true;
+		}
+		closedDaysCache.put(symbol, new ClosedDays(lastClosed,
+				cached != null && cached.from().isBefore(from) ? cached.from() : from,
+				failed || days.isEmpty() ? now.plus(INTRADAY_TTL) : Instant.MAX, days));
+		return days;
 	}
 
 	private static BigDecimal orElse(BigDecimal value, BigDecimal fallback) {
@@ -361,8 +393,6 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 			} catch (RuntimeException exception) {
 				log.warn("KIS {} lookup failed: {}", key, exception.getMessage());
 			}
-			// Keys carry a start date, so yesterday's would otherwise stay forever.
-			kisCache.values().removeIf(old -> !now.isBefore(old.expiresAt()));
 			cached = new CachedKis(value, now.plus(value == null ? INTRADAY_TTL : ttl(market, now)));
 			kisCache.put(key, cached);
 		}
@@ -429,6 +459,9 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 	}
 
 	private record Benchmark(String symbol, Market market, String label) {
+	}
+
+	private record ClosedDays(LocalDate lastClosed, LocalDate from, Instant retryAt, NavigableMap<LocalDate, KisDailyPrice> days) {
 	}
 
 	private record CachedKis(Object value, Instant expiresAt) {

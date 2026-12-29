@@ -75,7 +75,7 @@ class InstrumentInsightServiceTest {
 				new MarketComparison("코스피200", new BigDecimal("7.00"), new BigDecimal("7.00")));
 		verify(kis, times(1)).fetchValuation(any(), any());
 		verify(kis, times(1)).fetchDomesticDailyPrices(eq("069500"), any(), any());
-		verify(kis, times(1)).fetchDomesticDailyPrices(eq("000001"), any(), any());
+		verify(kis, times(2)).fetchDomesticDailyPrices(eq("000001"), any(), any());
 	}
 
 	@Test
@@ -113,8 +113,35 @@ class InstrumentInsightServiceTest {
 					.map(date -> new KisDailyPrice(date, BigDecimal.TEN)).toList();
 		});
 
+		// Two pages of closed days and one look at the latest ones.
 		assertThat(service.closes(Market.KRX, "069500", from)).containsKeys(from, LAST_DAY);
-		verify(kis, times(2)).fetchDomesticDailyPrices(any(), any(), any());
+		verify(kis, times(3)).fetchDomesticDailyPrices(any(), any(), any());
+
+		// A longer period asks only for what is older; a shorter one asks for nothing.
+		LocalDate older = LAST_DAY.minusDays(200);
+		assertThat(service.closes(Market.KRX, "069500", older)).containsKeys(older, LAST_DAY);
+		assertThat(service.closes(Market.KRX, "069500", LAST_DAY.minusDays(30))).doesNotContainKey(from);
+		verify(kis, times(4)).fetchDomesticDailyPrices(any(), any(), any());
+	}
+
+	@Test
+	void asksForPastPricesAgainOnlyAfterAnotherDayHasClosed() {
+		Clock clock = mock(Clock.class);
+		when(clock.instant()).thenReturn(Instant.parse("2026-12-23T12:00:00Z"));
+		InstrumentInsightService daily = new InstrumentInsightServiceImpl(instruments, prices,
+				mock(LedgerTransactionRepository.class), mock(TossInvestClient.class), kis, clock);
+		LocalDate from = LocalDate.of(2026, 12, 1);
+		when(kis.fetchDomesticDailyPrices(eq("069500"), any(), any())).thenReturn(List.of(new KisDailyPrice(from, BigDecimal.TEN)));
+
+		daily.closes(Market.KRX, "069500", from);
+		when(clock.instant()).thenReturn(Instant.parse("2026-12-24T03:00:00Z"));
+		daily.closes(Market.KRX, "069500", from);
+		verify(kis, times(1)).fetchDomesticDailyPrices("069500", from.minusDays(10), LocalDate.of(2026, 12, 23));
+		verify(kis, times(1)).fetchDomesticDailyPrices("069500", LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 24));
+
+		when(clock.instant()).thenReturn(Instant.parse("2026-12-24T12:00:00Z"));
+		daily.closes(Market.KRX, "069500", from);
+		verify(kis, times(1)).fetchDomesticDailyPrices("069500", from.minusDays(10), LAST_DAY);
 	}
 
 	@Test
