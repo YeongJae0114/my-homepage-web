@@ -1,10 +1,13 @@
 package com.myhome.backend.domain.portfolio.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.myhome.backend.domain.portfolio.client.TossInvestClient.InvestorFlow;
+import com.myhome.backend.domain.portfolio.dto.AiReportDtos.SectionFact;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.CandleMetrics;
 import com.myhome.backend.domain.portfolio.service.CandleMetricsCalculator.DailyCandle;
+import com.myhome.backend.domain.portfolio.service.ReportSections;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -85,5 +88,15 @@ public final class InsightDtos {
 			List<TradeRecord> trades,
 			OffsetDateTime fetchedAt
 	) {
+		/** The figures above, written out for reading. */
+		@JsonProperty("facts")
+		public List<SectionFact> facts() {
+			return metrics == null ? List.of() : ReportSections.stockFacts(this, tradingCurrency);
+		}
+	}
+
+	/** AI's reading of the figures. The levels are one of a fixed few words; longRun holds the figures only this reading uses. */
+	public record StockJudgement(String summary, String priceLevel, List<String> priceReasons, String riskLevel,
+			List<String> riskReasons, String watch, List<SectionFact> longRun, OffsetDateTime writtenAt) {
 	}
 }

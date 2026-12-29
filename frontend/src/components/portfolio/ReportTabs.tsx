@@ -9,6 +9,7 @@ import type {
   StructuredReportContent,
 } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
+import { FactRows } from "./FactRows";
 import { GroupSwitch } from "./fields";
 import { formatPercent } from "./labels";
 
@@ -381,14 +382,7 @@ function SectionTab({ section }: { section: ReportSection }) {
       {section.items.map((item) => (
         <li key={item.name} className="min-w-0 rounded-md border border-white/10 bg-surface-900/60 p-3.5">
           <h4 className="text-sm font-medium text-zinc-100">{item.name}</h4>
-          <dl className="mt-2 grid gap-1.5 text-xs">
-            {item.facts.map((fact) => (
-              <div key={fact.label} className="flex justify-between gap-x-3">
-                <dt className="shrink-0 text-zinc-400">{fact.label}</dt>
-                <dd className="break-keep text-right tabular-nums text-zinc-100">{fact.value}</dd>
-              </div>
-            ))}
-          </dl>
+          <FactRows facts={item.facts} />
         </li>
       ))}
     </ul>

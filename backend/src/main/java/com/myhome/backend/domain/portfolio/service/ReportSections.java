@@ -30,7 +30,7 @@ import lombok.extern.slf4j.Slf4j;
  * message of its own. To add a topic, write a method that returns a ReportSection and add it to TOPICS.
  */
 @Slf4j
-final class ReportSections {
+public final class ReportSections {
 
 	record Source(List<Holding> holdings, Map<Long, InstrumentInsightResponse> insights) {
 	}
@@ -74,7 +74,7 @@ final class ReportSections {
 	}
 
 	/** Public figures of a stock, nothing about what the owner holds. metrics must not be null. */
-	static List<SectionFact> stockFacts(InstrumentInsightResponse insight, String currency) {
+	public static List<SectionFact> stockFacts(InstrumentInsightResponse insight, String currency) {
 		CandleMetrics m = insight.metrics();
 		List<SectionFact> facts = new ArrayList<>();
 		add(facts, "현재가", price(m.latestClose(), currency));

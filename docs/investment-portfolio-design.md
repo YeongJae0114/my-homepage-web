@@ -548,9 +548,9 @@ TWR = Π (1 + r_i) − 1
 - **한계:** Nasdaq 실적 달력은 자동 프로그램의 요청에 응답하지 않아 쓰지 않습니다. ETF는 실적과 공시를 확인하지 않습니다.
 - **메모 붙여넣기:** Gemini가 일정으로 나눈 결과를 먼저 보여 주고, 소유자가 확인한 것만 저장합니다. 무료 키로는 보내지 않습니다.
 
-#### 5.4.2 미국 경제 지표와 쉬운 설명
+#### 5.4.2 미국 경제 지표와 종목 가격 분석
 
-`GET /api/portfolio/economy`가 숫자를, `GET /api/portfolio/economy/comment`가 AI 설명을 돌려줍니다. 시장 화면에서만 보여 줍니다.
+`GET /api/portfolio/economy`가 숫자를, `GET /api/portfolio/economy/comment`가 AI 분석을 돌려줍니다. 시장 화면에서만 보여 줍니다.
 
 | 출처 | 지표 | AI 설명 |
 |---|---|---|
@@ -562,7 +562,9 @@ TWR = Π (1 + r_i) − 1
 - 앞의 세 기관은 키 없이 받고 3시간 동안 메모리에 둡니다. 한 기관이 실패하면 마지막 값을 보여 주고 20분 뒤 다시 시도합니다. 노동통계국은 키 없는 요청 횟수를 하루 단위로 제한합니다.
 - 정부 업무 중단으로 발표되지 않은 달(2025년 10월 물가)은 빈칸으로 두고 계산하지 않습니다.
 - **숫자는 서버가 채우고 AI는 문장만 씁니다.** 경제 설명은 숫자가 바뀔 때만 새로 만듭니다.
-- 종목 창의 `AI로 쉽게 설명 보기`(`GET /api/portfolio/instruments/{id}/comment`)는 누를 때만 만들고 6시간 동안 다시 씁니다. 보유 수량, 평단, 수익률은 넣지 않습니다.
+- **단어 뜻에는 AI를 쓰지 않습니다.** 종목 창, 리포트의 숫자 점검, 경제 지표에서 줄을 누르면 화면에 적어 둔 뜻이 펼쳐집니다(`FactRows.tsx`).
+- 종목 창의 `AI 분석 보기`(`GET /api/portfolio/instruments/{id}/judgement`)는 가격 수준(싼 편·보통·비싼 편)과 위험도(낮음·보통·높음)를 근거와 함께 판단합니다. 근거가 부족하면 `판단 어려움`입니다. 누를 때만 만들고 6시간 동안 다시 씁니다. 보유 수량, 평단, 수익률은 넣지 않습니다.
+- 판단에는 서버가 계산한 장기 가격 위치(5년), 1년 최대 하락폭, 하루 평균 움직임(비교 지수와 함께)도 씁니다. 업종 평균 PER과 이익 성장률은 아직 모으지 않아 빠져 있고, 화면에도 그렇게 적습니다.
 - **FRED 값은 저장하거나 AI에 넣지 않습니다.** [FRED 이용약관](https://fred.stlouisfed.org/legal/)이 저장·캐시와 AI 관련 사용을 막고 있어, 화면을 열 때마다 새로 불러오고 리포트, 코치, Discord에는 쓰지 않습니다.
 - 약관이 요구하는 안내 문구를 화면에 표시합니다. VIX는 Cboe의 저작물이라 출처를 적습니다.
 - 지표 하나가 실패하면 그 칸만 `불러오지 못했습니다`로 표시합니다.
@@ -611,8 +613,8 @@ TWR = Π (1 + r_i) − 1
 | PUT / DELETE | `/api/portfolio/stock-events/{id}` | 일정 수정 / 직접 등록한 일정 삭제 |
 | GET / POST | `/api/portfolio/watchlist` · `/watchlist/quick-add` | 관심종목 목록 / 등록과 시세 수집 (최대 30개) |
 | GET | `/api/portfolio/economy` | 미국 금리·물가·고용 숫자 |
-| GET | `/api/portfolio/economy/comment` | 위 숫자의 쉬운 AI 설명 (FRED 값 제외) |
-| GET | `/api/portfolio/instruments/{id}/comment` | 종목 지표의 쉬운 AI 설명 (보유 정보 제외) |
+| GET | `/api/portfolio/economy/comment` | 위 숫자가 주식 시장에 부담인지 도움인지 AI 분석 (FRED 값 제외) |
+| GET | `/api/portfolio/instruments/{id}/judgement` | 종목의 가격 수준과 위험도 AI 분석 (보유 정보 제외) |
 | GET | `/api/portfolio/market-radar` | 국내·미국 대표 지수, 업종 대표주, 거래대금 상위 |
 | GET / POST / DELETE | `/api/portfolio/reports[/page, /generate, /{id}]` | AI 리포트. 생성은 202로 접수하고 상태를 조회 |
 | GET / PUT | `/api/portfolio/advisor/profile` | 투자 성향 |

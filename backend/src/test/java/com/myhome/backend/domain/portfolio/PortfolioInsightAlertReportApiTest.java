@@ -95,6 +95,7 @@ class PortfolioInsightAlertReportApiTest {
 		mockMvc.perform(get("/api/portfolio/instruments/%d/insight".formatted(hyundai)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.avgBuyPriceLocal").value(413800))
+				.andExpect(jsonPath("$.facts[0].label").value("현재가"))
 				.andExpect(jsonPath("$.trades.length()").value(2))
 				.andExpect(jsonPath("$.trades[0].type").value("BUY"))
 				.andExpect(jsonPath("$.trades[0].price").value(263800))

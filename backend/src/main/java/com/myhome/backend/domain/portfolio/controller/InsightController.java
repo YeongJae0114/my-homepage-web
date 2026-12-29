@@ -1,7 +1,7 @@
 package com.myhome.backend.domain.portfolio.controller;
 
-import com.myhome.backend.domain.portfolio.dto.EconomyDtos.Commentary;
 import com.myhome.backend.domain.portfolio.dto.InsightDtos.InstrumentInsightResponse;
+import com.myhome.backend.domain.portfolio.dto.InsightDtos.StockJudgement;
 import com.myhome.backend.domain.portfolio.service.EasyCommentService;
 import com.myhome.backend.domain.portfolio.service.InstrumentInsightService;
 import lombok.RequiredArgsConstructor;
@@ -27,8 +27,8 @@ public class InsightController {
 		return insightService.getInsight(id, range);
 	}
 
-	@GetMapping("/instruments/{id}/comment")
-	public Commentary getInstrumentComment(@PathVariable Long id) {
-		return commentService.explainStock(id);
+	@GetMapping("/instruments/{id}/judgement")
+	public StockJudgement getInstrumentJudgement(@PathVariable Long id) {
+		return commentService.judgeStock(id);
 	}
 }

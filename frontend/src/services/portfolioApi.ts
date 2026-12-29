@@ -434,6 +434,8 @@ export type InstrumentInsight = {
   candles: CandlePoint[];
   /** Newest first. Missing while the backend is still on the previous version. */
   trades?: TradeRecord[];
+  /** The figures written out for reading. Missing while the backend is still on the previous version. */
+  facts?: ReportFact[];
   fetchedAt: string;
 };
 
@@ -498,7 +500,8 @@ export type ReportSource = { publisher: string; title: string; url: string | nul
 export type OpinionResult = { positive: boolean; weeks: number; count: number; matched: number; averageChangePct: number };
 /** The market the AI researched, or the owner's own stocks. */
 export type ReportGroup = "MARKET" | "MINE";
-export type ReportSection = { id: string; title: string; group?: ReportGroup | null; items: { name: string; facts: { label: string; value: string }[] }[] };
+export type ReportFact = { label: string; value: string };
+export type ReportSection = { id: string; title: string; group?: ReportGroup | null; items: { name: string; facts: ReportFact[] }[] };
 export type StructuredReportContent = {
   headline: string;
   overallSummary: string;
@@ -553,6 +556,16 @@ export type EconomyIndicator = {
 export type Commentary = {
   summary: string;
   comments: { label: string; value: string; comment: string }[];
+  writtenAt: string;
+};
+export type StockJudgement = {
+  summary: string;
+  priceLevel: string;
+  priceReasons: string[];
+  riskLevel: string;
+  riskReasons: string[];
+  watch: string;
+  longRun: ReportFact[];
   writtenAt: string;
 };
 export type EconomyResponse = {
@@ -745,7 +758,7 @@ export const portfolioApi = {
     fetchJson<MarketRadarResponse>(`/portfolio/market-radar?refresh=${refresh}`),
   getEconomy: () => fetchJson<EconomyResponse>("/portfolio/economy"),
   getEconomyComment: () => fetchJson<Commentary>("/portfolio/economy/comment"),
-  getInstrumentComment: (instrumentId: number) => fetchJson<Commentary>(`/portfolio/instruments/${instrumentId}/comment`),
+  getInstrumentJudgement: (instrumentId: number) => fetchJson<StockJudgement>(`/portfolio/instruments/${instrumentId}/judgement`),
   getWatchlist: () => fetchJson<WatchlistItem[]>("/portfolio/watchlist"),
   quickAddWatch: (input: QuickWatchInput) =>
     fetchJson<WatchlistItem>("/portfolio/watchlist/quick-add", json("POST", input)),

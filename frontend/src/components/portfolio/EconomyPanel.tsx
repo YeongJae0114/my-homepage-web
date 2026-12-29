@@ -1,7 +1,7 @@
 import { usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { portfolioApi, type EconomyIndicator } from "../../services/portfolioApi";
 import { FormMessage, Panel } from "./fields";
-import { AI_NOTE } from "./StockComment";
+import { AI_NOTE } from "./StockJudgementSection";
 
 const loadEconomy = () => portfolioApi.getEconomy();
 const loadComment = () => portfolioApi.getEconomyComment();
@@ -35,14 +35,14 @@ export function EconomyPanel() {
       {data ? (
         <div className="grid gap-4">
           <div className="rounded-xl border border-emerald-300/20 bg-emerald-300/[0.05] p-3.5" aria-live="polite">
-            <h3 className="text-xs font-semibold text-emerald-200">AI 한눈에 보기</h3>
+            <h3 className="text-xs font-semibold text-emerald-200">주식 시장에 부담일까, 도움일까? (AI 분석)</h3>
             {comment.data ? (
               <>
                 <p className="mt-1.5 text-sm leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">{comment.data.summary}</p>
                 <p className="mt-1.5 text-[11px] text-zinc-400">{AI_NOTE}</p>
               </>
             ) : comment.loading ? (
-              <p className="mt-1.5 text-sm text-zinc-400">AI가 숫자를 쉬운 말로 풀어 쓰는 중…</p>
+              <p className="mt-1.5 text-sm text-zinc-400">AI가 숫자를 분석하는 중…</p>
             ) : (
               <p className="mt-1.5 text-sm text-zinc-400">
                 {comment.error}{" "}
@@ -65,7 +65,12 @@ export function EconomyPanel() {
                       <span className="text-xs text-zinc-400">{context(item)}</span>
                     </p>
                   )}
-                  <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">{item.meaning}</p>
+                  <details className="group mt-1 text-xs text-zinc-400">
+                    <summary className="flex min-h-9 cursor-pointer list-none items-center [&::-webkit-details-marker]:hidden">
+                      무슨 뜻인가요? <span aria-hidden="true" className="ml-1 transition group-open:rotate-180">▾</span>
+                    </summary>
+                    <p className="pb-1 leading-relaxed text-zinc-300">{item.meaning}</p>
+                  </details>
                   {comments.get(item.name) ? (
                     <p className="mt-2 border-t border-white/[0.06] pt-2 text-[13px] leading-relaxed text-zinc-100 [overflow-wrap:anywhere]">
                       💬 {comments.get(item.name)}
@@ -89,7 +94,7 @@ export function EconomyPanel() {
             </div>
           ) : null}
           <p className="text-[11px] leading-relaxed text-zinc-400">
-            출처: 뉴욕 연방준비은행, 미국 재무부, 미국 노동통계국. PCE·VIX(Cboe)·발표 날짜는 FRED이며, FRED 약관에 따라 AI 설명을 붙이지
+            출처: 뉴욕 연방준비은행, 미국 재무부, 미국 노동통계국. PCE·VIX(Cboe)·발표 날짜는 FRED이며, FRED 약관에 따라 AI 분석을 붙이지
             않습니다. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis.{" "}
             <a href="https://fred.stlouisfed.org/docs/api/terms_of_use.html" target="_blank" rel="noreferrer" className="underline hover:text-zinc-100">
               이용약관
