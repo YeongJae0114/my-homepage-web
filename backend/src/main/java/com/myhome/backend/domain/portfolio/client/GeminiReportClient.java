@@ -323,12 +323,20 @@ public class GeminiReportClient {
 		Map<String, Object> body = Map.of(
 				"systemInstruction", Map.of("parts", List.of(Map.of("text", instruction))),
 				"contents", List.of(Map.of("role", "user", "parts", List.of(Map.of("text", inputJson)))),
-				"generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0.25));
+				"generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0.4));
+		String primaryModel = properties.effectiveModel();
 		if (hasFreeKey() && !personal) {
 			try {
-				return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
+				return stripCodeFence(callGenerateText(restClient, primaryModel, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
 			} catch (RuntimeException exception) {
-				log.info("Free Gemini key failed for Alex ({}).", describeCause(exception));
+				log.info("Free Gemini key failed for Alex on {} ({}).", primaryModel, describeCause(exception));
+				if (!primaryModel.equals(FLASH_LITE_MODEL)) {
+					try {
+						return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.freeApiKey(), AiUsageService.GEMINI_FREE));
+					} catch (RuntimeException liteEx) {
+						log.info("Free Gemini flash-lite also failed for Alex ({}).", describeCause(liteEx));
+					}
+				}
 			}
 		}
 		if (!isConfigured()) {
@@ -337,7 +345,15 @@ public class GeminiReportClient {
 		if (usageService != null) {
 			usageService.requireBudget(AiUsageService.ALEX);
 		}
-		return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.apiKey(), AiUsageService.ALEX));
+		try {
+			return stripCodeFence(callGenerateText(restClient, primaryModel, body, properties.apiKey(), AiUsageService.ALEX));
+		} catch (RuntimeException exception) {
+			if (!primaryModel.equals(FLASH_LITE_MODEL)) {
+				log.info("Primary Gemini model {} failed for Alex ({}), falling back to flash-lite.", primaryModel, describeCause(exception));
+				return stripCodeFence(callGenerateText(restClient, FLASH_LITE_MODEL, body, properties.apiKey(), AiUsageService.ALEX));
+			}
+			throw exception;
+		}
 	}
 
 	public GeneratedAdvice generateAdvisorAdvice(String contextJson, List<ChatTurn> recentTurns, String userQuestion) {

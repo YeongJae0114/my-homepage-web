@@ -180,16 +180,21 @@ class TossGeminiDiscordClientsTest {
 	void alexWritesWithTheFreeKeyFirstAndThenWithinItsOwnBudget() {
 		RestClient.Builder builder = RestClient.builder().baseUrl("https://gemini.test");
 		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-		String url = "https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent";
-		server.expect(times(2), requestTo(url)).andExpect(header("x-goog-api-key", "free-key"))
-				.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		String primaryUrl = "https://gemini.test/v1beta/models/gemini-flash-latest:generateContent";
+		String liteUrl = "https://gemini.test/v1beta/models/gemini-flash-lite-latest:generateContent";
+		for (int i = 0; i < 2; i++) {
+			server.expect(once(), requestTo(primaryUrl)).andExpect(header("x-goog-api-key", "free-key"))
+					.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+			server.expect(once(), requestTo(liteUrl)).andExpect(header("x-goog-api-key", "free-key"))
+					.andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS));
+		}
 		AiUsageService usage = mock(AiUsageService.class);
 		doThrow(new IllegalStateException("예산")).when(usage).requireBudget(AiUsageService.ALEX);
 		GeminiReportClient client = new GeminiReportClient(
 				new PortfolioProperties.Gemini("https://gemini.test", "paid-key", "free-key", "gemini-flash-latest", "", Duration.ofSeconds(10)),
 				builder.build(), new IntegrationStatus(), usage, 0L);
 
-		// Two calls, both stopped before the paid key.
+		// Two calls, both try free key (primary -> flash-lite) and stop before the paid key.
 		for (int i = 0; i < 2; i++) {
 			org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.writeForAlex("", "{}", false)).hasMessage("예산");
 		}

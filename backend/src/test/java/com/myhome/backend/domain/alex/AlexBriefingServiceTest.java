@@ -125,7 +125,7 @@ class AlexBriefingServiceTest {
 
 		assertThat(briefing.parts().get(4).speech()).isEqualTo("먼저 새 칩 주문이 12% 늘었습니다.");
 		assertThat(briefing.parts().get(5).speech()).isEqualTo("코스피가 새 기록을 썼습니다.");
-		assertThat(briefing.parts().get(6).speech()).isEqualTo("좋은 하루 보내세요.");
+		assertThat(briefing.parts().get(6).speech()).isEqualTo("이상으로 오늘 아침 브리핑을 마치겠습니다. 오늘도 편안하고 좋은 하루 보내세요.");
 	}
 
 	@Test
@@ -166,7 +166,7 @@ class AlexBriefingServiceTest {
 		at("2026-12-27T07:00");
 		assertThat(service.today().parts()).extracting(Part::step).containsExactly(0, 0, 3, 3, 4);
 		assertThat(service.today().parts().get(1).focus()).isEqualTo(table);
-		assertThat(service.today().parts().get(4).speech()).isEqualTo("좋은 하루 보내세요.");
+		assertThat(service.today().parts().get(4).speech()).isEqualTo("이상으로 오늘 아침 브리핑을 마치겠습니다. 오늘도 편안하고 좋은 하루 보내세요.");
 		verify(kis, never()).fetchOverseasIndex(anyString());
 	}
 
