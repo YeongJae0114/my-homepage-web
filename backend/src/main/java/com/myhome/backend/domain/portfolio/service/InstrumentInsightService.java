@@ -15,6 +15,9 @@ public interface InstrumentInsightService {
 
 	InstrumentInsightResponse getInsight(Long instrumentId, String range);
 
+	/** The same with prices and figures asked for again now, not up to an hour old. */
+	InstrumentInsightResponse getFreshInsight(Long instrumentId);
+
 	/** The index fund a stock is compared with, or null when there is no fair one. */
 	record IndexHistory(String label, NavigableMap<LocalDate, BigDecimal> closes) {
 	}

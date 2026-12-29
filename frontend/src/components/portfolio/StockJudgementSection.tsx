@@ -54,11 +54,9 @@ export function StockJudgementSection({ instrumentId, facts }: { instrumentId: n
       <section className="rounded-lg border border-white/10 p-4" aria-live="polite">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-zinc-100">가격 판단</h3>
-          {data ? null : (
-            <ActionButton disabled={loading} onClick={() => void load()}>
-              {loading ? "분석 중…" : "AI 분석"}
-            </ActionButton>
-          )}
+          <ActionButton disabled={loading} onClick={() => void load()}>
+            {loading ? "분석 중…" : data ? "다시 분석" : "AI 분석"}
+          </ActionButton>
         </div>
         <FormMessage error={error} />
         {data ? (
@@ -75,8 +73,9 @@ export function StockJudgementSection({ instrumentId, facts }: { instrumentId: n
               </p>
             ) : null}
             <p className="text-[11px] leading-relaxed text-zinc-400">
+              {data.priceDate ? `시세 ${data.priceDate.slice(5).split("-").map(Number).join("/")} · ` : null}분석{" "}
               {new Date(data.writtenAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}{" "}
-              기준 · 업종 평균·이익 성장률 미반영 · {AI_NOTE}
+              · 업종 평균·이익 성장률 미반영 · {AI_NOTE}
             </p>
           </div>
         ) : null}
@@ -84,7 +83,7 @@ export function StockJudgementSection({ instrumentId, facts }: { instrumentId: n
       {facts.length > 0 ? (
         <section className="rounded-lg border border-white/10 p-4">
           <h3 className="mb-1 text-sm font-medium text-zinc-100">지표</h3>
-          <FactRows facts={[...facts, ...(data?.longRun ?? [])]} />
+          <FactRows facts={data?.facts ?? facts} />
         </section>
       ) : null}
     </>

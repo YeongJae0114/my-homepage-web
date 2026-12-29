@@ -565,7 +565,9 @@ export type StockJudgement = {
   riskLevel: string;
   riskReasons: string[];
   watch: string;
-  longRun: ReportFact[];
+  /** Exactly what the AI was given. */
+  facts?: ReportFact[];
+  priceDate?: string | null;
   writtenAt: string;
 };
 export type EconomyResponse = {

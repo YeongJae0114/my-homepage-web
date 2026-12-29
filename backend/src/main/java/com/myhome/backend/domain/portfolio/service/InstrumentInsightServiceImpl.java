@@ -170,6 +170,20 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 				OffsetDateTime.ofInstant(market.fetchedAt(), SEOUL));
 	}
 
+	@Override
+	public InstrumentInsightResponse getFreshInsight(Long instrumentId) {
+		instrumentRepository.findById(instrumentId).ifPresent(instrument -> {
+			cache.remove(instrumentId);
+			kisCache.remove("valuation:" + instrumentId);
+			kisCache.remove("recent:" + instrument.getSymbol());
+			Benchmark benchmark = benchmarkFor(instrument);
+			if (benchmark != null) {
+				kisCache.remove("benchmark:" + benchmark.symbol());
+			}
+		});
+		return getInsight(instrumentId);
+	}
+
 	private CachedMarketBundle loadMarketBundle(Instrument instrument, String range) {
 		Instant now = clock.instant();
 		CachedMarketBundle tossBundle = fetchTossBundleIfConfigured(instrument, now);

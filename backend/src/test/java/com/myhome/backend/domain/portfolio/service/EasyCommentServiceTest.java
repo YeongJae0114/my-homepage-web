@@ -80,7 +80,7 @@ class EasyCommentServiceTest {
 		when(insight.metrics()).thenReturn(mock(CandleMetrics.class));
 		when(insight.facts()).thenReturn(List.of(new SectionFact("이익 대비 주가 (PER)", "31.20배")));
 		when(insight.holdingQuantity()).thenReturn(new BigDecimal("98765"));
-		when(insights.getInsight(1L)).thenReturn(insight);
+		when(insights.getFreshInsight(1L)).thenReturn(insight);
 		when(insights.closes(any(), any(), any())).thenReturn(new TreeMap<>());
 		when(instruments.findById(1L)).thenReturn(Optional.of(mock(Instrument.class)));
 		when(gemini.writeForEvents(anyString(), anyString(), eq(false))).thenReturn("""
@@ -96,6 +96,7 @@ class EasyCommentServiceTest {
 		ArgumentCaptor<String> input = ArgumentCaptor.forClass(String.class);
 		verify(gemini, times(1)).writeForEvents(anyString(), input.capture(), eq(false));
 		assertThat(input.getValue()).contains("31.20배").doesNotContain("98765");
+		assertThat(judgement.facts()).as("the screen shows what the AI was given").isEqualTo(insight.facts());
 	}
 
 	@Test

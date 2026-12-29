@@ -95,8 +95,8 @@ public final class InsightDtos {
 		}
 	}
 
-	/** AI's reading of the figures. The levels are one of a fixed few words; longRun holds the figures only this reading uses. */
+	/** AI's reading of the figures. The levels are one of a fixed few words; facts are exactly what the AI was given, as of priceDate. */
 	public record StockJudgement(String summary, String priceLevel, List<String> priceReasons, String riskLevel,
-			List<String> riskReasons, String watch, List<SectionFact> longRun, OffsetDateTime writtenAt) {
+			List<String> riskReasons, String watch, List<SectionFact> facts, LocalDate priceDate, OffsetDateTime writtenAt) {
 	}
 }

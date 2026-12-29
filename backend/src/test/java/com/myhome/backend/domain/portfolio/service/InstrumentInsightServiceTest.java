@@ -79,6 +79,23 @@ class InstrumentInsightServiceTest {
 	}
 
 	@Test
+	void asksTheBrokerAgainForAFreshReading() {
+		instrument(AssetClass.EQUITY, Region.KR);
+		benchmark("069500", LAST_DAY);
+		when(kis.fetchValuation(any(), any())).thenReturn(new KisValuation(new BigDecimal("12.30"), null, null, null))
+				.thenReturn(new KisValuation(new BigDecimal("12.90"), null, null, null));
+		LocalDate recent = LAST_DAY.minusDays(10);
+		when(kis.fetchDomesticDailyPrices("000001", recent, LAST_DAY)).thenReturn(List.of(new KisDailyPrice(LAST_DAY, new BigDecimal("111"))))
+				.thenReturn(List.of(new KisDailyPrice(LAST_DAY, new BigDecimal("125"))));
+
+		assertThat(service.getInsight(1L).metrics().latestClose()).isEqualByComparingTo("111");
+		assertThat(service.getInsight(1L).metrics().latestClose()).as("kept for a while").isEqualByComparingTo("111");
+		InstrumentInsightResponse fresh = service.getFreshInsight(1L);
+		assertThat(fresh.metrics().latestClose()).isEqualByComparingTo("125");
+		assertThat(fresh.valuation().per()).isEqualByComparingTo("12.90");
+	}
+
+	@Test
 	void leavesTheComparisonOutWhenItWouldNotBeFair() {
 		instrument(AssetClass.EQUITY, Region.US);
 		benchmark("360750", LAST_DAY.minusDays(1));
