@@ -439,7 +439,7 @@ export function AiReportPanel({ onOpenCoach, initialReportId }: AiReportPanelPro
 
           {!loadingList && !detail && reports.length === 0 ? (
             <EmptyState>
-              {geminiConfigured
+              {geminiConfigured || !integrations
                 ? marketFilter === "ALL" && datePreset === "ALL"
                   ? "아직 저장된 브리핑이 없습니다. 상단에서 '🇺🇸 미장 브리핑' 또는 '🇰🇷 국장 브리핑'을 눌러보세요."
                   : "선택한 조건(분류·기간)에 해당하는 브리핑이 없습니다."

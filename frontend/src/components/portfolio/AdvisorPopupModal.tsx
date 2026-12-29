@@ -247,7 +247,7 @@ type AdvisorPopupModalProps = {
 export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt, onClose }: AdvisorPopupModalProps) {
   const { data: profile, reload: reloadProfile } = usePortfolioResource(loadProfile);
   const { data: threads, reload: reloadThreads } = usePortfolioResource(loadThreads);
-  const { data: integrations } = usePortfolioResource(loadIntegrations);
+  const { data: integrations, error: integrationsError, reload: reloadIntegrations } = usePortfolioResource(loadIntegrations);
   const handleError = usePortfolioErrorHandler();
 
   const [activeThread, setActiveThread] = useState<AdvisorThreadDetail | null>(null);
@@ -711,7 +711,16 @@ export function AdvisorPopupModal({ open, initialPrompt, onConsumeInitialPrompt,
           <div className="grid gap-3.5">
             <FormMessage error={feedback.error} success={feedback.success} />
 
-            {!coachConfigured ? (
+            {/* Not knowing the state is not the same as having no key. */}
+            {!integrations && integrationsError ? (
+              <div className="rounded-2xl border border-amber-300/25 bg-amber-400/10 p-3.5 text-xs leading-relaxed text-amber-200">
+                서버에서 AI 연결 상태를 받지 못했습니다. 서버를 업데이트하는 중일 수 있으니 잠시 뒤 다시 시도해 주세요.{" "}
+                <button type="button" onClick={() => void reloadIntegrations()} className="min-h-9 font-medium underline hover:text-amber-100">
+                  다시 시도
+                </button>
+              </div>
+            ) : null}
+            {integrations && !coachConfigured ? (
               <div className="rounded-2xl border border-amber-300/25 bg-amber-400/10 p-3.5 text-xs leading-relaxed text-amber-200">
                 `OPENAI_API_KEY`나 `GEMINI_API_KEY`가 설정되어 있지 않아 AI 코치 응답을 생성할 수 없습니다. 키를 등록한 뒤 이용해 주세요.
               </div>
