@@ -178,11 +178,16 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 		}
 
 		LocalDate today = LocalDate.ofInstant(now, SEOUL);
+		LocalDate from = switch (range) {
+			case "6M" -> today.minusMonths(6);
+			case "1Y" -> today.minusYears(1);
+			// ponytail: five years is about 13 KIS calls; ask for weekly prices if a longer range is wanted.
+			case "ALL" -> today.minusYears(5);
+			default -> today.minusMonths(3);
+		};
 		List<Price> stored = switch (range) {
-			case "6M" -> priceRepository.findByInstrumentIdAndPriceDateGreaterThanEqualOrderByPriceDateAsc(
-					instrument.getId(), today.minusMonths(6));
-			case "1Y" -> priceRepository.findByInstrumentIdAndPriceDateGreaterThanEqualOrderByPriceDateAsc(
-					instrument.getId(), today.minusYears(1));
+			case "6M", "1Y" -> priceRepository.findByInstrumentIdAndPriceDateGreaterThanEqualOrderByPriceDateAsc(
+					instrument.getId(), from);
 			case "ALL" -> priceRepository.findByInstrumentIdOrderByPriceDateAsc(instrument.getId());
 			default -> priceRepository.findTop60ByInstrumentIdOrderByPriceDateDesc(instrument.getId());
 		};
@@ -192,17 +197,14 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 			merged.put(p.getPriceDate(),
 					new DailyCandle(p.getPriceDate(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), p.getClosePrice(), null));
 		}
+		// Stored closes begin at the first purchase, so the days before it come from KIS.
+		history(instrument.getMarket(), instrument.getSymbol(), from).tailMap(from, true).forEach((date, price) -> {
+			BigDecimal close = price.closePrice();
+			merged.put(date, new DailyCandle(date, orElse(price.open(), close), orElse(price.high(), close),
+					orElse(price.low(), close), close, null));
+		});
 		if (tossBundle != null) {
-			LocalDate rangeStart = switch (range) {
-				case "6M" -> today.minusMonths(6);
-				case "1Y" -> today.minusYears(1);
-				default -> null;
-			};
-			for (DailyCandle candle : tossBundle.candles()) {
-				if (rangeStart == null || !candle.date().isBefore(rangeStart)) {
-					merged.put(candle.date(), candle);
-				}
-			}
+			tossBundle.candles().forEach(candle -> merged.put(candle.date(), candle));
 		}
 
 		List<DailyCandle> candles = List.copyOf(merged.values());
@@ -293,21 +295,32 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 
 	@Override
 	public NavigableMap<LocalDate, BigDecimal> closes(Market market, String symbol, LocalDate from) {
-		NavigableMap<LocalDate, BigDecimal> found = fromKis("closes:" + symbol + ":" + from, market, () -> {
-			NavigableMap<LocalDate, BigDecimal> closes = new TreeMap<>();
+		NavigableMap<LocalDate, BigDecimal> closes = new TreeMap<>();
+		history(market, symbol, from).forEach((date, price) -> closes.put(date, price.closePrice()));
+		return closes;
+	}
+
+	/** Empty when KIS is not set up or failed. */
+	private NavigableMap<LocalDate, KisDailyPrice> history(Market market, String symbol, LocalDate from) {
+		NavigableMap<LocalDate, KisDailyPrice> found = fromKis("history:" + symbol + ":" + from, market, () -> {
+			NavigableMap<LocalDate, KisDailyPrice> days = new TreeMap<>();
 			LocalDate to = LocalDate.ofInstant(clock.instant(), SEOUL);
 			// KIS answers with about 100 days at a time, newest first. Start early so a holiday still has a price before it.
-			while (closes.isEmpty() || closes.firstKey().isAfter(from)) {
-				int before = closes.size();
-				dailyPrices(market, symbol, from.minusDays(10), to).forEach(price -> closes.put(price.date(), price.closePrice()));
-				if (closes.size() == before) {
+			while (days.isEmpty() || days.firstKey().isAfter(from)) {
+				int before = days.size();
+				dailyPrices(market, symbol, from.minusDays(10), to).forEach(price -> days.put(price.date(), price));
+				if (days.size() == before) {
 					break;
 				}
-				to = closes.firstKey().minusDays(1);
+				to = days.firstKey().minusDays(1);
 			}
-			return closes;
+			return days;
 		});
 		return found == null ? new TreeMap<>() : found;
+	}
+
+	private static BigDecimal orElse(BigDecimal value, BigDecimal fallback) {
+		return value == null ? fallback : value;
 	}
 
 	private List<KisDailyPrice> dailyPrices(Market market, String symbol, LocalDate from, LocalDate to) {
@@ -348,6 +361,8 @@ public class InstrumentInsightServiceImpl implements InstrumentInsightService {
 			} catch (RuntimeException exception) {
 				log.warn("KIS {} lookup failed: {}", key, exception.getMessage());
 			}
+			// Keys carry a start date, so yesterday's would otherwise stay forever.
+			kisCache.values().removeIf(old -> !now.isBefore(old.expiresAt()));
 			cached = new CachedKis(value, now.plus(value == null ? INTRADAY_TTL : ttl(market, now)));
 			kisCache.put(key, cached);
 		}

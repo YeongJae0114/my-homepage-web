@@ -23,7 +23,7 @@ const INSIGHT_RANGES: { id: InsightRange; label: string }[] = [
   { id: "3M", label: "3개월" },
   { id: "6M", label: "6개월" },
   { id: "1Y", label: "1년" },
-  { id: "ALL", label: "전체" },
+  { id: "ALL", label: "5년" },
 ];
 
 function TradeReason({ trade, onSaved }: { trade: TradeRecord; onSaved: () => Promise<void> }) {
@@ -157,7 +157,7 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
                       : "border border-white/10 bg-white/[0.04] text-zinc-400"
                   }`}
                 >
-                  {data.source === "TOSS" ? "토스 60일 일봉" : "저장 시세"}
+                  {data.source === "TOSS" ? "토스 시세" : "종가 기준"}
                 </span>
               ) : null}
             </div>
@@ -195,7 +195,7 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
 
           {data && data.source !== "TOSS" ? (
             <p className="rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs text-zinc-400">
-              토스증권 Open API 키(`TOSS_CLIENT_ID`, `TOSS_CLIENT_SECRET`)를 등록하면 60일 일봉 추세, 투자 유의사항, 국내 수급 동향이 자동으로 표시됩니다. 현재는 DB에 수집된 시세 이력을 보여줍니다.
+              토스 시세를 받지 못해 한국투자증권 시세와 저장된 종가로 보여줍니다. 거래량, 투자 유의사항, 국내 수급은 빠질 수 있습니다.
             </p>
           ) : null}
 
@@ -215,7 +215,7 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
               <div className="rounded-lg border border-white/10 p-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span>가격 추이 ({data.candles.length}거래일)</span>
+                    <span>가격 추이 ({loading ? "불러오는 중…" : `${data.candles.length}거래일`})</span>
                     {data.periodReturnPct != null ? (
                       <span
                         className={cn("font-mono font-medium", profitClassName(data.periodReturnPct))}
@@ -260,7 +260,7 @@ export function InstrumentInsightModal({ instrumentId, accounts, showDecimals = 
                   </div>
                 ) : null}
                 {data.candles.length < 2 ? (
-                  <EmptyState>표시할 일별 시세가 아직 충분하지 않습니다 (2일 이상 누적 시 차트 표시).</EmptyState>
+                  <EmptyState>증권사에서 과거 시세를 받지 못했습니다. 10분쯤 뒤에 다시 열어 주세요.</EmptyState>
                 ) : (
                   <div className="h-48 w-full sm:h-56">
                     <ResponsiveContainer width="100%" height="100%">

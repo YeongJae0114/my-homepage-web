@@ -74,7 +74,8 @@ class InstrumentInsightServiceTest {
 		assertThat(insight.marketComparison()).isEqualTo(
 				new MarketComparison("코스피200", new BigDecimal("7.00"), new BigDecimal("7.00")));
 		verify(kis, times(1)).fetchValuation(any(), any());
-		verify(kis, times(1)).fetchDomesticDailyPrices(any(), any(), any());
+		verify(kis, times(1)).fetchDomesticDailyPrices(eq("069500"), any(), any());
+		verify(kis, times(1)).fetchDomesticDailyPrices(eq("000001"), any(), any());
 	}
 
 	@Test
@@ -114,6 +115,26 @@ class InstrumentInsightServiceTest {
 
 		assertThat(service.closes(Market.KRX, "069500", from)).containsKeys(from, LAST_DAY);
 		verify(kis, times(2)).fetchDomesticDailyPrices(any(), any(), any());
+	}
+
+	@Test
+	void drawsEveryRangeForAStockWithoutStoredPrices() {
+		instrument(AssetClass.BOND, Region.KR);
+		when(prices.findTop60ByInstrumentIdOrderByPriceDateDesc(1L)).thenReturn(List.of());
+		when(kis.fetchDomesticDailyPrices(eq("000001"), any(), any())).thenAnswer(call -> {
+			LocalDate start = call.getArgument(1);
+			LocalDate end = call.getArgument(2);
+			return IntStream.range(0, 100).mapToObj(end::minusDays).filter(date -> !date.isBefore(start))
+					.map(date -> new KisDailyPrice(date, BigDecimal.TEN, BigDecimal.TEN, new BigDecimal("12"), new BigDecimal("9"))).toList();
+		});
+
+		for (var expected : java.util.Map.of("3M", LAST_DAY.minusMonths(3), "6M", LAST_DAY.minusMonths(6),
+				"1Y", LAST_DAY.minusYears(1), "ALL", LAST_DAY.minusYears(5)).entrySet()) {
+			InstrumentInsightResponse insight = service.getInsight(1L, expected.getKey());
+			assertThat(insight.candles().get(0).date()).as(expected.getKey()).isEqualTo(expected.getValue());
+			assertThat(insight.candles().get(insight.candles().size() - 1).date()).isEqualTo(LAST_DAY);
+			assertThat(insight.periodHigh()).isEqualByComparingTo("12");
+		}
 	}
 
 	/** Flat, then 3% higher on the stock's last day and 50% higher on any day after it. */
