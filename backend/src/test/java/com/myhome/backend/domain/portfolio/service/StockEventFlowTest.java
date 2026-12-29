@@ -9,7 +9,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 
+import com.myhome.backend.domain.portfolio.client.DartClient;
+import com.myhome.backend.domain.portfolio.client.DartClient.DartFiling;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender;
 import com.myhome.backend.domain.portfolio.client.DiscordNotificationSender.DiscordEmbedMessage;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
@@ -64,6 +68,7 @@ class StockEventFlowTest {
 	@Autowired private StockEventService service;
 
 	private final SecClient sec = mock(SecClient.class);
+	private final DartClient dart = mock(DartClient.class);
 	private final StockCalendarClient calendar = mock(StockCalendarClient.class);
 	private final GeminiReportClient gemini = mock(GeminiReportClient.class);
 	private final MarketNewsRssClient news = mock(MarketNewsRssClient.class);
@@ -106,9 +111,9 @@ class StockEventFlowTest {
 			}
 			return NotificationLog.builder().status(delivered ? DeliveryStatus.SENT : DeliveryStatus.FAILED).build();
 		});
-		collector = new StockEventCollector(trackedStocks, events, filings, profiles, sec, calendar,
+		collector = new StockEventCollector(trackedStocks, events, filings, profiles, sec, dart, calendar,
 				mock(KisClient.class), mock(TossInvestClient.class), clock, 0);
-		notifier = new StockEventNotifier(trackedStocks, events, filings, profiles, logs, discord, sec, gemini, news,
+		notifier = new StockEventNotifier(trackedStocks, events, filings, profiles, logs, discord, sec, dart, gemini, news,
 				mock(DashboardService.class), clock);
 	}
 
@@ -236,6 +241,68 @@ class StockEventFlowTest {
 		notifier.sendDigest();
 		assertThat(sent).hasSize(1);
 		assertThat(sent.get(0).fields().get(0).value()).contains("엔비디아 · 공시 (HTTP 403)");
+	}
+
+	/** Names and notice text as DART writes them. */
+	@Test
+	void followsAKoreanStockThroughDart() {
+		Instrument company = instruments.save(Instrument.builder().symbol("009150").name("삼성전기").market(Instrument.Market.KRX)
+				.tradingCurrency("KRW").instrumentType(Instrument.InstrumentType.STOCK)
+				.underlyingAssetClass(Instrument.AssetClass.EQUITY).exposureRegion(Instrument.Region.KR)
+				.taxType(Instrument.TaxType.DOMESTIC_STOCK).priceSource(Instrument.PriceSource.KIS).active(true).watched(true).build());
+		String results = "연결재무제표기준영업(잠정)실적(공정공시)";
+		List<DartFiling> notices = new ArrayList<>(List.of(dartFiling("1", results, "2026-01-23"), dartFiling("2", results, "2026-04-30"),
+				dartFiling("3", "[기재정정]" + results, "2026-05-04"), dartFiling("4", results, "2026-07-29"), dartFiling("5", results, "2026-10-28")));
+		when(dart.isConfigured()).thenReturn(true);
+		when(dart.findCorpCode("009150")).thenReturn("00126371");
+		when(dart.fetchFilings(anyString(), any(), isNull())).thenAnswer(call -> List.copyOf(notices));
+		when(dart.fetchFilings(anyString(), any(), eq("I"))).thenAnswer(call -> List.copyOf(notices));
+		when(dart.fetchText("6")).thenReturn("결산실적공시 예고(안내공시) 2. 결산대상기간 시작일 2026-01-01 종료일 2026-12-31 3. 결산실적 공시예정일 2027-01-26");
+		when(dart.fetchText("7")).thenReturn("1. 일시 및 장소 일시 2027-01-13 13:30 3. IR 목적 투자자 이해 증진 6. 주요 내용 경영실적");
+		collector.refreshNewStocks();
+		assertThat(earnings(company)).returns(Status.ESTIMATED, StockEvent::getStatus);
+		assertThat(StockEventCollector.dates(earnings(company))).isEqualTo("1/15~1/29");
+		notifier.sendFilings();
+		assertThat(sent).as("history is stored without messages").isEmpty();
+
+		now = Instant.parse("2027-01-07T06:00:00Z");
+		notices.add(dartFiling("10", "기업설명회(IR)개최(안내공시)", "2027-01-07"));
+		when(dart.fetchText("10")).thenReturn("1. 일시 및 장소 일시 2027-01-27 13:30 3. IR 목적 2026년 4분기 경영실적 설명");
+		collector.pollDomesticFilings();
+		assertThat(earnings(company)).returns(Status.LIKELY, StockEvent::getStatus).returns(LocalDate.parse("2027-01-27"), StockEvent::getDateFrom);
+
+		now = Instant.parse("2027-01-08T06:00:00Z");
+		notices.add(dartFiling("6", "결산실적공시예고(안내공시)", "2027-01-08"));
+		notices.add(dartFiling("7", "기업설명회(IR)개최(안내공시)", "2027-01-08"));
+		notices.add(dartFiling("8", "횡령ㆍ배임혐의발생", "2027-01-08"));
+		collector.pollDomesticFilings();
+		assertThat(earnings(company)).returns(Status.CONFIRMED, StockEvent::getStatus).returns(LocalDate.parse("2027-01-26"), StockEvent::getDateFrom);
+		assertThat(events.findByInstrumentIdOrderByIdAsc(company.getId()))
+				.anyMatch(event -> event.getTitle().startsWith("기업설명회") && LocalDate.parse("2027-01-13").equals(event.getDateFrom()));
+		when(dart.fetchText("8")).thenReturn("원문");
+		notifier.sendFilings();
+		assertThat(sent).as("the date notices go into the morning digest").hasSize(1);
+		assertThat(sent.get(0).title()).isEqualTo("🚨 삼성전기 · 횡령ㆍ배임혐의발생");
+		assertThat(sent.get(0).fields().get(0).value()).contains("쉬운 요약", "rcpNo=8");
+
+		now = Instant.parse("2027-01-26T06:00:00Z");
+		notices.add(dartFiling("9", results, "2027-01-26"));
+		collector.pollDomesticFilings();
+		assertThat(events.findByInstrumentIdOrderByIdAsc(company.getId()).stream().filter(event -> event.getEventType() == Type.EARNINGS))
+				.singleElement().returns(Status.DONE, StockEvent::getStatus);
+
+		doThrow(new IllegalStateException("DART: 등록되지 않은 키입니다.")).when(dart).fetchFilings(anyString(), any(), isNull());
+		collector.pollDomesticFilings();
+		assertThat(profiles.findById(company.getId()).orElseThrow().getFilingsError()).isEqualTo("DART: 등록되지 않은 키입니다.");
+	}
+
+	private static DartFiling dartFiling(String receiptNo, String name, String date) {
+		return new DartFiling(receiptNo, name, LocalDate.parse(date), false);
+	}
+
+	private StockEvent earnings(Instrument stock) {
+		return events.findByInstrumentIdOrderByIdAsc(stock.getId()).stream()
+				.filter(event -> event.getEventType() == Type.EARNINGS).findFirst().orElseThrow();
 	}
 
 	@Test

@@ -27,6 +27,7 @@ import {
 } from "./labels";
 import { EmptyState, FormMessage, GroupSwitch, Panel } from "./fields";
 import { TabPanelSkeleton } from "./PortfolioSkeleton";
+import { EconomyPanel } from "./EconomyPanel";
 import { UpcomingEvents } from "./StockEventOverview";
 
 const CashflowIsaPanel = lazy(() => import("./CashflowIsaPanel").then((m) => ({ default: m.CashflowIsaPanel })));
@@ -317,6 +318,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               onAskCoach={onAskCoach}
             />
           </Suspense>
+          <EconomyPanel />
         </>
       ) : (
         <>

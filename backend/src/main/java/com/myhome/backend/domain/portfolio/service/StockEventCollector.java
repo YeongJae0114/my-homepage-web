@@ -1,5 +1,7 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.client.DartClient;
+import com.myhome.backend.domain.portfolio.client.DartClient.DartFiling;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisCorporateEvent;
 import com.myhome.backend.domain.portfolio.client.SecClient;
@@ -26,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -35,6 +38,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +58,11 @@ public class StockEventCollector {
 	static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 	static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
 	static final String EARNINGS_TITLE = "실적 발표";
+	/** The form of every Korean filing; their names say the rest. */
+	static final String DART = "DART";
+	/** A year of results, and a month for the ones that are late. */
+	private static final int DART_HISTORY_DAYS = 394;
+	private static final int DART_NOTICE_DAYS = 60;
 	private static final Duration FILING_HISTORY = Duration.ofDays(90);
 	/** After a long outage, or when a stock is watched again, older filings are stored without a message. */
 	private static final Duration NEWS_AGE = Duration.ofDays(7);
@@ -64,6 +73,7 @@ public class StockEventCollector {
 	private final StockFilingRepository filingRepository;
 	private final StockProfileRepository profileRepository;
 	private final SecClient secClient;
+	private final DartClient dartClient;
 	private final StockCalendarClient calendarClient;
 	private final KisClient kisClient;
 	private final TossInvestClient tossClient;
@@ -73,20 +83,21 @@ public class StockEventCollector {
 	@Autowired
 	public StockEventCollector(TrackedStocks trackedStocks, StockEventRepository eventRepository,
 			StockFilingRepository filingRepository, StockProfileRepository profileRepository, SecClient secClient,
-			StockCalendarClient calendarClient, KisClient kisClient, TossInvestClient tossClient) {
-		this(trackedStocks, eventRepository, filingRepository, profileRepository, secClient, calendarClient, kisClient,
+			DartClient dartClient, StockCalendarClient calendarClient, KisClient kisClient, TossInvestClient tossClient) {
+		this(trackedStocks, eventRepository, filingRepository, profileRepository, secClient, dartClient, calendarClient, kisClient,
 				tossClient, Clock.systemUTC(), 350L);
 	}
 
 	StockEventCollector(TrackedStocks trackedStocks, StockEventRepository eventRepository,
 			StockFilingRepository filingRepository, StockProfileRepository profileRepository, SecClient secClient,
-			StockCalendarClient calendarClient, KisClient kisClient, TossInvestClient tossClient, Clock clock,
+			DartClient dartClient, StockCalendarClient calendarClient, KisClient kisClient, TossInvestClient tossClient, Clock clock,
 			long callIntervalMillis) {
 		this.trackedStocks = trackedStocks;
 		this.eventRepository = eventRepository;
 		this.filingRepository = filingRepository;
 		this.profileRepository = profileRepository;
 		this.secClient = secClient;
+		this.dartClient = dartClient;
 		this.calendarClient = calendarClient;
 		this.kisClient = kisClient;
 		this.tossClient = tossClient;
@@ -143,12 +154,27 @@ public class StockEventCollector {
 
 	/** New SEC filings of every followed US stock. */
 	public void pollFilings() {
+		poll(Tracked::usStock, this::fetchFilings);
+	}
+
+	/** New DART filings of every followed Korean stock. */
+	public void pollDomesticFilings() {
+		if (dartClient.isConfigured()) {
+			poll(Tracked::domesticStock, stock -> {
+				if (fetchDomesticFilings(stock).stream().anyMatch(filing -> DartRules.touchesEarnings(filing.getTitle()))) {
+					refreshDomesticEarnings(stock);
+				}
+			});
+		}
+	}
+
+	private void poll(Predicate<Tracked> which, Consumer<Tracked> fetch) {
 		for (Tracked stock : trackedStocks.load().values()) {
-			if (stock.usStock()) {
+			if (which.test(stock)) {
 				try {
-					fetchFilings(stock);
+					fetch.accept(stock);
 				} catch (RuntimeException exception) {
-					log.warn("SEC filings failed for {}: {}", stock.instrument().getSymbol(), reason(exception));
+					log.warn("Filings failed for {}: {}", stock.instrument().getSymbol(), reason(exception));
 				}
 				pause();
 			}
@@ -159,6 +185,10 @@ public class StockEventCollector {
 		try {
 			if (stock.usStock()) {
 				refreshEarnings(stock);
+			} else if (stock.domesticStock() && dartClient.isConfigured()) {
+				// Each records its own failure; one must not stop the other.
+				attempt("DART", new ArrayList<>(), () -> fetchDomesticFilings(stock));
+				refreshDomesticEarnings(stock);
 			}
 			refreshCorporateEvents(stock);
 			updateProfile(stock.id(), profile -> profile.setRefreshedAt(clock.instant()));
@@ -198,6 +228,106 @@ public class StockEventCollector {
 		});
 	}
 
+	/** Stores what is new since the last look and returns it. */
+	private List<StockFiling> fetchDomesticFilings(Tracked stock) {
+		Long id = stock.id();
+		StockProfile before = profile(id);
+		Instant now = clock.instant();
+		LocalDate today = LocalDate.ofInstant(now, SEOUL);
+		boolean firstLook = before.getFilingsOkAt() == null;
+		try {
+			// A few days of overlap: DART gives no time of day, and what is already stored is skipped.
+			LocalDate from = firstLook ? today.minusDays(FILING_HISTORY.toDays())
+					: LocalDate.ofInstant(before.getFilingsOkAt(), SEOUL).minusDays(3);
+			List<StockFiling> fresh = store(id, dartClient.fetchFilings(corpCode(stock), from, null).stream()
+					.map(filing -> new Found(filing.receiptNo(), DART, null, new FilingRules.Rule(DartRules.level(filing.name()), filing.name()),
+							filing.pageUrl(), filing.filedOn().equals(today) ? now : filing.filedOn().atTime(9, 0).atZone(SEOUL).toInstant()))
+					.toList(), firstLook, before.isAlertsEnabled());
+			updateProfile(id, profile -> {
+				profile.setFilingsOkAt(now);
+				profile.setFilingsError(null);
+			});
+			return fresh;
+		} catch (RuntimeException exception) {
+			updateProfile(id, profile -> profile.setFilingsError(clip(reason(exception), 300)));
+			throw exception;
+		}
+	}
+
+	/** The company's own notice of the date; else an investor meeting about results; else last year's date plus 52 weeks. */
+	private void refreshDomesticEarnings(Tracked stock) {
+		Long id = stock.id();
+		LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
+		try {
+			String corpCode = corpCode(stock);
+			LocalDate from = today.minusDays(DART_HISTORY_DAYS);
+			List<DartFiling> history = new ArrayList<>(dartClient.fetchFilings(corpCode, from, "I"));
+			history.addAll(dartClient.fetchFilings(corpCode, from, "A"));
+			List<DartFiling> results = DartRules.results(history);
+			LocalDate expected = DartRules.estimate(results);
+
+			LocalDate announced = null;
+			LocalDate resultsMeeting = null;
+			List<Collected> meetings = new ArrayList<>();
+			for (DartFiling notice : history) {
+				boolean resultsDate = DartRules.isResultsDateNotice(notice.name());
+				if (notice.corrected() || notice.filedOn().isBefore(today.minusDays(DART_NOTICE_DAYS))
+						|| !(resultsDate || DartRules.isMeetingNotice(notice.name()))) {
+					continue;
+				}
+				String text = dartClient.fetchText(notice.receiptNo());
+				LocalDate date = DartRules.plannedDate(notice.name(), text);
+				if (date == null || date.isBefore(today)) {
+					continue;
+				}
+				if (resultsDate) {
+					announced = earlier(announced, date);
+					continue;
+				}
+				meetings.add(new Collected("DART:" + notice.receiptNo(), Type.COMPANY, "기업설명회 (IR)", date, "회사 공시 (DART)",
+						notice.pageUrl()));
+				if (DartRules.aboutResults(text) && expected != null
+						&& Math.abs(ChronoUnit.DAYS.between(date, expected)) <= EarningsDates.RESULT_WINDOW_DAYS) {
+					resultsMeeting = earlier(resultsMeeting, date);
+				}
+			}
+			saveCollected(id, "DART:", today, meetings);
+			NextDate next = announced == null && resultsMeeting != null
+					? new NextDate(resultsMeeting, null, Status.LIKELY, "기업설명회 공시 (DART)")
+					: EarningsDates.combine(today, announced, expected, null);
+			StockEvent open = openEarnings(eventRepository.findByInstrumentIdOrderByIdAsc(id));
+			if (open != null && open.getDateFrom() != null) {
+				results.stream()
+						.filter(filing -> !filing.filedOn().isBefore(open.getDateFrom().minusDays(EarningsDates.RESULT_WINDOW_DAYS)))
+						.min(Comparator.comparing(DartFiling::filedOn))
+						.ifPresent(filing -> complete(open, filing.filedOn(), "DART 공시로 확인", filing.pageUrl()));
+			}
+			applyEarnings(id, today, next, false);
+			updateProfile(id, profile -> {
+				profile.setEarningsOkAt(clock.instant());
+				profile.setEarningsError(null);
+			});
+		} catch (RuntimeException exception) {
+			updateProfile(id, profile -> profile.setEarningsError(clip(reason(exception), 300)));
+		}
+	}
+
+	private static LocalDate earlier(LocalDate known, LocalDate date) {
+		return known == null || date.isBefore(known) ? date : known;
+	}
+
+	private String corpCode(Tracked stock) {
+		String known = profile(stock.id()).getCik();
+		String corpCode = known != null ? known : dartClient.findCorpCode(stock.instrument().getSymbol());
+		if (corpCode == null) {
+			throw new IllegalStateException("DART 목록에 없는 종목입니다");
+		}
+		if (known == null) {
+			updateProfile(stock.id(), profile -> profile.setCik(corpCode));
+		}
+		return corpCode;
+	}
+
 	/** Reads the filing list, stores what is new, and closes the earnings entry when the results are in it. */
 	private List<SecFiling> fetchFilings(Tracked stock) {
 		Long id = stock.id();
@@ -208,7 +338,9 @@ public class StockEventCollector {
 				throw new IllegalStateException("SEC 목록에 없는 종목입니다");
 			}
 			List<SecFiling> filings = secClient.fetchFilings(cik);
-			storeFilings(id, cik, filings, before.getFilingsOkAt() == null, before.isAlertsEnabled());
+			store(id, filings.stream().map(filing -> new Found(filing.accession(), filing.form(), filing.items(),
+					FilingRules.classify(filing.form(), filing.items()), secClient.pageUrl(cik, filing), filing.acceptedAt())).toList(),
+					before.getFilingsOkAt() == null, before.isAlertsEnabled());
 			completeEarnings(id, cik, filings);
 			updateProfile(id, profile -> {
 				profile.setCik(cik);
@@ -222,22 +354,23 @@ public class StockEventCollector {
 		}
 	}
 
-	private void storeFilings(Long id, String cik, List<SecFiling> filings, boolean firstLook, boolean alertsEnabled) {
+	private record Found(String accession, String form, String items, FilingRules.Rule rule, String url, Instant filedAt) {
+	}
+
+	private List<StockFiling> store(Long id, List<Found> filings, boolean firstLook, boolean alertsEnabled) {
 		Instant now = clock.instant();
 		Set<String> seen = filingRepository.findAccessions(id);
 		List<StockFiling> fresh = new ArrayList<>();
-		for (SecFiling filing : filings) {
-			if (filing.acceptedAt().isBefore(now.minus(FILING_HISTORY)) || !seen.add(filing.accession())) {
+		for (Found filing : filings) {
+			if (filing.filedAt().isBefore(now.minus(FILING_HISTORY)) || !seen.add(filing.accession())) {
 				continue;
 			}
-			FilingRules.Rule rule = FilingRules.classify(filing.form(), filing.items());
-			boolean announce = !firstLook && alertsEnabled && rule.level() != Level.REFERENCE
-					&& filing.acceptedAt().isAfter(now.minus(NEWS_AGE));
-			fresh.add(new StockFiling(id, filing.accession(), clip(filing.form(), 20), clip(filing.items(), 200), rule.level(),
-					clip(rule.title(), 200), secClient.pageUrl(cik, filing), filing.acceptedAt(),
-					announce ? Notice.PENDING : Notice.NONE));
+			boolean announce = !firstLook && alertsEnabled && filing.rule().level() != Level.REFERENCE
+					&& filing.filedAt().isAfter(now.minus(NEWS_AGE));
+			fresh.add(new StockFiling(id, filing.accession(), clip(filing.form(), 20), clip(filing.items(), 200), filing.rule().level(),
+					clip(filing.rule().title(), 200), filing.url(), filing.filedAt(), announce ? Notice.PENDING : Notice.NONE));
 		}
-		filingRepository.saveAll(fresh);
+		return filingRepository.saveAll(fresh);
 	}
 
 	private void completeEarnings(Long id, String cik, List<SecFiling> filings) {
@@ -254,15 +387,17 @@ public class StockEventCollector {
 						: foreign && "6-K".equals(filing.form()) && open.lastDate().isBefore(today)
 								&& !filing.filedOn().isBefore(open.getDateFrom()))
 				.min(Comparator.comparing(SecFiling::acceptedAt))
-				.ifPresent(filing -> {
-					open.setStatus(Status.DONE);
-					open.setDateFrom(filing.filedOn());
-					open.setDateTo(null);
-					open.setSource("SEC 공시로 확인");
-					open.setSourceUrl(secClient.pageUrl(cik, filing));
-					open.setChangeNote(null);
-					save(open);
-				});
+				.ifPresent(filing -> complete(open, filing.filedOn(), "SEC 공시로 확인", secClient.pageUrl(cik, filing)));
+	}
+
+	private void complete(StockEvent open, LocalDate announcedOn, String source, String url) {
+		open.setStatus(Status.DONE);
+		open.setDateFrom(announcedOn);
+		open.setDateTo(null);
+		open.setSource(source);
+		open.setSourceUrl(url);
+		open.setChangeNote(null);
+		save(open);
 	}
 
 	private void applyEarnings(Long id, LocalDate today, NextDate next, boolean incomplete) {

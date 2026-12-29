@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class StockEventScheduler {
 
+	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
 	private final StockEventCollector collector;
 	private final StockEventNotifier notifier;
 
@@ -24,6 +26,9 @@ public class StockEventScheduler {
 		if (secAcceptsFilings(ZonedDateTime.now(ZoneId.of("America/New_York")))) {
 			collector.pollFilings();
 		}
+		if (dartAcceptsFilings(ZonedDateTime.now(StockEventScheduler.SEOUL))) {
+			collector.pollDomesticFilings();
+		}
 		notifier.sendFilings();
 	}
 
@@ -31,6 +36,12 @@ public class StockEventScheduler {
 	static boolean secAcceptsFilings(ZonedDateTime newYork) {
 		return newYork.getDayOfWeek() != DayOfWeek.SATURDAY && newYork.getDayOfWeek() != DayOfWeek.SUNDAY
 				&& newYork.getHour() >= 6 && newYork.getHour() <= 22;
+	}
+
+	/** Korean filings come in on weekdays, the last exchange notices in the early evening. */
+	static boolean dartAcceptsFilings(ZonedDateTime seoul) {
+		return seoul.getDayOfWeek() != DayOfWeek.SATURDAY && seoul.getDayOfWeek() != DayOfWeek.SUNDAY
+				&& seoul.getHour() >= 7 && seoul.getHour() <= 20;
 	}
 
 	@Scheduled(cron = "${portfolio.schedule.stock-schedule:0 30 6 * * *}", zone = "Asia/Seoul")

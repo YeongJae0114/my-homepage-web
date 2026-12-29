@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.client.DartClient;
 import com.myhome.backend.domain.portfolio.client.GeminiReportClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.dto.StockEventDtos.EventInput;
@@ -68,6 +69,7 @@ public class StockEventService {
 	private final TrackedStocks trackedStocks;
 	private final GeminiReportClient geminiClient;
 	private final KisClient kisClient;
+	private final DartClient dartClient;
 	private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
 	@Transactional(readOnly = true)
@@ -221,8 +223,8 @@ public class StockEventService {
 		List<SourceCheck> checks = new ArrayList<>();
 		if (instrument.getInstrumentType() == InstrumentType.ETF) {
 			checks.add(new SourceCheck("실적·공시", SourceState.OFF, null, "ETF라 해당 없음"));
-		} else if (domestic) {
-			checks.add(new SourceCheck("실적·공시", SourceState.OFF, null, "국내 종목은 DART 연결 후 지원"));
+		} else if (domestic && !dartClient.isConfigured()) {
+			checks.add(new SourceCheck("실적·공시", SourceState.OFF, null, "OpenDART 연결 필요"));
 		} else {
 			checks.add(check("실적일", profile == null ? null : profile.getEarningsOkAt(), profile == null ? null : profile.getEarningsError()));
 			checks.add(check("공시", profile == null ? null : profile.getFilingsOkAt(), profile == null ? null : profile.getFilingsError()));

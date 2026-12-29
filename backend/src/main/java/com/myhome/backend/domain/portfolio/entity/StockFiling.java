@@ -14,7 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** An SEC filing already seen, so the same one is never announced twice. */
+/** A filing with the SEC, or with DART (form "DART", accession is its receipt number), already seen, so the same one is never announced twice. */
 @Getter
 @Entity
 @Table(name = "portfolio_stock_filings")

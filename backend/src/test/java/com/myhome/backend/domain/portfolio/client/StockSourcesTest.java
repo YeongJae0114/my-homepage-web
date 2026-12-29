@@ -2,18 +2,27 @@ package com.myhome.backend.domain.portfolio.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.myhome.backend.domain.portfolio.client.DartClient.DartFiling;
 import com.myhome.backend.domain.portfolio.client.SecClient.SecFiling;
 import com.myhome.backend.domain.portfolio.client.StockCalendarClient.CompanyEvent;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.EconomyResponse;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -78,6 +87,67 @@ class StockSourcesTest {
 				LocalDate.parse("2027-01-06"), "Investor and Financial Analyst Q&A", "https://investor.nvidia.com/a"));
 		assertThat(calendar.companyEvents("KO")).isEmpty();
 		server.verify();
+	}
+
+	@Test
+	void readsDartFilingsAndTheirText() throws Exception {
+		DartClient dart = new DartClient(builder.build(), "https://dart", "key");
+		server.expect(requestTo("https://dart/corpCode.xml?crtfc_key=key")).andRespond(withSuccess(zip("""
+				<?xml version="1.0" encoding="UTF-8"?><result><list><corp_code>00434003</corp_code><corp_name>다코</corp_name>\
+				<stock_code> </stock_code></list><list><corp_code>00126380</corp_code><corp_name>삼성전자</corp_name>\
+				<stock_code>005930</stock_code></list></result>""".getBytes(StandardCharsets.UTF_8)), MediaType.APPLICATION_OCTET_STREAM));
+		String list = "https://dart/list.json?crtfc_key=key&corp_code=00126380&bgn_de=20261201&page_no=%d&page_count=100&pblntf_ty=I";
+		server.expect(requestTo(list.formatted(1))).andRespond(json("""
+				{"status":"000","message":"정상","page_no":1,"total_page":2,"list":[{"rcept_no":"20261218800001","report_nm":"기업설명회(IR)개최(안내공시)   ",
+				 "rcept_dt":"20261218","rm":"유정"}]}"""));
+		server.expect(requestTo(list.formatted(2))).andRespond(json("""
+				{"status":"000","message":"정상","page_no":2,"total_page":2,"list":[{"rcept_no":"20261201800001","report_nm":"현금ㆍ현물배당결정","rcept_dt":"20261201","rm":"유"}]}"""));
+		server.expect(requestTo("https://dart/document.xml?crtfc_key=key&rcept_no=20261201800001")).andRespond(withSuccess(
+				zip("<html><style>p{}</style><p>결산실적&nbsp;공시예정일</p>".getBytes("MS949")), MediaType.APPLICATION_OCTET_STREAM));
+		server.expect(requestTo("https://dart/document.xml?crtfc_key=key&rcept_no=1")).andRespond(withSuccess(
+				"<result><status>014</status><message>파일이 존재하지 않습니다.</message></result>", MediaType.APPLICATION_XML));
+
+		assertThat(dart.findCorpCode("005935")).as("a preferred share files with its common share").isEqualTo("00126380");
+		assertThat(dart.findCorpCode("999999")).isNull();
+		assertThat(dart.fetchFilings("00126380", LocalDate.parse("2026-12-01"), "I")).containsExactly(
+				new DartFiling("20261218800001", "기업설명회(IR)개최(안내공시)", LocalDate.parse("2026-12-18"), true),
+				new DartFiling("20261201800001", "현금ㆍ현물배당결정", LocalDate.parse("2026-12-01"), false));
+		assertThat(dart.fetchText("20261201800001")).contains("결산실적 공시예정일").doesNotContain("p{}");
+		assertThatThrownBy(() -> dart.fetchText("1")).hasMessage("DART: 파일이 존재하지 않습니다.");
+		server.verify();
+	}
+
+	@Test
+	void showsTheOtherFiguresWhenOneFredSeriesFails() {
+		RestClient.Builder fredBuilder = RestClient.builder();
+		MockRestServiceServer fred = MockRestServiceServer.bindTo(fredBuilder).ignoreExpectOrder(true).build();
+		fred.expect(ExpectedCount.once(), requestTo(containsString("series_id=UNRATE"))).andRespond(withStatus(HttpStatus.BAD_REQUEST));
+		fred.expect(ExpectedCount.times(8), requestTo(containsString("/series/observations"))).andRespond(json("""
+				{"observations":[{"date":"2026-12-25","value":"."},{"date":"2026-12-24","value":"4.12"},{"date":"2026-12-23","value":"4.05"}]}"""));
+		fred.expect(ExpectedCount.times(4), requestTo(containsString("/release/dates"))).andRespond(json("""
+				{"release_dates":[{"release_id":10,"date":"2027-01-13"}]}"""));
+
+		EconomyResponse economy = new FredClient(fredBuilder.build(), "https://fred", "key").fetch();
+		assertThat(economy.indicators()).hasSize(9).allSatisfy(item -> {
+			if (item.id().equals("UNRATE")) {
+				assertThat(item.value()).isNull();
+			} else {
+				assertThat(item.value()).isEqualByComparingTo("4.12");
+				assertThat(item.previous()).isEqualByComparingTo("4.05");
+				assertThat(item.date()).isEqualTo("2026-12-24");
+			}
+		});
+		assertThat(economy.releases()).hasSize(4).allMatch(release -> release.date().equals(LocalDate.parse("2027-01-13")));
+		assertThat(new FredClient(fredBuilder.build(), "https://fred", " ").fetch().configured()).isFalse();
+	}
+
+	private static byte[] zip(byte[] content) throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+			zip.putNextEntry(new ZipEntry("a.xml"));
+			zip.write(content);
+		}
+		return bytes.toByteArray();
 	}
 
 	@Test

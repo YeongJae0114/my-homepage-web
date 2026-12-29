@@ -115,3 +115,7 @@ portfolio:
   alpha-vantage-key: ${ALPHA_VANTAGE_API_KEY:}
   # How this server names itself to the SEC, which has no keys: a name and a contact. Empty uses a generic name.
   sec-user-agent: ${SEC_USER_AGENT:}
+  # Korean filings and earnings dates.
+  opendart-key: ${OPENDART_API_KEY:}
+  # US rates, prices and jobs, shown on the market screen only: FRED's terms forbid storing them or giving them to AI.
+  fred-key: ${FRED_API_KEY:}

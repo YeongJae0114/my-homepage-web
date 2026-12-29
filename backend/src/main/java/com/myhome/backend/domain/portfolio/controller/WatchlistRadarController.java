@@ -1,5 +1,7 @@
 package com.myhome.backend.domain.portfolio.controller;
 
+import com.myhome.backend.domain.portfolio.client.FredClient;
+import com.myhome.backend.domain.portfolio.dto.EconomyDtos.EconomyResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.MarketRadarResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.QuickWatchRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketRadarDtos.WatchlistItem;
@@ -23,6 +25,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class WatchlistRadarController {
 
 	private final MarketRadarService marketRadarService;
+	private final FredClient fredClient;
+
+	/** Fetched from FRED on every call: its terms do not allow keeping the data. */
+	@GetMapping("/economy")
+	public EconomyResponse getEconomy() {
+		return fredClient.fetch();
+	}
 
 	@GetMapping("/market-radar")
 	public MarketRadarResponse getMarketRadar(@RequestParam(defaultValue = "false") boolean refresh) {

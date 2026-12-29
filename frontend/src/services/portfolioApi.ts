@@ -538,6 +538,19 @@ export type BriefingSide = {
   }[];
 };
 
+export type EconomyIndicator = {
+  id: string;
+  name: string;
+  unit: string;
+  value: number | null;
+  previous: number | null;
+  date: string | null;
+};
+export type EconomyResponse = {
+  configured: boolean;
+  indicators: EconomyIndicator[];
+  releases: { name: string; date: string }[];
+};
 export type RadarQuoteItem = {
   symbol: string;
   name: string;
@@ -722,6 +735,7 @@ export const portfolioApi = {
     }),
   getMarketRadar: (refresh = false) =>
     fetchJson<MarketRadarResponse>(`/portfolio/market-radar?refresh=${refresh}`),
+  getEconomy: () => fetchJson<EconomyResponse>("/portfolio/economy"),
   getWatchlist: () => fetchJson<WatchlistItem[]>("/portfolio/watchlist"),
   quickAddWatch: (input: QuickWatchInput) =>
     fetchJson<WatchlistItem>("/portfolio/watchlist/quick-add", json("POST", input)),

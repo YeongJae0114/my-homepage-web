@@ -37,6 +37,11 @@ public class TrackedStocks {
 			return instrument.getMarket() != Market.KRX && instrument.getInstrumentType() == InstrumentType.STOCK;
 		}
 
+		/** Only these file with DART under their own name. */
+		public boolean domesticStock() {
+			return instrument.getMarket() == Market.KRX && instrument.getInstrumentType() == InstrumentType.STOCK;
+		}
+
 		public String label() {
 			return "%s %s (%s)".formatted(held() ? "[보유]" : "[관심]", instrument.getName(), instrument.getSymbol());
 		}
