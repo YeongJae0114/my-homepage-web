@@ -15,8 +15,10 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -109,8 +111,8 @@ public class DiscordNotificationSender {
 		}
 
 		try {
-			String webhook = properties.webhookFor(message.marketResearch());
-			buildPayloads(message, now).forEach(payload -> post(webhook, payload));
+			List<Map<String, Object>> payloads = buildPayloads(message, now);
+			webhooks(message).forEach(webhook -> payloads.forEach(payload -> post(webhook, payload)));
 			integrationStatus.record(IntegrationStatus.DISCORD, true, "발송 성공: " + clip(message.title(), 40));
 			return saveLog(message, DeliveryStatus.SENT, null, now);
 		} catch (RuntimeException exception) {
@@ -119,6 +121,16 @@ public class DiscordNotificationSender {
 			integrationStatus.record(IntegrationStatus.DISCORD, true, "발송 실패: " + clip(safeReason, 80));
 			return saveLog(message, DeliveryStatus.FAILED, safeReason, now);
 		}
+	}
+
+	/** A test goes to every channel, so the owner sees that each one is connected. */
+	private Set<String> webhooks(DiscordEmbedMessage message) {
+		String main = properties.webhookUrl().trim();
+		return switch (message.eventType()) {
+			case TEST -> new LinkedHashSet<>(List.of(main, properties.marketWebhook(), properties.eventWebhook()));
+			case STOCK_SCHEDULE, STOCK_FILING -> Set.of(properties.eventWebhook());
+			default -> Set.of(message.marketResearch() ? properties.marketWebhook() : main);
+		};
 	}
 
 	/** A report is several messages in a row, which can hit Discord's rate limit: wait as long as it asks, then go on. */

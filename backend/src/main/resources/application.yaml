@@ -109,6 +109,7 @@ portfolio:
   discord:
     webhook-url: ${DISCORD_WEBHOOK_URL:}
     market-webhook-url: ${DISCORD_MARKET_WEBHOOK_URL:}
+    event-webhook-url: ${DISCORD_EVENT_WEBHOOK_URL:}
     public-portfolio-url: ${PORTFOLIO_PUBLIC_URL:}
     quiet-hours-enabled: ${DISCORD_QUIET_HOURS_ENABLED:true}
   # Optional second source for US earnings dates (free key, one call a day).

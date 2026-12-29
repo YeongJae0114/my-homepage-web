@@ -179,7 +179,7 @@ public class AlertServiceImpl implements AlertService {
 				null,
 				null,
 				"🔔 포트폴리오 Discord 알림 연결 확인",
-				"홈서버 백엔드에서 보낸 테스트 메시지입니다. 장중 목표가·급등락 알림과 AI 브리핑이 이 채널로 전송됩니다.",
+				"홈서버 백엔드에서 보낸 테스트 메시지입니다. 연결된 모든 채널에 같은 메시지를 보냅니다.",
 				DiscordNotificationSender.COLOR_REPORT_EMERALD,
 				List.of(new EmbedField("상태", "연결 정상", true))), true);
 		if (sent.getStatus() == DeliveryStatus.FAILED) {

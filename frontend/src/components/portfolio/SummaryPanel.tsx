@@ -242,14 +242,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
   const empty = data.accounts.length === 0;
   const { summary, performance, attribution } = data;
   const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
-  // Only what the investments earned. Money put in, taken out or traded is listed apart and never added to it.
+  // Only what the investments earned. Money put in, taken out or traded is listed in AttributionPanel.
   const periodGain = attribution?.investmentGain ?? summary.dayChange?.investmentGain ?? null;
-  const flow = attribution?.netContribution ?? 0;
-  const moneyMoves = [
-    { label: flow < 0 ? "뺀 돈" : "새로 넣은 돈", amount: Math.abs(flow) },
-    { label: "산 금액", amount: attribution?.boughtAmount ?? 0 },
-    { label: "판 금액", amount: attribution?.soldAmount ?? 0 },
-  ].filter((move) => move.amount > 0);
   const canSyncMarket = data.integrations.kis.configured || data.integrations.kexim.configured;
   const latestBrief = recentReports?.find((r) => r.status === "READY" && r.headline);
 
@@ -400,12 +394,6 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                   </span>
                 ) : null}
               </span>
-              {moneyMoves.map((move) => (
-                <span key={move.label} className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-                  <span className="text-zinc-400">{move.label}</span>
-                  <span className="font-mono font-medium tabular-nums text-zinc-100">{money(move.amount)}</span>
-                </span>
-              ))}
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
                 <span className="text-zinc-400">누적 평가손익</span>
                 <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
@@ -530,10 +518,9 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                 value={changeMoney(periodGain)}
                 detail={
                   attribution
-                    ? [
-                        attribution.clampedToTrackingStart ? `기록 시작 ${attribution.baseDate.slice(5)}~` : `${attribution.baseDate} 대비`,
-                        ...moneyMoves.map((move) => `${move.label} ${money(move.amount)}`),
-                      ].join(" · ")
+                    ? attribution.clampedToTrackingStart
+                      ? `기록 시작 ${attribution.baseDate.slice(5)}~`
+                      : `${attribution.baseDate} 대비`
                     : "이전 날짜 기록이 쌓이면 표시"
                 }
                 valueClassName={profitClassName(periodGain)}

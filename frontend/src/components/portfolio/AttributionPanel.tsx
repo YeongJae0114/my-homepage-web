@@ -201,24 +201,26 @@ export function AttributionPanel({
             </div>
           </div>
 
-          <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 text-xs sm:p-4">
-            <span className="font-medium text-zinc-400">내가 움직인 돈 (번 돈에 넣지 않음)</span>
-            <dl className="grid gap-2 sm:grid-cols-3">
-              {[
-                { label: "💵 넣고 뺀 돈", value: signedMoney(active.netContribution) },
-                { label: "🛒 산 금액", value: money(active.boughtAmount) },
-                { label: "🏷️ 판 금액", value: money(active.soldAmount) },
-              ].map((item) => (
-                <div key={item.label} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded-lg bg-white/[0.03] px-2.5 py-2">
-                  <dt className="text-zinc-400">{item.label}</dt>
-                  <dd className="font-mono font-semibold tabular-nums text-zinc-100">{item.value}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="leading-relaxed text-zinc-400">
-              순자산 {signedMoney(active.netWorthChange)} = 넣고 뺀 돈 {signedMoney(active.netContribution)} + 번 돈 {signedMoney(active.investmentGain)}
-            </p>
-          </div>
+          {active.netContribution || active.boughtAmount || active.soldAmount ? (
+            <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 text-xs sm:p-4">
+              <span className="font-medium text-zinc-400">내가 움직인 돈 (번 돈에 넣지 않음)</span>
+              <dl className="grid gap-2 sm:grid-cols-3">
+                {[
+                  { label: "💵 넣고 뺀 돈", value: signedMoney(active.netContribution) },
+                  { label: "🛒 산 금액", value: money(active.boughtAmount) },
+                  { label: "🏷️ 판 금액", value: money(active.soldAmount) },
+                ].map((item) => (
+                  <div key={item.label} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 rounded-lg bg-white/[0.03] px-2.5 py-2">
+                    <dt className="text-zinc-400">{item.label}</dt>
+                    <dd className="font-mono font-semibold tabular-nums text-zinc-100">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="leading-relaxed text-zinc-400">
+                순자산 {signedMoney(active.netWorthChange)} = 넣고 뺀 돈 {signedMoney(active.netContribution)} + 번 돈 {signedMoney(active.investmentGain)}
+              </p>
+            </div>
+          ) : null}
 
           {/* Per-Holding Contribution Ranking (Consolidated Across Accounts) */}
           {holdings.length > 0 ? (

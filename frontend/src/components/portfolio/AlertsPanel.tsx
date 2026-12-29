@@ -147,7 +147,7 @@ export function AlertsPanel({ initialInstrumentId = null }: AlertsPanelProps) {
     setMessage({});
     try {
       await portfolioApi.sendTestNotification();
-      setMessage({ success: "Discord로 테스트 알림을 보냈습니다. 핸드폰 푸시를 확인하세요!" });
+      setMessage({ success: "연결된 모든 Discord 채널로 테스트 알림을 보냈습니다. 채널마다 도착했는지 확인하세요!" });
       await Promise.all([reloadLogs(), reloadIntegrations()]);
     } catch (err) {
       setMessage({ error: handleError(err) });
