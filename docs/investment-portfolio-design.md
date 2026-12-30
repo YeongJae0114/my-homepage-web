@@ -246,7 +246,10 @@ unique `(market, symbol)`
 | `LOAN_DRAW` / `LOAN_REPAY` | 부채 +/− | | | 대출 실행 / 원금 상환 |
 
 - DB check 제약: BUY/SELL은 `instrument_id`, `quantity > 0`, `price > 0` 필수. `amount >= 0`.
-- `// ponytail:` 해외주식은 **원화 결제 기준**(BUY/SELL에 체결 환율 기록)으로 처리하고, 외화 예수금은 v2입니다. 달러 예수금을 장기 보유하게 되면 통화별 현금 잔액을 추가합니다.
+- 현금은 계좌마다 **원화와 달러를 따로** 계산합니다. 달러로 움직인 거래는 `amount_usd`에 달러를, `amount`·`fee`·`tax`에 `fx_rate`로 바꾼 원화를 함께 저장합니다. `amount_usd`가 없으면 원화 거래이며, 이전 기록은 그대로 원화 거래입니다.
+- 달러 현금은 기준일의 최근 기준환율로 평가하고, 환율 때문에 변한 금액은 `cashFxGain`(투자로 번 돈에 포함)으로 보여 줍니다.
+- 환전은 같은 계좌의 TRANSFER_OUT / TRANSFER_IN 쌍입니다. 원화 금액이 같아서 손익과 입출금에 영향을 주지 않습니다.
+- `// ponytail:` 원화로 주문한 해외주식은 환전과 달러 매수로 나누지 않고 원화 거래 1건으로 저장합니다. 계좌 간 달러 이체는 출금과 입금으로 기록합니다.
 
 ### 3.6 수동 평가 (`manual_valuations`)
 
@@ -596,6 +599,7 @@ TWR = Π (1 + r_i) − 1
 | GET | `/api/portfolio/transactions?accountId&from&to&type` | 거래 내역 (페이징) |
 | POST / PUT / DELETE | `/api/portfolio/transactions[/{id}]` | 거래 입력·수정·삭제. 마지막 스냅샷 이후 입력분만 수정·삭제 가능 |
 | POST | `/api/portfolio/transfers` | 내 계좌 간 이체 (TRANSFER_OUT / TRANSFER_IN 쌍 생성) |
+| POST | `/api/portfolio/exchanges` | 같은 계좌의 원화·달러 환전 (TRANSFER_OUT / TRANSFER_IN 쌍 생성) |
 | GET | `/api/portfolio/transactions/csv/{template,export}` | 거래 CSV 양식 또는 전체 원장 다운로드용 파일 (`filename`, `content`) |
 | POST | `/api/portfolio/transactions/csv/{preview,import}` | 거래 CSV 미리보기 또는 일괄 저장 (`content`) |
 | POST | `/api/portfolio/holdings-import/parse` | 잔고 캡처 1장(JPEG base64)에서 종목·수량·평단·현재가·예수금 읽기. 저장하지 않음 |
@@ -815,7 +819,7 @@ quick-add로 시세 수집을 시작한다. 거래 입력은 종목을 명시적
 
 ### 아직 하지 않은 것
 
-가상자산, 증권사별 CSV 자동 변환, 포트폴리오 전체의 세후 수익과 위험 지표(변동성·MDD), 벤치마크 대비 수익률, 목표 비중과 리밸런싱, 유동 순자산, 외화 예수금, TOTP 2FA, 변경 이력(audit log), Spring Session JDBC.
+가상자산, 증권사별 CSV 자동 변환, 포트폴리오 전체의 세후 수익과 위험 지표(변동성·MDD), 벤치마크 대비 수익률, 목표 비중과 리밸런싱, 유동 순자산, TOTP 2FA, 변경 이력(audit log), Spring Session JDBC.
 
 ---
 

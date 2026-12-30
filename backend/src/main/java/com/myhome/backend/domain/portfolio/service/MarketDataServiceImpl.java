@@ -179,6 +179,9 @@ public class MarketDataServiceImpl implements MarketDataService {
 				.filter(instrument -> instrument.isActive() && (held.contains(instrument.getId()) || instrument.isWatched()))
 				.filter(Instrument::isForeignCurrency)
 				.forEach(instrument -> currencies.add(instrument.getTradingCurrency()));
+		if (replay().usdByAccount().values().stream().anyMatch(dollars -> dollars.signum() != 0)) {
+			currencies.add("USD");
+		}
 		return currencies;
 	}
 
@@ -229,10 +232,14 @@ public class MarketDataServiceImpl implements MarketDataService {
 
 	private Set<Long> heldInstrumentIds() {
 		Set<Long> held = new TreeSet<>();
-		HoldingsCalculator.replay(transactionRepository.findAllByOrderByTradeDateAscIdAsc()).positions().values().stream()
+		replay().positions().values().stream()
 				.filter(position -> position.quantity().signum() > 0)
 				.forEach(position -> held.add(position.instrumentId()));
 		return held;
+	}
+
+	private HoldingsCalculator.LedgerState replay() {
+		return HoldingsCalculator.replay(transactionRepository.findAllByOrderByTradeDateAscIdAsc());
 	}
 
 	private static void rejectFutureDate(LocalDate date) {

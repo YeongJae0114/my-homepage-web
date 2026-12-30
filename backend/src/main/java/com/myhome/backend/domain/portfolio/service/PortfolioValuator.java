@@ -70,8 +70,13 @@ public final class PortfolioValuator {
 			LocalDate priceAsOf,
 			List<HoldingValue> holdings,
 			Map<Long, BigDecimal> accountValues,
-			LedgerState ledger
+			LedgerState ledger,
+			BigDecimal usdRate
 	) {
+		public BigDecimal usdCashKrw() {
+			return ledger.usdByAccount().values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).multiply(usdRate);
+		}
+
 		public BigDecimal totalAssets() {
 			return cashEquivalent.add(investment).add(pensionInsurance);
 		}
@@ -99,6 +104,7 @@ public final class PortfolioValuator {
 		Map<Long, Account> accounts = inputs.accounts().stream()
 				.collect(Collectors.toMap(Account::getId, Function.identity()));
 
+		BigDecimal usdRate = usdRate(inputs, date);
 		BigDecimal cash = BigDecimal.ZERO;
 		BigDecimal investment = BigDecimal.ZERO;
 		BigDecimal pension = BigDecimal.ZERO;
@@ -150,7 +156,8 @@ public final class PortfolioValuator {
 				pension = pension.add(value);
 				accountValues.put(account.getId(), value);
 			} else {
-				BigDecimal balance = ledger.cashByAccount().getOrDefault(account.getId(), BigDecimal.ZERO);
+				BigDecimal balance = ledger.cashByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)
+						.add(ledger.usdByAccount().getOrDefault(account.getId(), BigDecimal.ZERO).multiply(usdRate));
 				if (PENSION_ACCOUNTS.contains(type)) {
 					pension = pension.add(balance);
 				} else {
@@ -163,7 +170,16 @@ public final class PortfolioValuator {
 			}
 		}
 
-		return new Result(date, cash, investment, pension, liabilities, scope, priceAsOf, holdings, accountValues, ledger);
+		return new Result(date, cash, investment, pension, liabilities, scope, priceAsOf, holdings, accountValues, ledger, usdRate);
+	}
+
+	/** Latest dollar rate on or before the date; without one, the rate of the last dollar entry. */
+	private static BigDecimal usdRate(Inputs inputs, LocalDate date) {
+		Map.Entry<LocalDate, BigDecimal> quote = floor(inputs.fxByCurrency().get("USD"), date);
+		return quote != null ? quote.getValue() : inputs.transactions().stream()
+				.filter(entry -> entry.getAmountUsd() != null && !entry.getTradeDate().isAfter(date))
+				.map(LedgerTransaction::getFxRate)
+				.reduce(BigDecimal.ONE, (first, last) -> last);
 	}
 
 	/**

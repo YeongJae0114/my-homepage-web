@@ -105,7 +105,7 @@ public final class PortfolioAttributionCalculator {
 					today, today, null, false, true, null, null,
 					krw(todayResult.netWorth()), krw(todayResult.netWorth()),
 					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-					BigDecimal.ZERO, BigDecimal.ZERO, null, List.of(), List.of());
+					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, List.of(), List.of());
 			return new AttributionComputation(empty, Map.of());
 		}
 
@@ -137,6 +137,7 @@ public final class PortfolioAttributionCalculator {
 		BigDecimal incomeGain = BigDecimal.ZERO;
 		BigDecimal bought = BigDecimal.ZERO;
 		BigDecimal sold = BigDecimal.ZERO;
+		BigDecimal cashFxGain = endResult.usdCashKrw().subtract(baseResult.usdCashKrw());
 
 		Map<Long, BigDecimal> instrumentBuys = new HashMap<>();
 		Map<Long, BigDecimal> instrumentSells = new HashMap<>();
@@ -152,6 +153,9 @@ public final class PortfolioAttributionCalculator {
 			Long accId = tx.getAccountId();
 			Long instId = tx.getInstrumentId();
 			AccountInstrumentKey posKey = instId == null ? null : new AccountInstrumentKey(accId, instId);
+			if (tx.getAmountUsd() != null) {
+				cashFxGain = cashFxGain.subtract(amt.multiply(BigDecimal.valueOf(HoldingsCalculator.cashDirection(tx))));
+			}
 
 			switch (tx.getType()) {
 				case OPENING -> {
@@ -360,6 +364,7 @@ public final class PortfolioAttributionCalculator {
 				krw(investmentGain),
 				krw(bought),
 				krw(sold),
+				krw(cashFxGain),
 				periodReturnRate,
 				holdingContributions,
 				accountContributions);

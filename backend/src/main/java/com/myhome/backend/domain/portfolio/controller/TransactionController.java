@@ -8,6 +8,7 @@ import com.myhome.backend.domain.portfolio.dto.TransactionDtos.MemoRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionPage;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionResponse;
+import com.myhome.backend.domain.portfolio.dto.TransactionDtos.ExchangeRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransferRequest;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.service.LedgerService;
@@ -97,6 +98,12 @@ public class TransactionController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public List<TransactionResponse> createTransfer(@Valid @RequestBody TransferRequest request) {
 		return ledgerService.createTransfer(request);
+	}
+
+	@PostMapping("/exchanges")
+	@ResponseStatus(HttpStatus.CREATED)
+	public List<TransactionResponse> createExchange(@Valid @RequestBody ExchangeRequest request) {
+		return ledgerService.createExchange(request);
 	}
 
 	@GetMapping("/holdings")

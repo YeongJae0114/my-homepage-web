@@ -20,7 +20,9 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
- * One ledger entry. {@code amount} is the real settled KRW amount, always >= 0; the type decides its sign.
+ * One ledger entry. {@code amount} is the settled KRW amount, always >= 0; the type decides its sign.
+ * With {@code amountUsd} the entry moved dollars instead of won: amount, fee and tax are then its KRW equivalents
+ * at {@code fxRate}.
  * Account and instrument are plain FK ids: the ledger is replayed in bulk, never navigated.
  */
 @Getter
@@ -70,6 +72,9 @@ public class LedgerTransaction {
 	@Column(nullable = false, precision = 19, scale = 2)
 	private BigDecimal amount;
 
+	@Column(precision = 19, scale = 2)
+	private BigDecimal amountUsd;
+
 	@Column(nullable = false, precision = 19, scale = 2)
 	private BigDecimal fee;
 
@@ -100,6 +105,7 @@ public class LedgerTransaction {
 			BigDecimal price,
 			BigDecimal fxRate,
 			BigDecimal amount,
+			BigDecimal amountUsd,
 			BigDecimal fee,
 			BigDecimal tax,
 			UUID transferGroupId,
@@ -114,6 +120,7 @@ public class LedgerTransaction {
 		this.price = price;
 		this.fxRate = fxRate == null ? BigDecimal.ONE : fxRate;
 		this.amount = amount;
+		this.amountUsd = amountUsd;
 		this.fee = fee == null ? BigDecimal.ZERO : fee;
 		this.tax = tax == null ? BigDecimal.ZERO : tax;
 		this.transferGroupId = transferGroupId;
@@ -129,6 +136,7 @@ public class LedgerTransaction {
 		this.price = source.price;
 		this.fxRate = source.fxRate;
 		this.amount = source.amount;
+		this.amountUsd = source.amountUsd;
 		this.fee = source.fee;
 		this.tax = source.tax;
 		this.transferGroupId = source.transferGroupId;

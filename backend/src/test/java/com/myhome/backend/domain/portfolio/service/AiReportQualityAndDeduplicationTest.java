@@ -202,7 +202,7 @@ class AiReportQualityAndDeduplicationTest {
 				List.of(h1, h2),
 				List.of(dcAccount),
 				List.of(),
-				List.of(), new Freshness(null, null, 0, null, List.of()),
+				List.of(), List.of(), new Freshness(null, null, 0, null, List.of()),
 				OffsetDateTime.now(ZoneOffset.UTC));
 		when(dashboardService.getDashboard(anyString(), anyString())).thenReturn(dashboard);
 		when(kisClient.isConfigured()).thenReturn(true);
@@ -296,7 +296,7 @@ class AiReportQualityAndDeduplicationTest {
 				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
 				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
 				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
-				List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.now(ZoneOffset.UTC));
+				List.of(), List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.now(ZoneOffset.UTC));
 		when(dashboardService.getDashboard(anyString())).thenReturn(emptyDashboard);
 		when(dashboardService.getDashboard(anyString(), anyString())).thenReturn(emptyDashboard);
 
@@ -357,7 +357,7 @@ class AiReportQualityAndDeduplicationTest {
 				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
 				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
 				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
-				List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
+				List.of(), List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
 		when(dashboard.getDashboard(anyString())).thenReturn(empty);
 		when(dashboard.getDashboard(anyString(), anyString())).thenReturn(empty);
 		GeminiReportClient gemini = mock(GeminiReportClient.class);
@@ -450,7 +450,7 @@ class AiReportQualityAndDeduplicationTest {
 				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
 				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
 				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
-				List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
+				List.of(), List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC)));
 		KisClient kis = mock(KisClient.class);
 		when(kis.isConfigured()).thenReturn(true);
 		when(kis.fetchDomesticDailyPrices(eq("069500"), any(), any())).thenReturn(List.of(
@@ -503,7 +503,7 @@ class AiReportQualityAndDeduplicationTest {
 				new Summary(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, null, null, null),
 				new Performance(null, null, null, null, null, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO),
 				null, List.of(), new Exposure(List.of(), List.of(), List.of()), List.of(), List.of(), List.of(), List.of(),
-				List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
+				List.of(), List.of(), new Freshness(null, null, 0, null, List.of()), OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
 		when(dashboard.getDashboard(anyString())).thenReturn(emptyDashboard);
 		when(dashboard.getDashboard(anyString(), anyString())).thenReturn(emptyDashboard);
 

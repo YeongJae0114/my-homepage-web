@@ -5,6 +5,7 @@ import {
   type AssetClass,
   type AttributionPeriod,
   type Dashboard,
+  type Holding,
   type HistoryRange,
   type Region,
   type ReportGroup,
@@ -22,11 +23,13 @@ import {
   formatKrw,
   formatNumber,
   formatPercent,
+  formatUsd,
   profitClassName,
   regionLabels,
 } from "./labels";
 import { EmptyState, FormMessage, GroupSwitch, Panel } from "./fields";
 import { TabPanelSkeleton } from "./PortfolioSkeleton";
+import { CashBalances } from "./CashBalances";
 import { EconomyPanel } from "./EconomyPanel";
 import { UpcomingEvents } from "./StockEventOverview";
 
@@ -118,6 +121,17 @@ function RefreshIcon({ spinning, className }: { spinning?: boolean; className?: 
   );
 }
 
+/** What the stock and the exchange rate each did to a US holding. Buy fees count toward the average rate. */
+function FxSplit({ holding }: { holding: Holding }) {
+  const boughtAt = holding.costKrw / (holding.avgPriceLocal * holding.quantity);
+  const now = holding.marketValueKrw / (holding.closePrice * holding.quantity);
+  return (
+    <span className="block font-mono text-xs tabular-nums text-zinc-500">
+      주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)} ({formatNumber(boughtAt)} → {formatNumber(now)}원)
+    </span>
+  );
+}
+
 type SummaryPanelProps = {
   onStart: () => void;
   onRecord: () => void;
@@ -163,6 +177,25 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
       return false;
     }
   });
+
+  const [inDollars, setInDollars] = useState(() => {
+    try {
+      return localStorage.getItem("portfolio.usd") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  function toggleDollars() {
+    setInDollars((value) => {
+      try {
+        localStorage.setItem("portfolio.usd", value ? "0" : "1");
+      } catch {
+        // storage unavailable: toggle still works for this visit
+      }
+      return !value;
+    });
+  }
 
   function toggleDecimals() {
     setShowDecimals((value) => {
@@ -231,6 +264,26 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
   const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
   const changeMoney = (value: number | null | undefined) => (!hidden && value != null && value > 0 ? `+${money(value)}` : money(value));
+
+  /** Value and total profit of one holding, in dollars for a US stock when the switch says so. */
+  const shown = (holding: Holding, showPeriod: boolean) => {
+    if (inDollars && !showPeriod && holding.tradingCurrency === "USD") {
+      const profit = holding.quantity * (holding.closePrice - holding.avgPriceLocal);
+      return {
+        value: hidden ? "$•••••" : formatUsd(holding.quantity * holding.closePrice),
+        profit,
+        profitText: hidden ? "$•••••" : `${profit > 0 ? "+" : ""}${formatUsd(profit)}`,
+        rate: (holding.closePrice / holding.avgPriceLocal - 1) * 100,
+      };
+    }
+    const profit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
+    return {
+      value: money(holding.marketValueKrw),
+      profit,
+      profitText: changeMoney(profit),
+      rate: showPeriod ? holding.periodReturnRate ?? null : holding.returnRate,
+    };
+  };
 
   if (loading && !data) {
     return <p className="py-6 text-sm text-zinc-500">불러오는 중…</p>;
@@ -448,6 +501,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
             ) : null}
           </section>
 
+          <CashBalances cash={data.cash ?? []} hidden={hidden} />
+
           {/* Desktop Top Controls & Compact Collapsible Freshness Strip (>= lg) */}
           <div className="hidden gap-3 lg:grid">
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500">
@@ -617,6 +672,20 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                     {periodLabel} 변동
                   </button>
                 </div>
+                {data.holdings.some((holding) => holding.tradingCurrency === "USD") ? (
+                  <button
+                    type="button"
+                    onClick={toggleDollars}
+                    aria-pressed={inDollars}
+                    aria-label="미국 주식을 달러로 보기"
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1 font-mono text-xs transition",
+                      inDollars ? "border-emerald-300/40 bg-emerald-300/15 text-emerald-100" : "border-white/10 text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    $ / ₩
+                  </button>
+                ) : null}
                 {holdingAccounts.length > 1 ? (
                   <div className="no-scrollbar flex max-w-full gap-1 overflow-x-auto">
                     <button
@@ -659,8 +728,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                 <div className="grid gap-2.5 md:hidden">
                   {filteredHoldings.map((holding) => {
                     const showPeriod = holdingMetricView === "period";
-                    const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
-                    const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
+                    const primary = shown(holding, showPeriod);
                     return (
                       <button
                         key={`${holding.accountId}-${holding.instrumentId}`}
@@ -681,11 +749,11 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                             </p>
                           </div>
                           <div className="shrink-0 text-right font-mono tabular-nums">
-                            <p className="text-sm font-semibold text-zinc-50">{money(holding.marketValueKrw)}</p>
+                            <p className="text-sm font-semibold text-zinc-50">{primary.value}</p>
                             <p
-                              className={cn("mt-0.5 text-xs font-medium", profitClassName(primaryProfit))}
+                              className={cn("mt-0.5 text-xs font-medium", profitClassName(primary.profit))}
                             >
-                              {changeMoney(primaryProfit)} ({formatPercent(primaryRate)})
+                              {primary.profitText} ({formatPercent(primary.rate)})
                             </p>
                           </div>
                         </div>
@@ -705,6 +773,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                           </span>
                           <span className="shrink-0 text-zinc-500">차트 · 코치 ›</span>
                         </div>
+                        {holding.fxEffect != null && !hidden ? <FxSplit holding={holding} /> : null}
                       </button>
                     );
                   })}
@@ -729,8 +798,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                     <tbody>
                       {filteredHoldings.map((holding) => {
                         const showPeriod = holdingMetricView === "period";
-                        const primaryProfit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
-                        const primaryRate = showPeriod ? holding.periodReturnRate ?? null : holding.returnRate;
+                        const primary = shown(holding, showPeriod);
                         return (
                           <tr key={`${holding.accountId}-${holding.instrumentId}`} className="border-b border-white/5">
                             <td className="py-2 pr-3 text-zinc-100">
@@ -764,11 +832,11 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                               <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> /{" "}
                               <span title={decimalHintNumber(holding.closePrice, showDecimals)} className="text-zinc-100">{formatNumber(holding.closePrice, showDecimals)}</span>
                             </td>
-                            <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{money(holding.marketValueKrw)}</td>
-                            <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(primaryProfit))}>
-                              {changeMoney(primaryProfit)}{" "}
+                            <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{primary.value}</td>
+                            <td className={cn("py-2 pr-3 text-right font-mono tabular-nums", profitClassName(primary.profit))}>
+                              {primary.profitText}{" "}
                               <span className="text-xs">
-                                ({formatPercent(primaryRate)})
+                                ({formatPercent(primary.rate)})
                               </span>
                               {!showPeriod && holding.periodChangeKrw != null && !hidden ? (
                                 <span
@@ -776,11 +844,8 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                                 >
                                   {periodLabel} {changeMoney(holding.periodChangeKrw)} ({formatPercent(holding.periodReturnRate ?? null)})
                                 </span>
-                              ) : holding.fxEffect != null && !hidden ? (
-                                <span className="block text-xs text-zinc-500">
-                                  주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)}
-                                </span>
                               ) : null}
+                              {holding.fxEffect != null && !hidden ? <FxSplit holding={holding} /> : null}
                             </td>
                             <td
                               className="py-2 text-right font-mono tabular-nums text-zinc-400"

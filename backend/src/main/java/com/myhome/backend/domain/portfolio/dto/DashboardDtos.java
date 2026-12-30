@@ -27,12 +27,16 @@ public final class DashboardDtos {
 			List<AccountSummary> accounts,
 			List<Maturity> upcomingMaturities,
 			List<SoldStock> soldStocks,
+			List<CashBalance> cash,
 			Freshness freshness,
 			OffsetDateTime calculatedAt
 	) {
 	}
 
-	/** Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping and historical period navigation. */
+	/**
+	 * Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping and historical period navigation.
+	 * cashFxGain is the part of marketGain that came from holding or exchanging dollars.
+	 */
 	public record PeriodAttribution(
 			String period,
 			String periodLabel,
@@ -52,6 +56,7 @@ public final class DashboardDtos {
 			BigDecimal investmentGain,
 			BigDecimal boughtAmount,
 			BigDecimal soldAmount,
+			BigDecimal cashFxGain,
 			BigDecimal returnRate,
 			List<HoldingContribution> holdings,
 			List<AccountContribution> accounts
@@ -118,6 +123,10 @@ public final class DashboardDtos {
 	/** Every stock with a sale, all accounts together; quantity is what is still held. */
 	public record SoldStock(Long instrumentId, String symbol, String name, LocalDate lastSoldOn, BigDecimal quantity,
 			BigDecimal realizedProfit, BigDecimal dividends) {
+	}
+
+	/** usdKrw is usd at the latest rate. */
+	public record CashBalance(Long accountId, String accountName, BigDecimal krw, BigDecimal usd, BigDecimal usdKrw) {
 	}
 
 	public record Allocation(AssetGroup group, BigDecimal amount, BigDecimal weightPercent) {

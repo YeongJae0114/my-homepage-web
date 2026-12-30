@@ -87,7 +87,7 @@ class PortfolioExportTest {
 		List<List<String>> rows = export("portfolio");
 
 		List<LedgerTransaction> stored = transactions.findAllByOrderByTradeDateAscIdAsc();
-		List<List<String>> ledger = rows.stream().filter(row -> row.size() == 16 && row.get(0).matches("\\d+")).toList();
+		List<List<String>> ledger = rows.stream().filter(row -> row.size() == 17 && row.get(0).matches("\\d+")).toList();
 		assertThat(ledger).hasSameSizeAs(stored);
 		for (int i = 0; i < stored.size(); i++) {
 			LedgerTransaction expected = stored.get(i);
@@ -103,6 +103,7 @@ class PortfolioExportTest {
 			assertNumber(row.get(14), expected.getTax());
 			boolean transfer = expected.getTransferGroupId() != null;
 			assertThat(row.get(15)).matches(transfer ? "\\d+" : "없음").isNotEqualTo(row.get(0));
+			assertThat(row.get(16)).isEqualTo("없음"); // no dollar cash moved
 		}
 
 		// All digits survive, the name keeps its spaces and rare syllables, and a missing price is told apart from zero.

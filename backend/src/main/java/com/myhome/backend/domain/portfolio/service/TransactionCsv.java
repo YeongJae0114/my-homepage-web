@@ -1,5 +1,6 @@
 package com.myhome.backend.domain.portfolio.service;
 
+import com.myhome.backend.domain.portfolio.dto.TransactionDtos.ExchangeRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransferRequest;
 import com.myhome.backend.domain.portfolio.entity.Account;
@@ -7,6 +8,7 @@ import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -43,10 +45,13 @@ final class TransactionCsv {
 			Map.entry(TransactionType.LOAN_DRAW, "대출 실행"),
 			Map.entry(TransactionType.LOAN_REPAY, "원금 상환"),
 			Map.entry(TRANSFER_OUT, "이체"));
+	private static final String TO_USD = "환전(원→달러)";
+	private static final String TO_KRW = "환전(달러→원)";
 
 	private enum Column {
 		DATE("거래일"), ACCOUNT("계좌"), TYPE("유형"), INSTRUMENT("종목"), QUANTITY("수량"), PRICE("단가"),
-		FX_RATE("체결환율"), AMOUNT("정산금액"), FEE("수수료"), TAX("세금"), TO_ACCOUNT("입금계좌"), MEMO("메모");
+		FX_RATE("체결환율"), AMOUNT("정산금액"), FEE("수수료"), TAX("세금"), TO_ACCOUNT("입금계좌"),
+		AMOUNT_USD("정산금액(USD)"), MEMO("메모");
 
 		final String title;
 
@@ -56,6 +61,10 @@ final class TransactionCsv {
 	}
 
 	private static final List<String> HEADER = Arrays.stream(Column.values()).map(column -> column.title).toList();
+
+	/** Files written before dollar entries existed. */
+	private static final List<String> OLD_HEADER = HEADER.stream()
+			.filter(title -> !title.equals(Column.AMOUNT_USD.title)).toList();
 
 	private TransactionCsv() {
 	}
@@ -72,21 +81,26 @@ final class TransactionCsv {
 			return cells.subList(0, cells.size() - 1);
 		}
 
+		private boolean exchange() {
+			return incoming != null && incoming.getAccountId().equals(trade.getAccountId());
+		}
+
 		String label() {
-			return LABELS.get(trade.getType());
+			return exchange() ? (trade.getAmountUsd() == null ? TO_USD : TO_KRW) : LABELS.get(trade.getType());
 		}
 
 		private String toAccountId() {
-			return incoming == null ? "" : incoming.getAccountId().toString();
+			return incoming == null || exchange() ? "" : incoming.getAccountId().toString();
 		}
 
 		private List<String> cells(String account, String toAccount, String instrument) {
 			return List.of(
 					trade.getTradeDate().toString(), account, label(), instrument,
 					number(trade.getQuantity()), number(trade.getPrice()),
-					trade.getQuantity() == null ? "" : number(trade.getFxRate()),
+					trade.getQuantity() == null && (trade.getAmountUsd() == null || exchange()) ? "" : number(trade.getFxRate()),
 					number(trade.getAmount()), optionalNumber(trade.getFee()), optionalNumber(trade.getTax()),
-					toAccount, escapeMemo(text(trade.getMemo())));
+					toAccount, number(exchange() && trade.getAmountUsd() == null ? incoming.getAmountUsd() : trade.getAmountUsd()),
+					escapeMemo(text(trade.getMemo())));
 		}
 	}
 
@@ -97,8 +111,24 @@ final class TransactionCsv {
 			return "이체".equals(type) || "TRANSFER".equalsIgnoreCase(type);
 		}
 
+		boolean exchange() {
+			return TO_USD.equals(value(Column.TYPE)) || TO_KRW.equals(value(Column.TYPE));
+		}
+
+		ExchangeRequest exchangeRequest(Map<Long, Account> accounts) {
+			requireEmpty(Column.INSTRUMENT, Column.QUANTITY, Column.PRICE, Column.FX_RATE, Column.FEE, Column.TAX,
+					Column.TO_ACCOUNT);
+			BigDecimal dollars = decimal(Column.AMOUNT_USD, 17, 2, false);
+			if (dollars == null) {
+				throw error("환전한 달러 금액을 입력하세요");
+			}
+			return new ExchangeRequest(accountId(Column.ACCOUNT, accounts), date(), TO_USD.equals(value(Column.TYPE)),
+					dollars, decimal(Column.AMOUNT, 17, 0, false), memo());
+		}
+
 		TransferRequest transferRequest(Map<Long, Account> accounts) {
-			requireEmpty(Column.INSTRUMENT, Column.QUANTITY, Column.PRICE, Column.FX_RATE, Column.FEE, Column.TAX);
+			requireEmpty(Column.INSTRUMENT, Column.QUANTITY, Column.PRICE, Column.FX_RATE, Column.FEE, Column.TAX,
+					Column.AMOUNT_USD);
 			BigDecimal amount = decimal(Column.AMOUNT, 17, 0, false);
 			if (amount == null) {
 				throw error("이체 금액을 입력하세요");
@@ -117,8 +147,12 @@ final class TransactionCsv {
 			}
 			boolean priced = type == TransactionType.BUY || type == TransactionType.SELL
 					|| (type == TransactionType.OPENING && instrument != null);
+			BigDecimal dollars = decimal(Column.AMOUNT_USD, 17, 2, true);
 			if (!priced) {
-				requireEmpty(Column.QUANTITY, Column.PRICE, Column.FX_RATE);
+				requireEmpty(Column.QUANTITY, Column.PRICE);
+				if (dollars == null) {
+					requireEmpty(Column.FX_RATE);
+				}
 			}
 			BigDecimal fxRate = decimal(Column.FX_RATE, 13, 6, false);
 			if (instrument != null && !instrument.isForeignCurrency()
@@ -128,8 +162,21 @@ final class TransactionCsv {
 			return new TransactionRequest(accountId(Column.ACCOUNT, accounts), type, date(),
 					instrument == null ? null : instrument.getId(),
 					decimal(Column.QUANTITY, 20, 8, false), decimal(Column.PRICE, 15, 4, false), fxRate,
-					decimal(Column.AMOUNT, 17, 0, true), decimal(Column.FEE, 17, 0, true),
-					decimal(Column.TAX, 17, 0, true), memo(), false);
+					dollars != null ? dollars : decimal(Column.AMOUNT, 17, 0, true),
+					charge(Column.FEE, dollars, fxRate), charge(Column.TAX, dollars, fxRate), memo(), false,
+					dollars == null ? null : "USD");
+		}
+
+		/** The file holds fee and tax in won. A whole won is well under half a cent, so the cents come back exactly. */
+		private BigDecimal charge(Column column, BigDecimal dollars, BigDecimal fxRate) {
+			BigDecimal won = decimal(column, 17, 0, true);
+			if (won == null || dollars == null) {
+				return won;
+			}
+			if (fxRate == null) {
+				throw error("달러 거래에 수수료·세금이 있으면 체결환율을 입력하세요");
+			}
+			return won.divide(fxRate, 2, RoundingMode.HALF_UP);
 		}
 
 		LedgerValidationException error(String message) {
@@ -246,7 +293,7 @@ final class TransactionCsv {
 		for (Entry entry : entries) {
 			LedgerTransaction trade = entry.trade();
 			appendRow(csv, entry.cells(accountLabel(accounts.get(trade.getAccountId())),
-					entry.incoming() == null ? "" : accountLabel(accounts.get(entry.incoming().getAccountId())),
+					entry.toAccountId().isEmpty() ? "" : accountLabel(accounts.get(entry.incoming().getAccountId())),
 					trade.getInstrumentId() == null ? "" : instrumentCode(instruments.get(trade.getInstrumentId()))));
 		}
 		return csv.toString();
@@ -360,8 +407,20 @@ final class TransactionCsv {
 		}
 		cells.add(field.toString());
 		addRow(rows, cells, rowStart);
-		if (rows.isEmpty() || !rows.get(0).cells().stream().map(String::strip).toList().equals(HEADER)) {
+		List<String> header = rows.isEmpty() ? List.of() : rows.get(0).cells().stream().map(String::strip).toList();
+		if (header.equals(OLD_HEADER)) {
+			rows.replaceAll(row -> {
+				List<String> widened = new ArrayList<>(row.cells());
+				widened.add(Math.min(Column.AMOUNT_USD.ordinal(), widened.size()), "");
+				return new Row(row.line(), widened);
+			});
+		} else if (!header.equals(HEADER)) {
 			throw new LedgerValidationException("CSV 열 제목과 순서가 양식과 다릅니다. 양식을 내려받아 사용하세요");
+		}
+		for (Row row : rows) {
+			if (row.cells().size() != HEADER.size()) {
+				throw row.error("열 개수가 양식과 다릅니다");
+			}
 		}
 		return rows.subList(1, rows.size());
 	}
@@ -370,10 +429,6 @@ final class TransactionCsv {
 		if (cells.stream().allMatch(String::isBlank)) {
 			return;
 		}
-		Row row = new Row(line, cells);
-		if (cells.size() != HEADER.size()) {
-			throw row.error("열 개수가 양식과 다릅니다");
-		}
-		rows.add(row);
+		rows.add(new Row(line, cells));
 	}
 }

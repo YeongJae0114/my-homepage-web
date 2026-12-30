@@ -209,15 +209,18 @@ public class PortfolioExportService {
 			}
 		}
 		Map<Long, Account> accounts = byId(inputs);
-		return section("4. 거래 원장 전체 [저장값]", List.of("정산금액은 항상 양수이며 늘고 주는 방향은 거래유형이 정합니다."),
-				"거래ID,거래일,거래유형,계좌ID,계좌이름,종목ID,종목코드,종목명,수량,체결가,통화,환율,정산금액(KRW),수수료(KRW),세금(KRW),이체 상대 거래ID",
+		return section("4. 거래 원장 전체 [저장값]", List.of("정산금액은 항상 양수이며 늘고 주는 방향은 거래유형이 정합니다.",
+						"정산금액(USD)이 있으면 달러 현금이 움직인 거래이고, KRW 금액은 그 환율로 바꾼 값입니다. 비어 있으면 원화 현금이 움직였습니다.",
+						"같은 계좌 안의 이체 입금·출금 한 쌍은 환전입니다."),
+				"거래ID,거래일,거래유형,계좌ID,계좌이름,종목ID,종목코드,종목명,수량,체결가,통화,환율,정산금액(KRW),수수료(KRW),세금(KRW),이체 상대 거래ID,정산금액(USD)",
 				inputs.transactions().stream().map(t -> {
 					Instrument i = t.getInstrumentId() == null ? null : inputs.instruments().get(t.getInstrumentId());
 					Long other = transfers.getOrDefault(t.getTransferGroupId(), List.of()).stream()
 							.map(LedgerTransaction::getId).filter(id -> !id.equals(t.getId())).findFirst().orElse(null);
 					return row(t.getId(), t.getTradeDate(), t.getType(), t.getAccountId(), accounts.get(t.getAccountId()).getName(),
 							t.getInstrumentId(), code(i), i == null ? null : i.getName(), t.getQuantity(), t.getPrice(),
-							i == null ? "KRW" : i.getTradingCurrency(), t.getFxRate(), t.getAmount(), t.getFee(), t.getTax(), other);
+							i == null ? "KRW" : i.getTradingCurrency(), t.getFxRate(), t.getAmount(), t.getFee(), t.getTax(), other,
+							t.getAmountUsd());
 				}).toList());
 	}
 
@@ -251,16 +254,19 @@ public class PortfolioExportService {
 		Map<Long, BigDecimal> securities = new HashMap<>();
 		now.holdings().forEach(h -> securities.merge(h.account().getId(), h.valuation().marketValueKrw(), BigDecimal::add));
 		return section("7. 계좌별 잔액 [계산값]", List.of(),
-				"계좌ID,계좌이름,계좌유형,현금(KRW),종목 평가액(KRW),보험 평가액(KRW),대출 잔액(KRW)",
+				"계좌ID,계좌이름,계좌유형,현금 합계(KRW),종목 평가액(KRW),보험 평가액(KRW),대출 잔액(KRW),원화 현금(KRW),달러 현금(USD),적용 환율",
 				inputs.accounts().stream().map(a -> {
 					boolean loan = a.getAccountType() == AccountType.LOAN;
 					boolean insured = a.getAccountType() == AccountType.INSURANCE;
 					BigDecimal value = now.accountValues().get(a.getId());
+					BigDecimal won = loan || insured ? BigDecimal.ZERO
+							: now.ledger().cashByAccount().getOrDefault(a.getId(), BigDecimal.ZERO);
+					BigDecimal dollars = now.ledger().usdByAccount().getOrDefault(a.getId(), BigDecimal.ZERO);
 					return row(a.getId(), a.getName(), a.getAccountType(),
-							loan || insured ? BigDecimal.ZERO
-									: now.ledger().cashByAccount().getOrDefault(a.getId(), BigDecimal.ZERO),
+							won.add(dollars.multiply(now.usdRate())),
 							securities.getOrDefault(a.getId(), BigDecimal.ZERO),
-							insured ? value : BigDecimal.ZERO, loan ? value : BigDecimal.ZERO);
+							insured ? value : BigDecimal.ZERO, loan ? value : BigDecimal.ZERO,
+							won, dollars, dollars.signum() == 0 ? null : now.usdRate());
 				}).toList());
 	}
 

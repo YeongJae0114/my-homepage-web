@@ -7,6 +7,7 @@ import static com.myhome.backend.domain.portfolio.dto.PortfolioNumbers.price;
 
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Allocation;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.CashBalance;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Exposure;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.ExposureItem;
@@ -97,6 +98,7 @@ public class DashboardServiceImpl implements DashboardService {
 				accounts(inputs, now),
 				maturities(inputs, now, today),
 				soldStocks(inputs, now),
+				cash(inputs, now),
 				freshness(inputs, holdings, today),
 				calculatedAt.toOffsetDateTime());
 	}
@@ -191,6 +193,18 @@ public class DashboardServiceImpl implements DashboardService {
 							plain(sum(positions, Position::quantity)), krw(sum(positions, Position::realizedKrw)),
 							krw(sum(positions, Position::dividendsKrw)));
 				})
+				.toList();
+	}
+
+	private static List<CashBalance> cash(Inputs inputs, Result now) {
+		return inputs.accounts().stream()
+				.map(account -> {
+					BigDecimal usd = now.ledger().usdByAccount().getOrDefault(account.getId(), BigDecimal.ZERO);
+					return new CashBalance(account.getId(), account.getName(),
+							krw(now.ledger().cashByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)),
+							plain(usd), krw(usd.multiply(now.usdRate())));
+				})
+				.filter(balance -> balance.krw().signum() != 0 || balance.usd().signum() != 0)
 				.toList();
 	}
 

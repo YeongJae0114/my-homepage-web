@@ -104,6 +104,12 @@ export function formatKrw(value: number | null | undefined): string {
   return value == null ? "—" : `${value < 0 ? "-" : ""}₩${krwFormat.format(Math.abs(value))}`;
 }
 
+export function formatUsd(value: number | null | undefined): string {
+  if (value == null) return "—";
+  const digits = Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${value < 0 ? "-" : ""}$${digits}`;
+}
+
 /** By default omits decimals so ',' and '.' never clash on narrow screens; pass showDecimals=true for exact precision. */
 export function formatNumber(value: number | null | undefined, showDecimals = false): string {
   if (value == null) return "—";

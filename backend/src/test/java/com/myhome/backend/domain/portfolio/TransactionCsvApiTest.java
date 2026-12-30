@@ -13,6 +13,8 @@ import com.jayway.jsonpath.JsonPath;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.CsvRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionCsvDtos.ImportResult;
 import com.myhome.backend.domain.portfolio.service.LedgerService;
+import java.util.ArrayList;
+import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -81,6 +83,10 @@ class TransactionCsvApiTest {
 				.containsOnlyOnce(",이체,");
 		upload("import", exported).andExpect(status().isOk())
 				.andExpect(jsonPath("$.newRows").value(0));
+		// A file saved before the dollar column existed still matches the same trades.
+		upload("import", template.replace("정산금액(USD),", "")
+				+ oldRow("2026-01-15", "" + bank, "입금", "", "", "", "", "1000000", "", "", "", ""))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.duplicateRows").value(1));
 		assertCount(bank, 2);
 		assertCount(brokerage, 2);
 	}
@@ -181,7 +187,14 @@ class TransactionCsvApiTest {
 				.andExpect(jsonPath("$.totalElements").value(count));
 	}
 
+	/** The dollar column before the memo stays empty in won entries. */
 	private static String row(String... cells) {
+		List<String> widened = new ArrayList<>(List.of(cells));
+		widened.add(cells.length - 1, "");
+		return oldRow(widened.toArray(String[]::new));
+	}
+
+	private static String oldRow(String... cells) {
 		return "\"" + String.join("\",\"", java.util.Arrays.stream(cells)
 				.map(cell -> cell.replace("\"", "\"\"")).toList()) + "\"\r\n";
 	}

@@ -28,15 +28,18 @@ import com.myhome.backend.domain.portfolio.dto.TransactionDtos.PositionResponse;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionPage;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionResponse;
+import com.myhome.backend.domain.portfolio.dto.TransactionDtos.ExchangeRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransferRequest;
 import com.myhome.backend.domain.portfolio.entity.Account;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
+import com.myhome.backend.domain.portfolio.entity.FxRate;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.entity.ManualValuation;
 import com.myhome.backend.domain.portfolio.repository.AccountRepository;
+import com.myhome.backend.domain.portfolio.repository.FxRateRepository;
 import com.myhome.backend.domain.portfolio.repository.InstrumentRepository;
 import com.myhome.backend.domain.portfolio.repository.LedgerTransactionRepository;
 import com.myhome.backend.domain.portfolio.repository.ManualValuationRepository;
@@ -58,6 +61,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -83,6 +87,7 @@ public class LedgerServiceImpl implements LedgerService {
 	private static final Set<TransactionType> TRADE_TYPES = Set.of(BUY, SELL);
 	private static final int MAX_PAGE_SIZE = 200;
 	private static final int CSV_PREVIEW_SIZE = 30;
+	private static final int MAX_RATE_AGE_DAYS = 10;
 	private static final DateTimeFormatter LOCK_FORMAT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
 
 	private final AccountRepository accountRepository;
@@ -91,6 +96,7 @@ public class LedgerServiceImpl implements LedgerService {
 	private final ManualValuationRepository valuationRepository;
 	private final SnapshotService snapshotService;
 	private final MarketDataService marketDataService;
+	private final FxRateRepository fxRateRepository;
 	private final ApplicationEventPublisher events;
 
 	// --- accounts -------------------------------------------------------------------------------------
@@ -310,11 +316,13 @@ public class LedgerServiceImpl implements LedgerService {
 	}
 
 	private Entry csvEntry(Row row, Map<Long, Account> accounts, Map<String, Instrument> instruments) {
-		TransactionRequest transaction = row.transfer() ? null : row.transactionRequest(accounts, instruments);
-		TransferRequest transfer = transaction == null ? row.transferRequest(accounts) : null;
+		TransactionRequest transaction = row.transfer() || row.exchange() ? null : row.transactionRequest(accounts, instruments);
+		TransferRequest transfer = row.transfer() ? row.transferRequest(accounts) : null;
+		ExchangeRequest exchange = row.exchange() ? row.exchangeRequest(accounts) : null;
 		Entry entry;
 		try {
-			entry = transaction == null ? toTransfer(transfer) : new Entry(toTransaction(transaction), null);
+			entry = transfer != null ? toTransfer(transfer)
+					: exchange != null ? toExchange(exchange) : new Entry(toTransaction(transaction), null);
 		} catch (LedgerValidationException exception) {
 			throw row.error(exception.getMessage());
 		}
@@ -417,6 +425,49 @@ public class LedgerServiceImpl implements LedgerService {
 				.map(leg -> TransactionResponse.from(leg, null)).toList();
 	}
 
+	@Override
+	@Transactional
+	public List<TransactionResponse> createExchange(ExchangeRequest request) {
+		accountRepository.lockAllForLedgerWrite();
+		return transactionRepository.saveAll(toExchange(request).legs()).stream()
+				.map(leg -> TransactionResponse.from(leg, null)).toList();
+	}
+
+	/** Both legs carry the same KRW amount, so an exchange is never money put in or taken out. */
+	private Entry toExchange(ExchangeRequest request) {
+		Account account = findAccount(request.accountId());
+		if (account.getAccountType() == AccountType.LOAN || account.getAccountType() == AccountType.INSURANCE) {
+			throw new LedgerValidationException("대출·보험 계좌에는 환전을 기록할 수 없습니다");
+		}
+		rejectFutureDate(request.tradeDate());
+		BigDecimal dollars = cents(request.amountUsd());
+		BigDecimal won = krw(request.amountKrw() != null
+				? request.amountKrw() : request.amountUsd().multiply(usdBaseRate(request.tradeDate())));
+		if (dollars.signum() == 0 || won.signum() == 0) {
+			throw new LedgerValidationException("금액은 0보다 커야 합니다");
+		}
+
+		UUID groupId = UUID.randomUUID();
+		LedgerTransaction wonLeg = exchangeLeg(request, request.toUsd() ? TRANSFER_OUT : TRANSFER_IN, won, groupId)
+				.build();
+		LedgerTransaction dollarLeg = exchangeLeg(request, request.toUsd() ? TRANSFER_IN : TRANSFER_OUT, won, groupId)
+				.amountUsd(dollars)
+				.fxRate(won.divide(dollars, 6, RoundingMode.HALF_UP))
+				.build();
+		return request.toUsd() ? new Entry(wonLeg, dollarLeg) : new Entry(dollarLeg, wonLeg);
+	}
+
+	private static LedgerTransaction.LedgerTransactionBuilder exchangeLeg(
+			ExchangeRequest request, TransactionType type, BigDecimal won, UUID groupId) {
+		return LedgerTransaction.builder()
+				.accountId(request.accountId())
+				.type(type)
+				.tradeDate(request.tradeDate())
+				.amount(won)
+				.transferGroupId(groupId)
+				.memo(request.memo());
+	}
+
 	private Entry toTransfer(TransferRequest request) {
 		if (request.fromAccountId().equals(request.toAccountId())) {
 			throw new LedgerValidationException("출금 계좌와 입금 계좌가 같습니다");
@@ -453,14 +504,17 @@ public class LedgerServiceImpl implements LedgerService {
 
 		List<AccountBalanceResponse> balances = accountRepository.findAllByOrderByDisplayOrderAscIdAsc().stream()
 				.map(account -> account.getAccountType() == AccountType.LOAN
-						? new AccountBalanceResponse(account.getId(), null,
+						? new AccountBalanceResponse(account.getId(), null, null,
 								PortfolioNumbers.krw(state.liabilityByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)))
 						: new AccountBalanceResponse(account.getId(),
-								PortfolioNumbers.krw(state.cashByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)), null))
+								PortfolioNumbers.krw(state.cashByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)),
+								PortfolioNumbers.plain(state.usdByAccount().getOrDefault(account.getId(), BigDecimal.ZERO)), null))
 				.toList();
 
 		return new HoldingsResponse(positions, balances,
-				PortfolioNumbers.krw(state.realizedProfit()), PortfolioNumbers.krw(state.dividendIncome()));
+				PortfolioNumbers.krw(state.realizedProfit()), PortfolioNumbers.krw(state.dividendIncome()),
+				fxRateRepository.findTopByCurrencyAndRateDateLessThanEqualOrderByRateDateDesc("USD", LocalDate.now(ZONE))
+						.map(rate -> PortfolioNumbers.plain(rate.getRateToKrw())).orElse(null));
 	}
 
 	/**
@@ -498,6 +552,11 @@ public class LedgerServiceImpl implements LedgerService {
 			throw new LedgerValidationException("%s 거래에는 종목을 지정할 수 없습니다".formatted(type));
 		}
 
+		boolean usd = "USD".equals(request.currency());
+		if (usd && (loanAccount || (instrument != null && (type == OPENING || !instrument.isForeignCurrency())))) {
+			throw new LedgerValidationException("달러로 기록할 수 없는 거래입니다. 원화를 선택하세요");
+		}
+
 		boolean priced = TRADE_TYPES.contains(type) || (type == OPENING && instrument != null);
 		BigDecimal price = request.price();
 		BigDecimal fxRate = BigDecimal.ONE;
@@ -520,18 +579,28 @@ public class LedgerServiceImpl implements LedgerService {
 				throw new LedgerValidationException("수량과 가격을 입력하세요");
 			}
 			if (instrument.isForeignCurrency()) {
-				if (request.fxRate() == null) {
-					throw new LedgerValidationException("외화 종목은 체결 환율이 필요합니다");
+				if (request.fxRate() == null && type == OPENING) {
+					throw new LedgerValidationException("외화 종목 기초잔고는 매입 평균 환율이 필요합니다");
 				}
-				fxRate = request.fxRate();
+				fxRate = request.fxRate() != null ? request.fxRate() : usdBaseRate(request.tradeDate());
 			}
+		} else if (usd) {
+			fxRate = request.fxRate() != null ? request.fxRate() : usdBaseRate(request.tradeDate());
 		}
 
-		BigDecimal fee = request.fee() == null ? BigDecimal.ZERO : krw(request.fee());
-		BigDecimal tax = request.tax() == null ? BigDecimal.ZERO : krw(request.tax());
-		BigDecimal amount = request.amount() != null
-				? krw(request.amount())
-				: computeAmount(type, priced, request.quantity(), price, fxRate, fee, tax);
+		UnaryOperator<BigDecimal> round = usd ? LedgerServiceImpl::cents : LedgerServiceImpl::krw;
+		BigDecimal fee = request.fee() == null ? BigDecimal.ZERO : round.apply(request.fee());
+		BigDecimal tax = request.tax() == null ? BigDecimal.ZERO : round.apply(request.tax());
+		BigDecimal amount = round.apply(request.amount() != null
+				? request.amount()
+				: computeAmount(type, priced, request.quantity(), price, usd ? BigDecimal.ONE : fxRate, fee, tax));
+		BigDecimal amountUsd = null;
+		if (usd) {
+			amountUsd = amount;
+			amount = krw(amount.multiply(fxRate));
+			fee = krw(fee.multiply(fxRate));
+			tax = krw(tax.multiply(fxRate));
+		}
 
 		if (amount.signum() < 0) {
 			throw new LedgerValidationException("정산금액이 음수입니다. 수수료·세금을 확인하세요");
@@ -549,6 +618,7 @@ public class LedgerServiceImpl implements LedgerService {
 				.price(priced ? price : null)
 				.fxRate(fxRate)
 				.amount(amount)
+				.amountUsd(amountUsd)
 				.fee(fee)
 				.tax(tax)
 				.memo(memo)
@@ -562,11 +632,20 @@ public class LedgerServiceImpl implements LedgerService {
 			throw new LedgerValidationException("금액을 입력하세요");
 		}
 		BigDecimal gross = quantity.multiply(price).multiply(fxRate);
-		return krw(switch (type) {
+		return switch (type) {
 			case BUY -> gross.add(fee);
 			case SELL -> gross.subtract(fee).subtract(tax);
 			default -> gross; // OPENING position: cost basis
-		});
+		};
+	}
+
+	/** The published rate on or before the day. An old one would be a guess, so the owner enters it instead. */
+	private BigDecimal usdBaseRate(LocalDate date) {
+		return fxRateRepository.findTopByCurrencyAndRateDateLessThanEqualOrderByRateDateDesc("USD", date)
+				.filter(rate -> !rate.getRateDate().isBefore(date.minusDays(MAX_RATE_AGE_DAYS)))
+				.map(FxRate::getRateToKrw)
+				.orElseThrow(() -> new LedgerValidationException(
+						"%s의 기준환율이 저장되어 있지 않습니다. 환율을 직접 입력하세요".formatted(date)));
 	}
 
 	private static LedgerTransaction transferLeg(
@@ -594,6 +673,10 @@ public class LedgerServiceImpl implements LedgerService {
 
 	private static BigDecimal krw(BigDecimal value) {
 		return value.setScale(0, RoundingMode.HALF_UP);
+	}
+
+	private static BigDecimal cents(BigDecimal value) {
+		return value.setScale(2, RoundingMode.HALF_UP);
 	}
 
 	/** Entries already captured by a snapshot are frozen history: correct them with an offsetting entry. */

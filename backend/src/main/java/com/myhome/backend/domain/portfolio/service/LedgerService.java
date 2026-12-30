@@ -14,6 +14,7 @@ import com.myhome.backend.domain.portfolio.dto.TransactionDtos.HoldingsResponse;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionPage;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransactionResponse;
+import com.myhome.backend.domain.portfolio.dto.TransactionDtos.ExchangeRequest;
 import com.myhome.backend.domain.portfolio.dto.TransactionDtos.TransferRequest;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import java.time.LocalDate;
@@ -59,6 +60,8 @@ public interface LedgerService {
 	void deleteTransaction(Long transactionId);
 
 	List<TransactionResponse> createTransfer(TransferRequest request);
+
+	List<TransactionResponse> createExchange(ExchangeRequest request);
 
 	HoldingsResponse getHoldings();
 }

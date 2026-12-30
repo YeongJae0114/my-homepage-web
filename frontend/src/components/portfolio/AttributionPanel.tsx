@@ -198,6 +198,12 @@ export function AttributionPanel({
                   {signedMoney(active.incomeGain)}
                 </span>
               </div>
+              {active.cashFxGain ? (
+                <div className="col-span-2 flex items-baseline justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-2">
+                  <span className="text-zinc-400">💵 이 중 달러 현금 환차손익</span>
+                  <span className={cn("font-mono font-semibold tabular-nums", profitClassName(active.cashFxGain))}>{signedMoney(active.cashFxGain)}</span>
+                </div>
+              ) : null}
             </div>
           </div>
 

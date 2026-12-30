@@ -90,10 +90,15 @@ export type TransactionInput = {
   tax: number | null;
   memo: string | null;
   useLatestPrice?: boolean;
+  /** USD: amount, fee and tax are dollars and the dollar cash moves. */
+  currency?: Currency | null;
 };
+export type Currency = "KRW" | "USD";
 export type Transaction = TransactionInput & {
   id: number;
   amount: number;
+  /** Dollars that moved; amount, fee and tax are then won at fxRate. */
+  amountUsd?: number | null;
   fee: number;
   tax: number;
   transferGroupId: string | null;
@@ -140,6 +145,11 @@ export type TransactionCsvImport = {
     toAccount: string | null;
     duplicate: boolean;
   }[];
+};
+export type ExchangeInput = { accountId: number; tradeDate: string; toUsd: boolean; amountUsd: number; amountKrw: number | null; memo: string | null };
+export type LedgerBalances = {
+  balances: { accountId: number; cashKrw: number | null; cashUsd: number | null }[];
+  usdRate: number | null;
 };
 export type TransferInput = { fromAccountId: number; toAccountId: number; tradeDate: string; amount: number; memo: string | null };
 
@@ -212,6 +222,7 @@ export type PeriodAttribution = {
   investmentGain: number;
   boughtAmount: number;
   soldAmount: number;
+  cashFxGain?: number;
   returnRate: number | null;
   holdings: HoldingContribution[];
   accounts: AccountContribution[];
@@ -323,6 +334,7 @@ export type Dashboard = {
     expectedInterestAfterTax: number | null;
   }[];
   /** Missing until the server that knows it is live. */
+  cash?: { accountId: number; accountName: string; krw: number; usd: number; usdKrw: number }[];
   soldStocks?: {
     instrumentId: number;
     symbol: string;
@@ -809,6 +821,9 @@ export const portfolioApi = {
     fetchJson<Transaction>(`/portfolio/transactions/${id}`, json("PUT", input)),
   deleteTransaction: (id: number) => sendRequest(`/portfolio/transactions/${id}`, { method: "DELETE" }),
   createTransfer: (input: TransferInput) => fetchJson<Transaction[]>("/portfolio/transfers", json("POST", input)),
+
+  createExchange: (input: ExchangeInput) => fetchJson<Transaction[]>("/portfolio/exchanges", json("POST", input)),
+  getLedgerBalances: () => fetchJson<LedgerBalances>("/portfolio/holdings"),
 
   getDashboard: (range = "1Y", period: AttributionPeriod = "1D") =>
     fetchJson<Dashboard>(`/portfolio/dashboard?range=${range}&period=${period}`),

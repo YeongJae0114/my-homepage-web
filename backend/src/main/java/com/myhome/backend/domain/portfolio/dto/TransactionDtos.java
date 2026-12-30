@@ -3,6 +3,7 @@ package com.myhome.backend.domain.portfolio.dto;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
@@ -17,7 +18,11 @@ public final class TransactionDtos {
 	private TransactionDtos() {
 	}
 
-	/** amount may be omitted for BUY / SELL / OPENING(position): it is then computed from qty x price x fx +/- fee, tax. */
+	/**
+	 * amount may be omitted for BUY / SELL / OPENING(position): it is then computed from qty x price x fx +/- fee, tax.
+	 * currency USD: amount, fee and tax are dollars and the account's dollar cash moves; otherwise won.
+	 * Without fxRate the base rate of the trade date is used.
+	 */
 	public record TransactionRequest(
 			@NotNull Long accountId,
 			@NotNull TransactionType type,
@@ -30,7 +35,8 @@ public final class TransactionDtos {
 			@PositiveOrZero BigDecimal fee,
 			@PositiveOrZero BigDecimal tax,
 			@Size(max = 500) String memo,
-			Boolean useLatestPrice
+			Boolean useLatestPrice,
+			@Pattern(regexp = "KRW|USD") String currency
 	) {
 	}
 
@@ -47,6 +53,18 @@ public final class TransactionDtos {
 	) {
 	}
 
+	/** Won and dollars inside one account, stored like a transfer. Without amountKrw the base rate of the day is used. */
+	public record ExchangeRequest(
+			@NotNull Long accountId,
+			@NotNull LocalDate tradeDate,
+			@NotNull Boolean toUsd,
+			@NotNull @Positive BigDecimal amountUsd,
+			@Positive BigDecimal amountKrw,
+			@Size(max = 500) String memo
+	) {
+	}
+
+	/** With amountUsd the entry moved dollars; amount, fee and tax are its KRW equivalents at fxRate. */
 	public record TransactionResponse(
 			Long id,
 			Long accountId,
@@ -57,6 +75,7 @@ public final class TransactionDtos {
 			BigDecimal price,
 			BigDecimal fxRate,
 			BigDecimal amount,
+			BigDecimal amountUsd,
 			BigDecimal fee,
 			BigDecimal tax,
 			UUID transferGroupId,
@@ -75,6 +94,7 @@ public final class TransactionDtos {
 					PortfolioNumbers.plain(transaction.getPrice()),
 					PortfolioNumbers.plain(transaction.getFxRate()),
 					PortfolioNumbers.krw(transaction.getAmount()),
+					PortfolioNumbers.plain(transaction.getAmountUsd()),
 					PortfolioNumbers.krw(transaction.getFee()),
 					PortfolioNumbers.krw(transaction.getTax()),
 					transaction.getTransferGroupId(),
@@ -87,12 +107,13 @@ public final class TransactionDtos {
 	public record TransactionPage(List<TransactionResponse> items, int page, int size, long totalElements) {
 	}
 
-	/** Cost-basis view of the ledger. Market value arrives with prices in step 3. */
+	/** Cost-basis view of the ledger. usdRate is the latest base rate, null without one. */
 	public record HoldingsResponse(
 			List<PositionResponse> positions,
 			List<AccountBalanceResponse> balances,
 			BigDecimal realizedProfit,
-			BigDecimal dividendIncome
+			BigDecimal dividendIncome,
+			BigDecimal usdRate
 	) {
 	}
 
@@ -107,7 +128,7 @@ public final class TransactionDtos {
 	) {
 	}
 
-	/** cashKrw for regular accounts, liabilityKrw for loan accounts. */
-	public record AccountBalanceResponse(Long accountId, BigDecimal cashKrw, BigDecimal liabilityKrw) {
+	/** cashKrw (won only) and cashUsd for regular accounts, liabilityKrw for loan accounts. */
+	public record AccountBalanceResponse(Long accountId, BigDecimal cashKrw, BigDecimal cashUsd, BigDecimal liabilityKrw) {
 	}
 }

@@ -202,7 +202,9 @@ export function HoldingsImportSheet({ accounts, instruments, initialAccountId, o
         complete,
       });
       setPreview(result);
-      setLines(result.lines.map(toDraft));
+      const marketOf = (id: number) =>
+        (ready.find((row) => row.stock?.id === id)?.stock ?? instruments.find((instrument) => instrument.id === id))?.market;
+      setLines(result.lines.map((line) => toDraft(line, marketOf(line.instrumentId) !== "KRX")));
       setCashChoice(result.firstImport ? "OPENING" : "");
       goTo("diff");
     } catch (compareFailure) {
@@ -254,6 +256,7 @@ export function HoldingsImportSheet({ accounts, instruments, initialAccountId, o
       quantity: line.quantity,
       price: parseNumber(line.priceText),
       fxRate: currencyOf(line.instrumentId) === "원" ? null : parseNumber(line.fxText),
+      currency: line.usd && line.type !== "OPENING" ? "USD" : "KRW",
       memo: line.type === "OPENING" ? MEMO : `${MEMO} (가격·날짜 추정)`,
     }));
     if (cashRecorded) {
@@ -514,6 +517,14 @@ export function HoldingsImportSheet({ accounts, instruments, initialAccountId, o
                               <NumberInput value={line.fxText} disabled={!!busy} onChange={(event) => updateLine(line.instrumentId, { fxText: event.target.value })} />
                             </Field>
                           ) : null}
+                          {currency !== "원" && line.type !== "OPENING" ? (
+                            <Field label="주문 통화">
+                              <SelectInput value={line.usd ? "USD" : "KRW"} disabled={!!busy} onChange={(event) => updateLine(line.instrumentId, { usd: event.target.value === "USD" })}>
+                                <option value="USD">달러</option>
+                                <option value="KRW">원화 (자동 환전)</option>
+                              </SelectInput>
+                            </Field>
+                          ) : null}
                           {line.type !== "SELL" ? (
                             <Field label="기록 방식" hint={line.type === "BUY" ? "예수금에서 차감" : "예수금은 그대로"}>
                               <SelectInput value={line.type!} disabled={!!busy} onChange={(event) => chooseLineType(line.instrumentId, event.target.value as "BUY" | "OPENING")}>
@@ -546,7 +557,7 @@ export function HoldingsImportSheet({ accounts, instruments, initialAccountId, o
 
               <section className="grid gap-3 rounded-xl border border-white/10 p-3.5 text-sm" aria-label="예수금 비교">
                 <div className="flex justify-between gap-3 text-zinc-400">
-                  <span>위 거래를 반영한 원장 예수금</span>
+                  <span>위 거래를 반영한 원화 예수금</span>
                   <span className={cn("font-mono tabular-nums", ledgerCashAfter < 0 ? "text-amber-200" : "text-zinc-100")}>{formatKrw(ledgerCashAfter)}</span>
                 </div>
                 {screenCash == null ? (

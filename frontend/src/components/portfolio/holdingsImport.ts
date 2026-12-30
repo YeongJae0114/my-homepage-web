@@ -118,14 +118,15 @@ export function rowProblem(row: ReviewRow): string | null {
 }
 
 /** A suggested entry with the parts the owner may correct. */
-export type DraftLine = HoldingsPreviewLine & { selected: boolean; priceText: string; fxText: string };
+export type DraftLine = HoldingsPreviewLine & { selected: boolean; priceText: string; fxText: string; usd: boolean };
 
-export function toDraft(line: HoldingsPreviewLine): DraftLine {
+export function toDraft(line: HoldingsPreviewLine, foreign: boolean): DraftLine {
   return {
     ...line,
     selected: line.type != null && line.change !== "MISSING",
     priceText: line.price?.toString() ?? "",
     fxText: line.fxRate?.toString() ?? "",
+    usd: foreign,
   };
 }
 
@@ -137,9 +138,9 @@ export function lineAmount(line: DraftLine): number | null {
   return Math.round(line.quantity * price * fxRate);
 }
 
-/** Ledger cash once the selected entries are saved. Opening positions do not move cash. */
+/** Won cash once the selected entries are saved. Opening positions and dollar trades do not move it. */
 export function cashAfter(ledgerCash: number, lines: DraftLine[]): number {
-  return lines.filter((line) => line.selected).reduce((cash, line) => {
+  return lines.filter((line) => line.selected && !line.usd).reduce((cash, line) => {
     const amount = lineAmount(line) ?? 0;
     return line.type === "BUY" ? cash - amount : line.type === "SELL" ? cash + amount : cash;
   }, ledgerCash);

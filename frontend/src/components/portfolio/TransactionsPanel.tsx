@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { usePortfolioErrorHandler, usePortfolioResource } from "../../hooks/usePortfolioResource";
 import { ApiError } from "../../services/apiClient";
-import { portfolioApi, type Transaction, type TransactionInput, type TransactionType } from "../../services/portfolioApi";
+import { portfolioApi, type Currency, type Transaction, type TransactionInput, type TransactionType } from "../../services/portfolioApi";
 import {
   accountTypeLabels,
   allowedTransactionTypes,
   formatKrw,
   formatNumber,
+  formatUsd,
   parseNumber,
   todayInSeoul,
   transactionTypeLabels,
 } from "./labels";
 import { ActionButton, EmptyState, Field, FormMessage, NumberInput, Panel, SelectInput, TextInput } from "./fields";
+import { CashMatchForm, ExchangeForm } from "./CashForms";
 import { StockSearch } from "./StockSearch";
 import { InstrumentsPanel } from "./InstrumentsPanel";
 import { ensureRegistered, type SearchStock } from "./instrumentCatalog";
@@ -36,7 +38,16 @@ type TxForm = {
   tax: string;
   memo: string;
   useLatestPrice: boolean;
+  /** Empty: dollars for a US stock, won for the rest. */
+  currency: Currency | "";
 };
+
+const MODES = [
+  { id: "single", label: "거래" },
+  { id: "transfer", label: "이체" },
+  { id: "exchange", label: "환전" },
+  { id: "match", label: "현금 맞추기" },
+] as const;
 
 const blankForm = (accountId = ""): TxForm => ({
   accountId,
@@ -52,7 +63,17 @@ const blankForm = (accountId = ""): TxForm => ({
   tax: "",
   memo: "",
   useLatestPrice: true,
+  currency: "",
 });
+
+const settled = (transaction: Transaction) =>
+  transaction.amountUsd == null ? formatKrw(transaction.amount) : formatUsd(transaction.amountUsd);
+
+/** The two legs of an exchange sit in one account. */
+const typeLabel = (transaction: Transaction, items: Transaction[]) =>
+  transaction.transferGroupId && items.some((other) =>
+    other.id !== transaction.id && other.transferGroupId === transaction.transferGroupId && other.accountId === transaction.accountId)
+    ? "환전" : transactionTypeLabels[transaction.type];
 
 const LOCK_HINT = "다음 스냅샷(평일 18:00)에 반영되어 잠겼습니다. 정정은 반대 거래(예: 매수↔매도, 입금↔출금)로 입력하세요.";
 
@@ -83,7 +104,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
   );
   const { data: transactions, error: loadError, reload } = usePortfolioResource(loadTransactions);
 
-  const [mode, setMode] = useState<"single" | "transfer">("single");
+  const [mode, setMode] = useState<(typeof MODES)[number]["id"]>("single");
   const [mobileComposerOpen, setMobileComposerOpen] = useState(openComposerNonce > 0);
   const [form, setForm] = useState<TxForm>(() => blankForm(initialAccountId ? String(initialAccountId) : ""));
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -121,6 +142,11 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
   const instrument = instrumentById.get(Number(form.instrumentId));
   const foreign = !!instrument && instrument.tradingCurrency !== "KRW";
 
+  const currencyChoice = !!account && account.accountType !== "LOAN" && (positionEntry ? foreign && type !== "OPENING" : true);
+  const currency: Currency = currencyChoice ? form.currency || (positionEntry ? "USD" : "KRW") : "KRW";
+  const usd = currency === "USD";
+  const unit = usd ? "달러" : "원";
+
   const automaticOpening = !editingId && type === "OPENING" && positionEntry
     && form.tradeDate === todayInSeoul() && form.useLatestPrice;
 
@@ -147,6 +173,8 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
     setMobileComposerOpen(true);
     setFieldErrors({});
     setMessage({});
+    const paidUsd = transaction.amountUsd != null;
+    const charge = (won: number) => (won ? String(paidUsd ? Math.round((won / transaction.fxRate!) * 100) / 100 : won) : "");
     setForm({
       accountId: String(transaction.accountId),
       type: transaction.type,
@@ -156,11 +184,12 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
       quantity: transaction.quantity?.toString() ?? "",
       price: transaction.price?.toString() ?? "",
       fxRate: transaction.fxRate && transaction.fxRate !== 1 ? transaction.fxRate.toString() : "",
-      amount: transaction.amount.toString(),
-      fee: transaction.fee ? transaction.fee.toString() : "",
-      tax: transaction.tax ? transaction.tax.toString() : "",
+      amount: (transaction.amountUsd ?? transaction.amount).toString(),
+      fee: charge(transaction.fee),
+      tax: charge(transaction.tax),
       memo: transaction.memo ?? "",
       useLatestPrice: false,
+      currency: paidUsd ? "USD" : "KRW",
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -183,12 +212,13 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
       instrumentId: positionEntry && form.instrumentId ? Number(form.instrumentId) : null,
       quantity: priced ? parseNumber(form.quantity) : null,
       price: priced && !automaticOpening ? parseNumber(form.price) : null,
-      fxRate: priced && foreign && !automaticOpening ? parseNumber(form.fxRate) : null,
+      fxRate: (usd || (priced && foreign)) && !automaticOpening ? parseNumber(form.fxRate) : null,
       amount: automaticOpening ? null : parseNumber(form.amount),
       fee: automaticOpening ? null : parseNumber(form.fee),
       tax: automaticOpening ? null : parseNumber(form.tax),
       memo: form.memo || null,
       useLatestPrice: automaticOpening,
+      currency,
     };
 
     setSaving(true);
@@ -198,7 +228,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
         ? await portfolioApi.updateTransaction(editingId, input)
         : await portfolioApi.createTransaction(input);
       const what = instrument && positionEntry ? `${instrument.name} ` : "";
-      setMessage({ success: `${saved.tradeDate} ${what}${transactionTypeLabels[saved.type]} ${formatKrw(saved.amount)} ${editingId ? "수정" : "저장"}` });
+      setMessage({ success: `${saved.tradeDate} ${what}${transactionTypeLabels[saved.type]} ${settled(saved)} ${editingId ? "수정" : "저장"}` });
       setEditingId(null);
       setForm((current) =>
         keepEntering && !editingId
@@ -215,8 +245,8 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
   }
 
   async function handleDelete(transaction: Transaction) {
-    const label = `${transaction.tradeDate} ${transactionTypeLabels[transaction.type]} ${formatKrw(transaction.amount)}`;
-    const pair = transaction.transferGroupId ? "\n이체는 출금·입금 양쪽이 함께 삭제됩니다." : "";
+    const label = `${transaction.tradeDate} ${typeLabel(transaction, transactions?.items ?? [])} ${settled(transaction)}`;
+    const pair = transaction.transferGroupId ? "\n짝이 되는 거래도 함께 삭제됩니다." : "";
     if (!window.confirm(`${label} 거래를 삭제할까요?${pair}`)) return;
     try {
       await portfolioApi.deleteTransaction(transaction.id);
@@ -278,14 +308,15 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
         actions={
           editingId ? null : (
             <div className="flex rounded-md border border-white/10 p-0.5 text-sm">
-              {(["single", "transfer"] as const).map((value) => (
+              {MODES.map((item) => (
                 <button
-                  key={value}
+                  key={item.id}
                   type="button"
-                  className={`rounded px-3 py-1.5 ${mode === value ? "bg-white/10 text-zinc-50" : "text-zinc-400"}`}
-                  onClick={() => setMode(value)}
+                  aria-pressed={mode === item.id}
+                  className={`whitespace-nowrap rounded px-2.5 py-1.5 sm:px-3 ${mode === item.id ? "bg-white/10 text-zinc-50" : "text-zinc-400"}`}
+                  onClick={() => setMode(item.id)}
                 >
-                  {value === "single" ? "일반 거래" : "계좌 간 이체"}
+                  {item.label}
                 </button>
               ))}
             </div>
@@ -301,6 +332,10 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
           }} />}
           {mode === "transfer" && !editingId ? (
             <TransferForm accounts={accountOptions} onSaved={async (text) => { setMessage({ success: text }); await reload(); }} onError={(error) => setMessage({ error: handleError(error) })} />
+          ) : mode === "exchange" && !editingId ? (
+            <ExchangeForm accounts={accountOptions} onSaved={async (text) => { setMessage({ success: text }); await reload(); }} onError={(error) => setMessage({ error: handleError(error) })} />
+          ) : mode === "match" && !editingId ? (
+            <CashMatchForm accounts={accountOptions} onSaved={async (text) => { setMessage({ success: text }); await reload(); }} onError={(error) => setMessage({ error: handleError(error) })} />
           ) : (
             <form className="grid gap-4" onSubmit={handleSubmit}>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -369,6 +404,14 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                       </SelectInput>
                     </Field>
                   ) : null}
+                  {currencyChoice ? (
+                    <Field label={priced ? "주문 통화" : "통화"}>
+                      <SelectInput value={currency} onChange={(event) => update("currency", event.target.value as Currency)}>
+                        <option value="USD">달러</option>
+                        <option value="KRW">{priced ? "원화로 주문 (증권사가 환전)" : "원화"}</option>
+                      </SelectInput>
+                    </Field>
+                  ) : null}
                   {priced ? (
                     <>
                       <Field label="수량" error={fieldErrors.quantity}>
@@ -377,25 +420,29 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                       {!automaticOpening ? <Field label={`${type === "OPENING" ? "평단 또는 시작 기준가" : "체결가"}${foreign ? ` (${instrument?.tradingCurrency})` : " (원)"}`} hint={type === "OPENING" ? "매입 평단을 모르면 오늘 가격으로 시작할 수 있습니다" : undefined} error={fieldErrors.price}>
                         <NumberInput required value={form.price} onChange={(event) => update("price", event.target.value)} />
                       </Field> : null}
-                      {foreign && !automaticOpening ? (
-                        <Field label={type === "OPENING" ? "매입 평균 환율" : "체결 환율"} hint="1달러당 원" error={fieldErrors.fxRate}>
-                          <NumberInput required value={form.fxRate} placeholder="1,380" onChange={(event) => update("fxRate", event.target.value)} />
-                        </Field>
-                      ) : null}
                     </>
                   ) : null}
+                  {(usd || (priced && foreign)) && !automaticOpening ? (
+                    <Field
+                      label={priced && type === "OPENING" ? "매입 평균 환율" : "환율 (선택)"}
+                      hint={priced && type === "OPENING" ? "1달러당 원" : "비우면 그날 기준환율"}
+                      error={fieldErrors.fxRate}
+                    >
+                      <NumberInput required={priced && type === "OPENING"} value={form.fxRate} placeholder="1,380" onChange={(event) => update("fxRate", event.target.value)} />
+                    </Field>
+                  ) : null}
                   {type === "BUY" || type === "SELL" ? (
-                    <Field label="수수료 (원)" error={fieldErrors.fee}>
+                    <Field label={`수수료 (${unit})`} error={fieldErrors.fee}>
                       <NumberInput value={form.fee} placeholder="0" onChange={(event) => update("fee", event.target.value)} />
                     </Field>
                   ) : null}
                   {type === "SELL" || type === "DIVIDEND" ? (
-                    <Field label={type === "DIVIDEND" ? "원천징수 세액 (원)" : "세금 (원)"} error={fieldErrors.tax}>
+                    <Field label={type === "DIVIDEND" ? `원천징수 세액 (${unit})` : `세금 (${unit})`} error={fieldErrors.tax}>
                       <NumberInput value={form.tax} placeholder="0" onChange={(event) => update("tax", event.target.value)} />
                     </Field>
                   ) : null}
                   {!automaticOpening ? <Field
-                    label={priced ? "정산금액 (선택)" : type === "DIVIDEND" ? "입금액 (세후, 원)" : "금액 (원)"}
+                    label={priced ? `정산금액 (${unit}, 선택)` : type === "DIVIDEND" ? `입금액 (세후, ${unit})` : `금액 (${unit})`}
                     hint={priced ? "비우면 서버에서 수량·가격·환율로 계산합니다. 증권사 정산금액이 있으면 입력하세요" : undefined}
                     error={fieldErrors.amount}
                   >
@@ -474,7 +521,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${typeBadgeClass(transaction.type)}`}>
-                            {transactionTypeLabels[transaction.type]}
+                            {typeLabel(transaction, transactions.items)}
                           </span>
                           <span className="truncate text-sm font-semibold text-zinc-100">{instName ?? accName}</span>
                         </div>
@@ -491,8 +538,9 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                           ) : null}
                         </p>
                       </div>
-                      <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-zinc-50">
-                        {formatKrw(transaction.amount)}
+                      <span className="shrink-0 text-right font-mono text-sm font-semibold tabular-nums text-zinc-50">
+                        {settled(transaction)}
+                        {transaction.amountUsd != null ? <span className="block text-xs font-normal text-zinc-500">≈ {formatKrw(transaction.amount)}</span> : null}
                       </span>
                     </div>
 
@@ -549,14 +597,17 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                     <tr key={transaction.id} className="border-b border-white/5 align-top">
                       <td className="py-2 pr-3 font-mono text-zinc-300">{transaction.tradeDate}</td>
                       <td className="py-2 pr-3 text-zinc-300">{accountById.get(transaction.accountId)?.name ?? `#${transaction.accountId}`}</td>
-                      <td className="py-2 pr-3 text-zinc-100">{transactionTypeLabels[transaction.type]}</td>
+                      <td className="py-2 pr-3 text-zinc-100">{typeLabel(transaction, transactions.items)}</td>
                       <td className="py-2 pr-3 text-zinc-300">
                         {transaction.instrumentId ? instrumentById.get(transaction.instrumentId)?.name ?? `#${transaction.instrumentId}` : ""}
                         {transaction.memo ? <span className="block text-xs text-zinc-500">{transaction.memo}</span> : null}
                       </td>
                       <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.quantity != null ? formatNumber(transaction.quantity) : ""}</td>
                       <td className="py-2 pr-3 text-right font-mono tabular-nums">{transaction.price != null ? formatNumber(transaction.price) : ""}</td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">{formatKrw(transaction.amount)}</td>
+                      <td className="py-2 pr-3 text-right font-mono tabular-nums text-zinc-100">
+                        {settled(transaction)}
+                        {transaction.amountUsd != null ? <span className="block text-xs text-zinc-500">≈ {formatKrw(transaction.amount)}</span> : null}
+                      </td>
                       <td className="py-2 text-right">
                         {transaction.editable ? (
                           <div className="flex justify-end gap-1">

@@ -38,9 +38,11 @@ public final class HoldingsCalculator {
 		}
 	}
 
+	/** cashByAccount is won only; usdByAccount holds dollars. */
 	public record LedgerState(
 			Map<PositionKey, Position> positions,
 			Map<Long, BigDecimal> cashByAccount,
+			Map<Long, BigDecimal> usdByAccount,
 			Map<Long, BigDecimal> liabilityByAccount
 	) {
 		public BigDecimal realizedProfit() {
@@ -62,37 +64,45 @@ public final class HoldingsCalculator {
 	) {
 	}
 
+	/** What an entry does to the account's cash: 1 in, -1 out, 0 when no cash moves. */
+	static int cashDirection(LedgerTransaction transaction) {
+		return switch (transaction.getType()) {
+			case OPENING -> transaction.getInstrumentId() == null ? 1 : 0;
+			case SELL, DIVIDEND, DEPOSIT, TRANSFER_IN, INTEREST -> 1;
+			case BUY, WITHDRAW, TRANSFER_OUT, FEE, TAX -> -1;
+			case LOAN_DRAW, LOAN_REPAY -> 0;
+		};
+	}
+
 	public static LedgerState replay(List<LedgerTransaction> transactions) {
 		Map<PositionKey, MutablePosition> positions = new LinkedHashMap<>();
 		Map<Long, BigDecimal> cash = new LinkedHashMap<>();
+		Map<Long, BigDecimal> dollars = new LinkedHashMap<>();
 		Map<Long, BigDecimal> liabilities = new LinkedHashMap<>();
 
 		for (LedgerTransaction transaction : transactions) {
 			Long accountId = transaction.getAccountId();
 			BigDecimal amount = transaction.getAmount();
+			BigDecimal direction = BigDecimal.valueOf(cashDirection(transaction));
+			if (transaction.getAmountUsd() == null) {
+				cash.merge(accountId, amount.multiply(direction), BigDecimal::add);
+			} else {
+				dollars.merge(accountId, transaction.getAmountUsd().multiply(direction), BigDecimal::add);
+			}
 
 			switch (transaction.getType()) {
 				case OPENING -> {
-					if (transaction.getInstrumentId() == null) {
-						cash.merge(accountId, amount, BigDecimal::add);
-					} else {
+					if (transaction.getInstrumentId() != null) {
 						position(positions, transaction).buy(transaction.getQuantity(), transaction.getPrice(), amount);
 					}
 				}
-				case BUY -> {
-					position(positions, transaction).buy(transaction.getQuantity(), transaction.getPrice(), amount);
-					cash.merge(accountId, amount.negate(), BigDecimal::add);
+				case BUY -> position(positions, transaction).buy(transaction.getQuantity(), transaction.getPrice(), amount);
+				case SELL -> position(positions, transaction).sell(transaction);
+				case DIVIDEND ->
+						position(positions, transaction).dividends = position(positions, transaction).dividends.add(amount);
+				case DEPOSIT, TRANSFER_IN, INTEREST, WITHDRAW, TRANSFER_OUT, FEE, TAX -> {
+					// cash only, added above
 				}
-				case SELL -> {
-					position(positions, transaction).sell(transaction);
-					cash.merge(accountId, amount, BigDecimal::add);
-				}
-				case DIVIDEND -> {
-					position(positions, transaction).dividends = position(positions, transaction).dividends.add(amount);
-					cash.merge(accountId, amount, BigDecimal::add);
-				}
-				case DEPOSIT, TRANSFER_IN, INTEREST -> cash.merge(accountId, amount, BigDecimal::add);
-				case WITHDRAW, TRANSFER_OUT, FEE, TAX -> cash.merge(accountId, amount.negate(), BigDecimal::add);
 				case LOAN_DRAW -> liabilities.merge(accountId, amount, BigDecimal::add);
 				case LOAN_REPAY -> {
 					BigDecimal balance = liabilities.getOrDefault(accountId, BigDecimal.ZERO);
@@ -107,7 +117,7 @@ public final class HoldingsCalculator {
 
 		Map<PositionKey, Position> result = new LinkedHashMap<>();
 		positions.forEach((key, position) -> result.put(key, position.freeze(key)));
-		return new LedgerState(result, cash, liabilities);
+		return new LedgerState(result, cash, dollars, liabilities);
 	}
 
 	public static Valuation value(Position position, BigDecimal closePrice, BigDecimal fxRate, boolean foreignCurrency) {
