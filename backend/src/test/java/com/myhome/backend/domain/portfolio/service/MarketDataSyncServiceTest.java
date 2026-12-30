@@ -24,6 +24,7 @@ import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.AssetClass;
 import com.myhome.backend.domain.portfolio.entity.Instrument.InstrumentType;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import com.myhome.backend.domain.portfolio.entity.Instrument.PriceSource;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Region;
 import com.myhome.backend.domain.portfolio.entity.Instrument.TaxType;
@@ -158,7 +159,7 @@ class MarketDataSyncServiceTest {
 				.priceNewHolding(3L);
 
 		verify(marketDataService).recordCollectedPrice(3L, LocalDate.of(2026, 12, 29), new BigDecimal("141.85"), true, false);
-		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 30), new BigDecimal("1450"), false);
+		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 30), new BigDecimal("1450"), MarketDataSource.KEXIM, false);
 	}
 
 	@Test
@@ -212,7 +213,7 @@ class MarketDataSyncServiceTest {
 		when(marketDataService.heldForeignCurrencies()).thenReturn(Set.of("USD"));
 		when(keximClient.fetchRates(LocalDate.of(2026, 12, 18))).thenReturn(Map.of());
 		when(keximClient.fetchRates(LocalDate.of(2026, 12, 17))).thenReturn(Map.of("USD", new BigDecimal("1410.50")));
-		when(marketDataService.recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), false))
+		when(marketDataService.recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), MarketDataSource.KEXIM, false))
 				.thenReturn(true);
 
 		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(
@@ -222,7 +223,15 @@ class MarketDataSyncServiceTest {
 
 		assertThat(response.rateDate()).isEqualTo(LocalDate.of(2026, 12, 17));
 		assertThat(response.savedCount()).isEqualTo(1);
-		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), false);
+		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 17), new BigDecimal("1410.50"), MarketDataSource.KEXIM, false);
+
+		// With the live rate available the daily one is not asked for; when it fails, the daily one steps in.
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(kisClient.fetchWonPerDollar()).thenReturn(new KisQuote(new BigDecimal("1412.30"), null));
+		assertThat(service.syncFxRatesOnDemand(false).rateDate()).isEqualTo(LocalDate.of(2026, 12, 19));
+		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 19), new BigDecimal("1412.30"), MarketDataSource.KIS, false);
+		when(kisClient.fetchWonPerDollar()).thenThrow(new IllegalStateException("KIS down"));
+		assertThat(service.syncFxRatesOnDemand(false).rateDate()).isEqualTo(LocalDate.of(2026, 12, 17));
 	}
 
 	@Test

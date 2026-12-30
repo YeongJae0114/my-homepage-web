@@ -106,7 +106,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 	public IntegrationsResponse getIntegrations() {
 		return new IntegrationsResponse(
 				integrationStatus.get(IntegrationStatus.KIS, kisClient.isConfigured()),
-				integrationStatus.get(IntegrationStatus.KEXIM, keximFxClient.isConfigured()),
+				integrationStatus.get(IntegrationStatus.KEXIM, kisClient.isConfigured() || keximFxClient.isConfigured()),
 				integrationStatus.get(IntegrationStatus.TOSS, tossClient.isConfigured()),
 				integrationStatus.get(IntegrationStatus.GEMINI, portfolioProperties.effectiveGemini().configured()),
 				integrationStatus.get(IntegrationStatus.OPENAI, portfolioProperties.effectiveOpenAi().configured()),
@@ -148,7 +148,7 @@ public class MarketDataServiceImpl implements MarketDataService {
 				try {
 					fx = keximFxClient.fetchRates(today).get(instrument.getTradingCurrency());
 					if (fx != null) {
-						recordCollectedFx(instrument.getTradingCurrency(), today, fx, false);
+						recordCollectedFx(instrument.getTradingCurrency(), today, fx, MarketDataSource.KEXIM, false);
 					}
 				} catch (RuntimeException exception) {
 					throw new LedgerValidationException("환율을 가져오지 못했습니다. 시세·환율 탭에서 환율을 입력하세요");
@@ -218,14 +218,15 @@ public class MarketDataServiceImpl implements MarketDataService {
 
 	@Override
 	@Transactional
-	public boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw, boolean force) {
+	public boolean recordCollectedFx(
+			String currency, LocalDate date, BigDecimal rateToKrw, MarketDataSource source, boolean force) {
 		accountRepository.lockAllForLedgerWrite();
 		FxRate rate = fxRateRepository.findByCurrencyAndRateDate(currency, date)
 				.orElseGet(() -> new FxRate(currency, date));
 		if (!force && rate.getSource() == MarketDataSource.MANUAL) {
 			return false;
 		}
-		rate.record(rateToKrw, MarketDataSource.KEXIM, LocalDateTime.now(ZONE));
+		rate.record(rateToKrw, source, LocalDateTime.now(ZONE));
 		fxRateRepository.save(rate);
 		return true;
 	}

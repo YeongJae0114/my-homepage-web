@@ -43,13 +43,15 @@ public final class TransactionDtos {
 	public record MemoRequest(@Size(max = 500) String memo) {
 	}
 
-	/** Moves cash between two of the owner's accounts; stored as a TRANSFER_OUT / TRANSFER_IN pair. */
+	/** Moves cash between two of the owner's accounts; stored as a TRANSFER_OUT / TRANSFER_IN pair. USD: amount is dollars. */
 	public record TransferRequest(
 			@NotNull Long fromAccountId,
 			@NotNull Long toAccountId,
 			@NotNull LocalDate tradeDate,
 			@NotNull @Positive BigDecimal amount,
-			@Size(max = 500) String memo
+			@Size(max = 500) String memo,
+			@Pattern(regexp = "KRW|USD") String currency,
+			@Positive BigDecimal fxRate
 	) {
 	}
 

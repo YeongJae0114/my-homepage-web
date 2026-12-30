@@ -114,6 +114,23 @@ class DollarCashApiTest {
 				.andExpect(jsonPath("$.balances[0].cashKrw").value(1539594))
 				.andExpect(jsonPath("$.balances[0].cashUsd").value(1000));
 
+		// Dollars move to another account as dollars: nothing is gained, lost or put in.
+		long other = create("/api/portfolio/accounts", """
+				{"name":"다른 해외 계좌","institution":"테스트","accountType":"BROKERAGE"}""");
+		String before = dashboard().andReturn().getResponse().getContentAsString();
+		send(post("/api/portfolio/transfers"), """
+				{"fromAccountId":%d,"toAccountId":%d,"tradeDate":"%s","amount":300.5,"currency":"USD"}"""
+				.formatted(account, other, TODAY))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$[1].amountUsd").value(300.5))
+				.andExpect(jsonPath("$[1].amount").value(435725));
+		dashboard()
+				.andExpect(jsonPath("$.summary.netWorth").value((Object) JsonPath.read(before, "$.summary.netWorth")))
+				.andExpect(jsonPath("$.performance.netContribution").value((Object) JsonPath.read(before, "$.performance.netContribution")))
+				.andExpect(jsonPath("$.cash[0].usd").value(699.5))
+				.andExpect(jsonPath("$.cash[1].usd").value(300.5))
+				.andExpect(jsonPath("$.cash[1].krw").value(0));
+
 		// Every kind of entry survives a CSV round trip.
 		String csv = JsonPath.read(mockMvc.perform(get(TRADES + "/csv/export")).andReturn().getResponse()
 				.getContentAsString(java.nio.charset.StandardCharsets.UTF_8), "$.content");
@@ -121,13 +138,13 @@ class DollarCashApiTest {
 		send(post(TRADES + "/csv/preview"), "{\"content\":%s}".formatted(json(csv)))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.newRows").value(0))
-				.andExpect(jsonPath("$.duplicateRows").value(8));
+				.andExpect(jsonPath("$.duplicateRows").value(9));
 
 		mockMvc.perform(delete(TRADES + "/" + JsonPath.read(exchange, "$[0].id")).with(csrf()))
 				.andExpect(status().isNoContent());
 		mockMvc.perform(get("/api/portfolio/holdings"))
 				.andExpect(jsonPath("$.balances[0].cashKrw").value(2999594))
-				.andExpect(jsonPath("$.balances[0].cashUsd").value(0));
+				.andExpect(jsonPath("$.balances[0].cashUsd").value(-300.5));
 
 		send(post(TRADES), trade(account, korean, "BUY", TODAY, 1, ",\"currency\":\"USD\"")).andExpect(status().isBadRequest());
 		// No published rate near the day: ask instead of guessing.

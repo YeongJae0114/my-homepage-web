@@ -479,11 +479,25 @@ public class LedgerServiceImpl implements LedgerService {
 		}
 		rejectFutureDate(request.tradeDate());
 
-		UUID groupId = UUID.randomUUID();
 		BigDecimal amount = krw(request.amount());
+		BigDecimal dollars = null;
+		BigDecimal fxRate = null;
+		if ("USD".equals(request.currency())) {
+			if (from.getAccountType() == AccountType.INSURANCE || to.getAccountType() == AccountType.INSURANCE) {
+				throw new LedgerValidationException("보험 계좌에는 달러를 기록할 수 없습니다");
+			}
+			dollars = cents(request.amount());
+			fxRate = request.fxRate() != null ? request.fxRate() : usdBaseRate(request.tradeDate());
+			amount = krw(dollars.multiply(fxRate));
+		}
+		if (amount.signum() == 0) {
+			throw new LedgerValidationException("금액은 0보다 커야 합니다");
+		}
+
+		UUID groupId = UUID.randomUUID();
 		return new Entry(
-				transferLeg(TRANSFER_OUT, from.getId(), request, amount, groupId),
-				transferLeg(TRANSFER_IN, to.getId(), request, amount, groupId));
+				transferLeg(TRANSFER_OUT, from.getId(), request, amount, groupId).amountUsd(dollars).fxRate(fxRate).build(),
+				transferLeg(TRANSFER_IN, to.getId(), request, amount, groupId).amountUsd(dollars).fxRate(fxRate).build());
 	}
 
 	@Override
@@ -639,16 +653,16 @@ public class LedgerServiceImpl implements LedgerService {
 		};
 	}
 
-	/** The published rate on or before the day. An old one would be a guess, so the owner enters it instead. */
+	/** The stored rate on or before the day. An old one would be a guess, so the owner enters it instead. */
 	private BigDecimal usdBaseRate(LocalDate date) {
 		return fxRateRepository.findTopByCurrencyAndRateDateLessThanEqualOrderByRateDateDesc("USD", date)
 				.filter(rate -> !rate.getRateDate().isBefore(date.minusDays(MAX_RATE_AGE_DAYS)))
 				.map(FxRate::getRateToKrw)
 				.orElseThrow(() -> new LedgerValidationException(
-						"%s의 기준환율이 저장되어 있지 않습니다. 환율을 직접 입력하세요".formatted(date)));
+						"%s의 환율이 저장되어 있지 않습니다. 환율을 직접 입력하세요".formatted(date)));
 	}
 
-	private static LedgerTransaction transferLeg(
+	private static LedgerTransaction.LedgerTransactionBuilder transferLeg(
 			TransactionType type, Long accountId, TransferRequest request, BigDecimal amount, UUID groupId) {
 		return LedgerTransaction.builder()
 				.accountId(accountId)
@@ -656,8 +670,7 @@ public class LedgerServiceImpl implements LedgerService {
 				.tradeDate(request.tradeDate())
 				.amount(amount)
 				.transferGroupId(groupId)
-				.memo(request.memo())
-				.build();
+				.memo(request.memo());
 	}
 
 	/** Replays the account after a change; throws (rolling back the change) if it oversells or over-repays. */

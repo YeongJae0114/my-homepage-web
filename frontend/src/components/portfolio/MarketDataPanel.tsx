@@ -233,7 +233,7 @@ export function MarketDataPanel() {
             <ActionButton
               onClick={handleSyncFx}
               disabled={!integrations?.kexim.configured || syncingFx}
-              title={integrations?.kexim.configured ? "보유 외화 수출입은행 환율 즉시 동기화" : "수출입은행 API 키를 먼저 설정하세요"}
+              title={integrations?.kexim.configured ? "지금 환율로 갱신" : "KIS 또는 수출입은행 API 키를 먼저 설정하세요"}
             >
               {syncingFx ? "환율 가져오는 중…" : "환율 가져오기"}
             </ActionButton>
@@ -254,7 +254,7 @@ export function MarketDataPanel() {
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <IntegrationLine name="KIS 시세" status={integrations?.kis} />
-            <IntegrationLine name="수출입은행 환율" status={integrations?.kexim} />
+            <IntegrationLine name="환율" status={integrations?.kexim} />
             <IntegrationLine name="토스 종목정보·캔들" status={integrations?.toss ?? undefined} />
             <IntegrationLine name="Discord 모바일 알림" status={integrations?.discord ?? undefined} />
           </div>

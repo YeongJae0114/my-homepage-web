@@ -127,14 +127,17 @@ final class TransactionCsv {
 		}
 
 		TransferRequest transferRequest(Map<Long, Account> accounts) {
-			requireEmpty(Column.INSTRUMENT, Column.QUANTITY, Column.PRICE, Column.FX_RATE, Column.FEE, Column.TAX,
-					Column.AMOUNT_USD);
-			BigDecimal amount = decimal(Column.AMOUNT, 17, 0, false);
+			requireEmpty(Column.INSTRUMENT, Column.QUANTITY, Column.PRICE, Column.FEE, Column.TAX);
+			BigDecimal dollars = decimal(Column.AMOUNT_USD, 17, 2, false);
+			if (dollars == null) {
+				requireEmpty(Column.FX_RATE);
+			}
+			BigDecimal amount = dollars != null ? dollars : decimal(Column.AMOUNT, 17, 0, false);
 			if (amount == null) {
 				throw error("이체 금액을 입력하세요");
 			}
 			return new TransferRequest(accountId(Column.ACCOUNT, accounts), accountId(Column.TO_ACCOUNT, accounts),
-					date(), amount, memo());
+					date(), amount, memo(), dollars == null ? null : "USD", decimal(Column.FX_RATE, 13, 6, false));
 		}
 
 		TransactionRequest transactionRequest(Map<Long, Account> accounts, Map<String, Instrument> instruments) {

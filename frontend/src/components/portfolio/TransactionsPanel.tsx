@@ -425,7 +425,7 @@ export function TransactionsPanel({ initialAccountId, openComposerNonce = 0 }: T
                   {(usd || (priced && foreign)) && !automaticOpening ? (
                     <Field
                       label={priced && type === "OPENING" ? "매입 평균 환율" : "환율 (선택)"}
-                      hint={priced && type === "OPENING" ? "1달러당 원" : "비우면 그날 기준환율"}
+                      hint={priced && type === "OPENING" ? "1달러당 원" : "비우면 그날 환율"}
                       error={fieldErrors.fxRate}
                     >
                       <NumberInput required={priced && type === "OPENING"} value={form.fxRate} placeholder="1,380" onChange={(event) => update("fxRate", event.target.value)} />
@@ -661,17 +661,21 @@ function TransferForm({ accounts, onSaved, onError }: TransferFormProps) {
   const [toId, setToId] = useState("");
   const [date, setDate] = useState(todayInSeoul());
   const [amount, setAmount] = useState("");
+  const [currency, setCurrency] = useState<Currency>("KRW");
+  const [rate, setRate] = useState("");
   const [memo, setMemo] = useState("");
+  const usd = currency === "USD";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = parseNumber(amount);
     if (value == null) return;
     try {
-      await portfolioApi.createTransfer({ fromAccountId: Number(fromId), toAccountId: Number(toId), tradeDate: date, amount: value, memo: memo || null });
+      await portfolioApi.createTransfer({ fromAccountId: Number(fromId), toAccountId: Number(toId), tradeDate: date, amount: value, memo: memo || null, currency, fxRate: usd ? parseNumber(rate) : null });
       setAmount("");
+      setRate("");
       setMemo("");
-      await onSaved(`${date} 이체 ${formatKrw(value)} 저장`);
+      await onSaved(`${date} 이체 ${usd ? formatUsd(value) : formatKrw(value)} 저장`);
     } catch (error) {
       onError(error);
     }
@@ -705,9 +709,20 @@ function TransferForm({ accounts, onSaved, onError }: TransferFormProps) {
         <Field label="이체일">
           <TextInput type="date" required max={todayInSeoul()} value={date} onChange={(event) => setDate(event.target.value)} />
         </Field>
-        <Field label="금액 (원)">
+        <Field label="통화">
+          <SelectInput value={currency} onChange={(event) => setCurrency(event.target.value as Currency)}>
+            <option value="KRW">원화</option>
+            <option value="USD">달러</option>
+          </SelectInput>
+        </Field>
+        <Field label={usd ? "금액 (달러)" : "금액 (원)"}>
           <NumberInput required value={amount} onChange={(event) => setAmount(event.target.value)} />
         </Field>
+        {usd ? (
+          <Field label="환율 (선택)" hint="비우면 그날 환율">
+            <NumberInput value={rate} placeholder="1,380" onChange={(event) => setRate(event.target.value)} />
+          </Field>
+        ) : null}
         <Field label="메모" className="sm:col-span-2 lg:col-span-4">
           <TextInput value={memo} maxLength={500} placeholder="예: 급여통장 → ISA 납입" onChange={(event) => setMemo(event.target.value)} />
         </Field>

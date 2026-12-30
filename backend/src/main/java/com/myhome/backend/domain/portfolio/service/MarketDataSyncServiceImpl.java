@@ -13,6 +13,7 @@ import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceSyncScope;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.SyncFailure;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.Instrument.Market;
+import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import com.myhome.backend.domain.portfolio.service.AlertService.QuotedInstrument;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -183,7 +184,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		} catch (RuntimeException exception) {
 			log.warn("First price failed for {}: {}", instrument.getSymbol(), exception.getMessage());
 		}
-		if (instrument.isForeignCurrency() && keximFxClient.isConfigured()) {
+		if (instrument.isForeignCurrency()) {
 			try {
 				syncFxRatesOnDemand(false);
 			} catch (RuntimeException exception) {
@@ -243,8 +244,8 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 	@Override
 	public FxSyncResponse syncFxRatesOnDemand(boolean force) {
-		if (!keximFxClient.isConfigured()) {
-			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "수출입은행 환율 API 키가 설정되지 않았습니다");
+		if (!fxConfigured()) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "환율을 가져올 API 키가 설정되지 않았습니다");
 		}
 		if (!fxSyncing.compareAndSet(false, true)) {
 			throw new ResponseStatusException(HttpStatus.CONFLICT, "환율 동기화가 이미 진행 중입니다. 잠시 후 다시 시도하세요.");
@@ -294,11 +295,11 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 	@Override
 	public void collectScheduledFxRates() {
-		if (!readyForSchedule(IntegrationStatus.KEXIM, keximFxClient.isConfigured())) {
+		if (!readyForSchedule(IntegrationStatus.KEXIM, fxConfigured())) {
 			return;
 		}
 		if (!fxSyncing.compareAndSet(false, true)) {
-			log.info("Skipping scheduled KEXIM collection: another sync is already running.");
+			log.info("Skipping scheduled exchange rate collection: another sync is already running.");
 			return;
 		}
 		try {
@@ -533,7 +534,10 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 		LocalDate today = now.toLocalDate();
 		try {
-			FxLookup lookup = manualTrigger ? fetchLatestFxRates(today) : fetchSingleDayFxRates(today);
+			FxLookup lookup = fetchLiveFxRate(currencies, today);
+			if (lookup == null) {
+				lookup = manualTrigger ? fetchLatestFxRates(today) : fetchSingleDayFxRates(today);
+			}
 			if (lookup.rates().isEmpty()) {
 				String message = "고시 환율 없음 (휴일 또는 고시 전)";
 				integrationStatus.record(IntegrationStatus.KEXIM, true, message);
@@ -547,7 +551,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 				if (rate == null) {
 					continue;
 				}
-				if (marketDataService.recordCollectedFx(currency, lookup.date(), rate, force)) {
+				if (marketDataService.recordCollectedFx(currency, lookup.date(), rate, lookup.source(), force)) {
 					saved++;
 				} else {
 					skippedManual++;
@@ -557,14 +561,14 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 					lookup.date(), saved, currencies.size(),
 					skippedManual > 0 ? " (수동값 유지 " + skippedManual + ")" : "");
 			integrationStatus.record(IntegrationStatus.KEXIM, true, message);
-			log.info("KEXIM collection: {}", message);
+			log.info("Exchange rate collection: {}", message);
 			return new FxSyncResponse(
 					lookup.date(), currencies.size(), saved, skippedManual, message,
 					OffsetDateTime.ofInstant(clock.instant(), SEOUL_ZONE));
 		} catch (RuntimeException exception) {
 			String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
 			integrationStatus.record(IntegrationStatus.KEXIM, true, "실패: " + reason);
-			log.warn("KEXIM collection failed: {}", reason);
+			log.warn("Exchange rate collection failed: {}", reason);
 			if (manualTrigger) {
 				throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "환율 조회에 실패했습니다: " + reason);
 			}
@@ -572,8 +576,31 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		}
 	}
 
+	private boolean fxConfigured() {
+		return kisClient.isConfigured() || keximFxClient.isConfigured();
+	}
+
+	/** The market rate right now. Null when it is unavailable, so that the daily Eximbank rate is used instead. */
+	private FxLookup fetchLiveFxRate(Set<String> currencies, LocalDate today) {
+		if (!kisClient.isConfigured() || !currencies.equals(Set.of("USD"))) {
+			return null;
+		}
+		try {
+			KisQuote quote = kisClient.fetchWonPerDollar();
+			if (quote != null && quote.price() != null && quote.price().signum() > 0) {
+				return new FxLookup(today, Map.of("USD", quote.price()), MarketDataSource.KIS);
+			}
+		} catch (RuntimeException exception) {
+			if (!keximFxClient.isConfigured()) {
+				throw exception;
+			}
+			log.warn("Live exchange rate failed, using Eximbank: {}", exception.getMessage());
+		}
+		return null;
+	}
+
 	private FxLookup fetchSingleDayFxRates(LocalDate date) {
-		return new FxLookup(date, keximFxClient.fetchRates(date));
+		return new FxLookup(date, keximFxClient.fetchRates(date), MarketDataSource.KEXIM);
 	}
 
 	/** On manual sync (weekends, KRX holidays, or before 11:00 KST), walk back up to 5 business days to find the latest published rate. */
@@ -582,11 +609,11 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		for (int step = 0; step < KEXIM_LOOKBACK_DAYS; step++) {
 			Map<String, BigDecimal> rates = keximFxClient.fetchRates(cursor);
 			if (!rates.isEmpty()) {
-				return new FxLookup(cursor, rates);
+				return new FxLookup(cursor, rates, MarketDataSource.KEXIM);
 			}
 			cursor = PortfolioMarketCalendar.previousTradingDay(Market.KRX, cursor);
 		}
-		return new FxLookup(startDate, Map.of());
+		return new FxLookup(startDate, Map.of(), MarketDataSource.KEXIM);
 	}
 
 	private boolean readyForSchedule(String source, boolean configured) {
@@ -642,6 +669,6 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 	record TradingSession(LocalDate tradingDate, boolean finalized) {
 	}
 
-	private record FxLookup(LocalDate date, Map<String, BigDecimal> rates) {
+	private record FxLookup(LocalDate date, Map<String, BigDecimal> rates, MarketDataSource source) {
 	}
 }

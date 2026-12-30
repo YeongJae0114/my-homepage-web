@@ -93,8 +93,8 @@ public class PortfolioCollectScheduler {
 		}
 	}
 
-	/** Eximbank publishes around 11:00 KST on business days. */
-	@Scheduled(cron = "${portfolio.schedule.fx:0 30 11 * * MON-FRI}", zone = SEOUL)
+	/** Every ten minutes: the dollar trades until 02:00 KST, and the US session runs into Saturday morning. */
+	@Scheduled(cron = "${portfolio.schedule.fx:0 3/10 * * * MON-SAT}", zone = SEOUL)
 	public void collectFxRates() {
 		syncService.collectScheduledFxRates();
 	}

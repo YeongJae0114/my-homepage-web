@@ -151,7 +151,7 @@ export type LedgerBalances = {
   balances: { accountId: number; cashKrw: number | null; cashUsd: number | null }[];
   usdRate: number | null;
 };
-export type TransferInput = { fromAccountId: number; toAccountId: number; tradeDate: string; amount: number; memo: string | null };
+export type TransferInput = { fromAccountId: number; toAccountId: number; tradeDate: string; amount: number; memo: string | null; currency: Currency; fxRate: number | null };
 
 export type Holding = {
   instrumentId: number;

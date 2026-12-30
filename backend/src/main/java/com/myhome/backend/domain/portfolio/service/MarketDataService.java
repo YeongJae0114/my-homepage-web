@@ -6,6 +6,7 @@ import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.OpeningBasis;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceInputRequest;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.SnapshotResponse;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -46,9 +47,5 @@ public interface MarketDataService {
 
 	boolean recordCollectedPrice(Long instrumentId, LocalDate date, BigDecimal closePrice, boolean finalized, boolean force);
 
-	default boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw) {
-		return recordCollectedFx(currency, date, rateToKrw, false);
-	}
-
-	boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw, boolean force);
+	boolean recordCollectedFx(String currency, LocalDate date, BigDecimal rateToKrw, MarketDataSource source, boolean force);
 }

@@ -71,7 +71,7 @@ export function ExchangeForm({ accounts, onSaved, onError }: CashFormProps) {
         <Field label="달러 금액">
           <NumberInput required value={dollars} onChange={(event) => setDollars(event.target.value)} />
         </Field>
-        <Field label="원화 금액 (선택)" hint="비우면 그날 기준환율">
+        <Field label="원화 금액 (선택)" hint="비우면 그날 환율">
           <NumberInput value={won} onChange={(event) => setWon(event.target.value)} />
         </Field>
         <Field label="메모" className="sm:col-span-2 lg:col-span-3">

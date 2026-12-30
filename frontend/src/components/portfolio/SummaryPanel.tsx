@@ -127,7 +127,7 @@ function FxSplit({ holding }: { holding: Holding }) {
   const now = holding.marketValueKrw / (holding.closePrice * holding.quantity);
   return (
     <span className="block font-mono text-xs tabular-nums text-zinc-500">
-      주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)} ({formatNumber(boughtAt)} → {formatNumber(now)}원)
+      주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)} ({formatNumber(boughtAt)} → {formatNumber(now)})
     </span>
   );
 }
