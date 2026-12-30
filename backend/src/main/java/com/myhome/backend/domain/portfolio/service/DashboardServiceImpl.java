@@ -18,15 +18,18 @@ import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Maturity;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Performance;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodAttribution;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodChange;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.SoldStock;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Summary;
 import com.myhome.backend.domain.portfolio.entity.Account;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
+import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.entity.PortfolioSnapshot;
 import com.myhome.backend.domain.portfolio.entity.Price;
 import com.myhome.backend.domain.portfolio.entity.MarketDataSource;
 import com.myhome.backend.domain.portfolio.repository.PortfolioSnapshotRepository;
 import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AccountInstrumentKey;
+import com.myhome.backend.domain.portfolio.service.HoldingsCalculator.Position;
 import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AttributionComputation;
 import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.AttributionPeriod;
 import com.myhome.backend.domain.portfolio.service.PortfolioAttributionCalculator.HoldingPeriodDelta;
@@ -93,6 +96,7 @@ public class DashboardServiceImpl implements DashboardService {
 				holdings,
 				accounts(inputs, now),
 				maturities(inputs, now, today),
+				soldStocks(inputs, now),
 				freshness(inputs, holdings, today),
 				calculatedAt.toOffsetDateTime());
 	}
@@ -170,6 +174,28 @@ public class DashboardServiceImpl implements DashboardService {
 		// Everything contributed since the last frozen snapshot, including backdated entries made after it.
 		points.add(new Point(now.scopeValue(), netContribution.subtract(lastCumulative)));
 		return ReturnCalculator.twr(points);
+	}
+
+	private static List<SoldStock> soldStocks(Inputs inputs, Result now) {
+		Map<Long, LocalDate> lastSales = new LinkedHashMap<>();
+		inputs.transactions().stream()
+				.filter(entry -> entry.getType() == TransactionType.SELL)
+				.forEach(entry -> lastSales.merge(entry.getInstrumentId(), entry.getTradeDate(), (a, b) -> a.isAfter(b) ? a : b));
+		return lastSales.entrySet().stream()
+				.sorted(Map.Entry.<Long, LocalDate>comparingByValue().reversed())
+				.map(sale -> {
+					Instrument instrument = inputs.instruments().get(sale.getKey());
+					List<Position> positions = now.ledger().positions().values().stream()
+							.filter(position -> position.instrumentId().equals(sale.getKey())).toList();
+					return new SoldStock(sale.getKey(), instrument.getSymbol(), instrument.getName(), sale.getValue(),
+							plain(sum(positions, Position::quantity)), krw(sum(positions, Position::realizedKrw)),
+							krw(sum(positions, Position::dividendsKrw)));
+				})
+				.toList();
+	}
+
+	private static BigDecimal sum(List<Position> positions, Function<Position, BigDecimal> value) {
+		return positions.stream().map(value).reduce(BigDecimal.ZERO, BigDecimal::add);
 	}
 
 	private static List<Allocation> allocation(Result now) {

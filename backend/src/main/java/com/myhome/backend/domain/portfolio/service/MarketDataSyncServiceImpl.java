@@ -30,12 +30,14 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -149,6 +151,46 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		}, "portfolio-price-backfill-startup");
 		worker.setDaemon(true);
 		worker.start();
+	}
+
+	/** In the background: saving a trade must not wait for the price server. */
+	@TransactionalEventListener
+	void onHoldingRecorded(HoldingRecorded event) {
+		if (!kisClient.isConfigured()) {
+			return;
+		}
+		Thread worker = new Thread(() -> priceNewHolding(event.instrumentId()), "portfolio-price-new-holding");
+		worker.setDaemon(true);
+		worker.start();
+	}
+
+	/** One at a time, so that an import of many stocks stays within the call limit. */
+	synchronized void priceNewHolding(Long instrumentId) {
+		Instrument instrument = Stream.of(true, false)
+				.flatMap(domestic -> marketDataService.collectionTargets(domestic).stream())
+				.filter(target -> target.getId().equals(instrumentId))
+				.findFirst().orElse(null);
+		if (instrument == null) {
+			return;
+		}
+		boolean domestic = instrument.getMarket() == Market.KRX;
+		try {
+			KisQuote quote = domestic
+					? kisClient.fetchDomesticQuote(instrument.getSymbol())
+					: kisClient.fetchOverseasQuote(instrument.getMarket(), instrument.getSymbol());
+			TradingSession session = domestic ? domesticSession(clock.instant()) : usSession(clock.instant());
+			marketDataService.recordCollectedPrice(instrumentId, session.tradingDate(), quote.price(), session.finalized(), false);
+		} catch (RuntimeException exception) {
+			log.warn("First price failed for {}: {}", instrument.getSymbol(), exception.getMessage());
+		}
+		if (instrument.isForeignCurrency() && keximFxClient.isConfigured()) {
+			try {
+				syncFxRatesOnDemand(false);
+			} catch (RuntimeException exception) {
+				log.warn("Exchange rate failed for new holding {}: {}", instrument.getSymbol(), exception.getMessage());
+			}
+		}
+		pause();
 	}
 
 	@Override

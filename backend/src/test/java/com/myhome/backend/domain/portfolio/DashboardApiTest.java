@@ -139,6 +139,17 @@ class DashboardApiTest {
 				.andExpect(jsonPath("$.summary.netWorth").value(-32000));
 		mockMvc.perform(delete("/api/portfolio/transactions/" + late).with(csrf()))
 				.andExpect(status().isNoContent());
+
+		// Selling everything only turns the stock into cash; its result stays visible.
+		create("/api/portfolio/transactions", trade(brokerage, etf, "10", "12000", "1").replace("BUY", "SELL"));
+		mockMvc.perform(get("/api/portfolio/dashboard"))
+				.andExpect(jsonPath("$.summary.netWorth").value(-132000))
+				.andExpect(jsonPath("$.performance.netContribution").value(1000000))
+				.andExpect(jsonPath("$.holdings.length()").value(1))
+				.andExpect(jsonPath("$.soldStocks.length()").value(1))
+				.andExpect(jsonPath("$.soldStocks[0].symbol").value("069500"))
+				.andExpect(jsonPath("$.soldStocks[0].quantity").value(0))
+				.andExpect(jsonPath("$.soldStocks[0].realizedProfit").value(20000));
 	}
 
 	@Test

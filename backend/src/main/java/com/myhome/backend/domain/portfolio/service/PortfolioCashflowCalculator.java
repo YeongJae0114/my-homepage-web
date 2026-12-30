@@ -245,7 +245,6 @@ public final class PortfolioCashflowCalculator {
 				continue;
 			}
 			BigDecimal amt = tx.getAmount();
-			BigDecimal fee = tx.getFee() == null ? BigDecimal.ZERO : tx.getFee();
 			BigDecimal tax = tx.getTax() == null ? BigDecimal.ZERO : tx.getTax();
 			boolean inYear = tx.getTradeDate().getYear() == year;
 
@@ -292,7 +291,7 @@ public final class PortfolioCashflowCalculator {
 				case BUY -> {
 					if (tx.getInstrumentId() != null && tx.getQuantity() != null && tx.getQuantity().signum() > 0) {
 						qtyByInst.merge(tx.getInstrumentId(), tx.getQuantity(), BigDecimal::add);
-						costKrwByInst.merge(tx.getInstrumentId(), amt.add(fee), BigDecimal::add);
+						costKrwByInst.merge(tx.getInstrumentId(), amt, BigDecimal::add);
 					}
 				}
 				case SELL -> {
@@ -304,8 +303,8 @@ public final class PortfolioCashflowCalculator {
 						BigDecimal costBasis = prevQty.signum() > 0
 								? prevCost.multiply(sellQty).divide(prevQty, 8, RoundingMode.HALF_UP)
 								: BigDecimal.ZERO;
-						BigDecimal proceeds = amt.subtract(fee).subtract(tax);
-						BigDecimal realized = proceeds.subtract(costBasis);
+						// The settled amount already carries the fee and the tax, for a purchase too.
+						BigDecimal realized = amt.subtract(costBasis);
 
 						BigDecimal remainQty = prevQty.subtract(sellQty).max(BigDecimal.ZERO);
 						BigDecimal remainCost = remainQty.signum() == 0

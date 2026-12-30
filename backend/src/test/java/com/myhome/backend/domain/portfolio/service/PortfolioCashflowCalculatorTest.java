@@ -88,6 +88,23 @@ class PortfolioCashflowCalculatorTest {
 		assertThat(res.isa().mandatoryMaturityDate()).isEqualTo(LocalDate.of(2028, 1, 10));
 	}
 
+	@Test
+	void takesFeesFromTheIsaProfitOnce() {
+		Account isa = Account.builder().name("ISA").institution("test").accountType(AccountType.ISA).build();
+		ReflectionTestUtils.setField(isa, "id", 1L);
+		LocalDate day = LocalDate.of(2026, 12, 28);
+		// 1,000,000 + 1,000 fee in, 1,100,000 - 1,000 fee out: the settled amounts already say so.
+		List<LedgerTransaction> txs = List.of(
+				LedgerTransaction.builder().id(1L).accountId(1L).type(TransactionType.BUY).tradeDate(day).instrumentId(10L)
+						.quantity(BigDecimal.TEN).price(new BigDecimal("100000")).amount(new BigDecimal("1001000")).fee(new BigDecimal("1000")).build(),
+				LedgerTransaction.builder().id(2L).accountId(1L).type(TransactionType.SELL).tradeDate(day).instrumentId(10L)
+						.quantity(BigDecimal.TEN).price(new BigDecimal("110000")).amount(new BigDecimal("1099000")).fee(new BigDecimal("1000")).build());
+		Inputs inputs = new Inputs(List.of(isa), Map.of(10L, instrument(10L, "360750", "ETF", TaxType.OTHER_ETF)), txs,
+				Map.of(), Map.of(), Map.of());
+
+		assertThat(PortfolioCashflowCalculator.compute(inputs, day, 2026).isa().taxableEtfRealizedKrw()).isEqualByComparingTo("98000");
+	}
+
 	private static Instrument instrument(Long id, String symbol, String name, TaxType taxType) {
 		Instrument inst = Instrument.builder()
 				.symbol(symbol)

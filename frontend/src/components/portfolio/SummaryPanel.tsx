@@ -401,6 +401,14 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                   {changeMoney(performance.unrealizedProfit)}
                 </span>
               </span>
+              {performance.realizedProfit !== 0 ? (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                  <span className="text-zinc-400">판 수익</span>
+                  <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.realizedProfit))}>
+                    {changeMoney(performance.realizedProfit)}
+                  </span>
+                </span>
+              ) : null}
             </div>
 
             <div className="relative mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-xs text-zinc-400">
@@ -529,7 +537,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               <MetricCard
                 label="매입 평단 대비 누적 평가손익"
                 value={changeMoney(performance.unrealizedProfit)}
-                detail={`누적 원금 ${money(performance.netContribution)}`}
+                detail={`${performance.realizedProfit !== 0 ? `판 수익 ${changeMoney(performance.realizedProfit)} · ` : ""}누적 원금 ${money(performance.netContribution)}`}
                 valueClassName={profitClassName(performance.unrealizedProfit)}
               />
             </div>
@@ -788,6 +796,37 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               </>
             )}
           </Panel>
+
+          {data.soldStocks?.length ? (
+            <details className="rounded-xl border border-white/10 p-4 text-sm">
+              <summary className="cursor-pointer font-medium text-zinc-300">
+                판 종목 {data.soldStocks.length}개{" "}
+                <span className={cn("font-mono tabular-nums", profitClassName(performance.realizedProfit))}>{changeMoney(performance.realizedProfit)}</span>
+              </summary>
+              <ul className="mt-3 divide-y divide-white/5">
+                {data.soldStocks.map((stock) => (
+                  <li key={stock.instrumentId}>
+                    <button
+                      type="button"
+                      onClick={() => setInsightInstrumentId(stock.instrumentId)}
+                      className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:bg-white/[0.03]"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate font-medium text-zinc-100">{stock.name}</span>
+                        <span className="text-xs text-zinc-500">
+                          {stock.lastSoldOn} · {stock.quantity > 0 ? `${formatNumber(stock.quantity, showDecimals)}주 남음` : "전량 매도"}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right font-mono tabular-nums">
+                        <span className={cn("block font-medium", profitClassName(stock.realizedProfit))}>{changeMoney(stock.realizedProfit)}</span>
+                        {stock.dividends > 0 ? <span className="text-xs text-zinc-500">배당 {money(stock.dividends)}</span> : null}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
 
           {!empty ? (
             <Suspense fallback={<TabPanelSkeleton />}>

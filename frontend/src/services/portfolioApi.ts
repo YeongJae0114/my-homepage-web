@@ -322,6 +322,16 @@ export type Dashboard = {
     daysLeft: number;
     expectedInterestAfterTax: number | null;
   }[];
+  /** Missing until the server that knows it is live. */
+  soldStocks?: {
+    instrumentId: number;
+    symbol: string;
+    name: string;
+    lastSoldOn: string;
+    quantity: number;
+    realizedProfit: number;
+    dividends: number;
+  }[];
   freshness: {
     oldestPriceDate: string | null;
     latestPriceDate: string | null;

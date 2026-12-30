@@ -26,6 +26,7 @@ public final class DashboardDtos {
 			List<Holding> holdings,
 			List<AccountSummary> accounts,
 			List<Maturity> upcomingMaturities,
+			List<SoldStock> soldStocks,
 			Freshness freshness,
 			OffsetDateTime calculatedAt
 	) {
@@ -112,6 +113,11 @@ public final class DashboardDtos {
 			BigDecimal dividendIncome,
 			BigDecimal netContribution
 	) {
+	}
+
+	/** Every stock with a sale, all accounts together; quantity is what is still held. */
+	public record SoldStock(Long instrumentId, String symbol, String name, LocalDate lastSoldOn, BigDecimal quantity,
+			BigDecimal realizedProfit, BigDecimal dividends) {
 	}
 
 	public record Allocation(AssetGroup group, BigDecimal amount, BigDecimal weightPercent) {

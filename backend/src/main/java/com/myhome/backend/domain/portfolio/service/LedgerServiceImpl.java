@@ -61,6 +61,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -90,6 +91,7 @@ public class LedgerServiceImpl implements LedgerService {
 	private final ManualValuationRepository valuationRepository;
 	private final SnapshotService snapshotService;
 	private final MarketDataService marketDataService;
+	private final ApplicationEventPublisher events;
 
 	// --- accounts -------------------------------------------------------------------------------------
 
@@ -261,6 +263,7 @@ public class LedgerServiceImpl implements LedgerService {
 		List<Row> rows = TransactionCsv.read(request.content());
 		CsvImport plan = prepareCsv(rows, accountRepository.lockAllForLedgerWrite());
 		transactionRepository.saveAll(plan.additions());
+		announceHoldings(plan.additions());
 		return plan.result();
 	}
 
@@ -350,7 +353,17 @@ public class LedgerServiceImpl implements LedgerService {
 		accountRepository.lockAllForLedgerWrite();
 		LedgerTransaction saved = transactionRepository.save(toTransaction(request));
 		verifyLedger(saved.getAccountId());
+		announceHoldings(List.of(saved));
 		return TransactionResponse.from(saved, null);
+	}
+
+	/** Scheduled collection runs only while the market is open; a stock just entered should not wait for it. */
+	private void announceHoldings(List<LedgerTransaction> saved) {
+		saved.stream()
+				.filter(entry -> entry.getInstrumentId() != null && (entry.getType() == BUY || entry.getType() == OPENING))
+				.map(LedgerTransaction::getInstrumentId)
+				.distinct()
+				.forEach(instrumentId -> events.publishEvent(new HoldingRecorded(instrumentId)));
 	}
 
 	@Override

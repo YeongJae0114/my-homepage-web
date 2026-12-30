@@ -14,6 +14,7 @@ import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
+import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceBackfillResponse;
@@ -139,6 +140,25 @@ class MarketDataSyncServiceTest {
 		assertThat(response.failedCount()).isZero();
 		verify(kisClient).fetchDomesticDailyPrices("069500", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 15));
 		verify(kisClient, never()).fetchDomesticDailyPrices(eq("360750"), any(), any());
+	}
+
+	@Test
+	void pricesAStockAsSoonAsItIsBoughtEvenWhileItsMarketIsClosed() {
+		KisClient kisClient = mock(KisClient.class);
+		KeximFxClient keximClient = mock(KeximFxClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		Clock noonInSeoul = Clock.fixed(ZonedDateTime.parse("2026-12-30T12:00:00+09:00").toInstant(), ZoneOffset.UTC);
+		when(marketDataService.collectionTargets(false)).thenReturn(List.of(instrument(3L, "NVDA", "Nvidia", Market.NASDAQ)));
+		when(marketDataService.heldForeignCurrencies()).thenReturn(Set.of("USD"));
+		when(kisClient.fetchOverseasQuote(Market.NASDAQ, "NVDA")).thenReturn(new KisQuote(new BigDecimal("141.85"), null));
+		when(keximClient.isConfigured()).thenReturn(true);
+		when(keximClient.fetchRates(LocalDate.of(2026, 12, 30))).thenReturn(Map.of("USD", new BigDecimal("1450")));
+
+		new MarketDataSyncServiceImpl(kisClient, keximClient, marketDataService, new IntegrationStatus(), PROPERTIES, noonInSeoul, 0L)
+				.priceNewHolding(3L);
+
+		verify(marketDataService).recordCollectedPrice(3L, LocalDate.of(2026, 12, 29), new BigDecimal("141.85"), true, false);
+		verify(marketDataService).recordCollectedFx("USD", LocalDate.of(2026, 12, 30), new BigDecimal("1450"), false);
 	}
 
 	@Test
