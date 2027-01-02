@@ -52,6 +52,9 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class StockEventNotifier {
 
+	private static final String TODAY = "오늘";
+	private static final String TOMORROW = "내일";
+	private static final String IN_A_WEEK = "7일 뒤";
 	private static final BigDecimal SHARP_MOVE_PCT = BigDecimal.valueOf(5);
 	/** A held stock that moves this much is reported at any hour. */
 	private static final BigDecimal LARGE_MOVE_PCT = BigDecimal.valueOf(10);
@@ -200,7 +203,9 @@ public class StockEventNotifier {
 		LocalDate today = LocalDate.ofInstant(now, StockEventCollector.SEOUL);
 		Map<Long, Tracked> tracked = trackedStocks.load();
 		Map<Long, StockProfile> profiles = profiles(tracked);
+		// Nearest first. Only the message title has an emoji: one on every section made them look alike.
 		Map<String, List<String>> sections = new LinkedHashMap<>();
+		List.of(TODAY, TOMORROW, IN_A_WEEK).forEach(title -> sections.put(title, new ArrayList<>()));
 		List<StockEvent> mentioned = new ArrayList<>();
 		for (StockEvent event : eventRepository.findByInstrumentIdInOrderByIdAsc(tracked.keySet())) {
 			StockProfile profile = profiles.get(event.getInstrumentId());
@@ -209,10 +214,10 @@ public class StockEventNotifier {
 				continue;
 			}
 			Tracked stock = tracked.get(event.getInstrumentId());
-			String name = stock.instrument().getName() + " · " + event.getTitle();
+			String name = "**" + stock.instrument().getName() + "** · " + event.getTitle();
 			boolean used = false;
 			if (event.getChangeNote() != null) {
-				add(sections, "🔄 바뀐 일정", name + "\n　" + event.getChangeNote());
+				add(sections, "바뀐 일정", name + "\n　" + event.getChangeNote());
 				used = true;
 			}
 			String when = event.getDateFrom() == null || event.getStatus() == Status.OVERDUE ? null
@@ -224,7 +229,7 @@ public class StockEventNotifier {
 			}
 			if (event.getStatus() == Status.UNKNOWN && event.getEventType() == Type.EARNINGS && event.getRemindedOn() == null
 					&& event.getCreatedAt().isBefore(now.minus(Duration.ofDays(ASK_OWNER_AFTER_DAYS)))) {
-				add(sections, "❓ 날짜를 못 찾았습니다. 아시면 종목 창에서 직접 입력해 주세요", name);
+				add(sections, "날짜를 못 찾았습니다. 아시면 종목 창에서 직접 입력해 주세요", name);
 				used = true;
 			}
 			if (used) {
@@ -236,10 +241,11 @@ public class StockEventNotifier {
 			String failure = failure(profile, now);
 			if (failure != null && (profile.getFailureNotifiedOn() == null
 					|| profile.getFailureNotifiedOn().isBefore(today.minusDays(ASK_OWNER_AFTER_DAYS - 1)))) {
-				add(sections, "⚠️ 하루 넘게 자료를 못 가져온 종목", tracked.get(profile.getInstrumentId()).instrument().getName() + " · " + failure);
+				add(sections, "하루 넘게 자료를 못 가져온 종목", "**" + tracked.get(profile.getInstrumentId()).instrument().getName() + "** · " + failure);
 				failing.add(profile);
 			}
 		}
+		sections.values().removeIf(List::isEmpty);
 		if (sections.isEmpty()) {
 			return;
 		}
@@ -279,7 +285,7 @@ public class StockEventNotifier {
 			Instrument instrument = tracked.get(event.getInstrumentId()).instrument();
 			if (profile != null && profile.isAlertsEnabled() && !event.isMuted() && instrument.getMarket() != Market.KRX
 					&& today.equals(event.getDateFrom()) && event.getStatus() != Status.DONE && event.getStatus() != Status.OVERDUE) {
-				lines.add(instrument.getName() + " · " + event.getTitle() + " [" + StockEventCollector.describe(event) + "]" + checklist(event));
+				lines.add("**" + instrument.getName() + "** · " + event.getTitle() + " [" + StockEventCollector.describe(event) + "]" + checklist(event));
 			}
 		}
 		if (!lines.isEmpty()) {
@@ -296,20 +302,21 @@ public class StockEventNotifier {
 
 	private static String upcoming(long days, StockProfile profile) {
 		if (days == 0) {
-			return "📅 오늘";
+			return TODAY;
 		}
 		if (days == 1 && profile.isRemindDay()) {
-			return "📅 내일";
+			return TOMORROW;
 		}
-		return days == 7 && profile.isRemindWeek() ? "📅 7일 뒤" : null;
+		return days == 7 && profile.isRemindWeek() ? IN_A_WEEK : null;
 	}
 
-	private static String checklist(StockEvent event) {
+	/** Pasted lists often bring their own boxes and emojis, which would double up with ours. */
+	static String checklist(StockEvent event) {
 		if (event.getChecklist() == null) {
 			return "";
 		}
 		List<String> open = event.getChecklist().lines().filter(line -> !line.isBlank() && !line.startsWith("[x] ")).toList();
-		return open.stream().limit(3).map(line -> "\n　☐ " + clip(line, 120)).collect(Collectors.joining())
+		return open.stream().limit(3).map(line -> "\n　• " + clip(line.replaceFirst("^(?:[\\s\\p{So}\\uFE0F•·]|[-*]\\s)+", ""), 120)).collect(Collectors.joining())
 				+ (open.size() > 3 ? "\n　외 %d개".formatted(open.size() - 3) : "");
 	}
 

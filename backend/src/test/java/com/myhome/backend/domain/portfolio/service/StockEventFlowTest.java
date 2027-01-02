@@ -183,13 +183,14 @@ class StockEventFlowTest {
 		notifier.sendDigest();
 		assertThat(sent).as("one digest a day").hasSize(1);
 		assertThat(sent.get(0).fields()).anySatisfy(field -> {
-			assertThat(field.name()).isEqualTo("🔄 바뀐 일정");
+			assertThat(field.name()).isEqualTo("바뀐 일정");
 			assertThat(field.value()).contains("예상 2/17~3/3 → 확정 2/24");
 		});
 		assertThat(sent.get(0).fields()).anySatisfy(field -> {
-			assertThat(field.name()).isEqualTo("📅 내일");
+			assertThat(field.name()).isEqualTo("내일");
 			assertThat(field.value()).contains("Investor and Financial Analyst Q&A");
 		});
+		assertThat(sent.get(0).fields()).as("nearest first").extracting(field -> field.name()).containsExactly("내일", "바뀐 일정");
 
 		// 21:00 in Seoul on 5 and 6 January.
 		now = Instant.parse("2027-01-05T12:00:00Z");
@@ -199,7 +200,7 @@ class StockEventFlowTest {
 		notifier.sendTonight();
 		assertThat(sent).hasSize(2);
 		assertThat(sent.get(1).title()).isEqualTo("🌙 오늘 밤 미국 일정 (1/6)");
-		assertThat(sent.get(1).fields().get(0).value()).contains("엔비디아 · Investor and Financial Analyst Q&A").doesNotContain("4th Quarter");
+		assertThat(sent.get(1).fields().get(0).value()).contains("**엔비디아** · Investor and Financial Analyst Q&A").doesNotContain("4th Quarter");
 		remember(sent.get(1).title());
 		notifier.sendTonight();
 		assertThat(sent).as("once a night").hasSize(2);
@@ -224,6 +225,13 @@ class StockEventFlowTest {
 	}
 
 	@Test
+	void showsPastedChecklistsWithOneMarkOnly() {
+		StockEvent event = mock(StockEvent.class);
+		when(event.getChecklist()).thenReturn("☐ 이익률 71%\n✅ - 매출\n-5% 이하면 확인\n[x] 끝난 일");
+		assertThat(StockEventNotifier.checklist(event)).isEqualTo("\n　• 이익률 71%\n　• 매출\n　• -5% 이하면 확인");
+	}
+
+	@Test
 	void keepsWhatTheOwnerTypedAndAsksWhenNoDateIsFound() {
 		secFilings.clear();
 		secFilings.add(filing("4", "", "2026-12-20", null));
@@ -234,7 +242,7 @@ class StockEventFlowTest {
 		now = Instant.parse("2027-01-07T22:30:00Z");
 		notifier.sendDigest();
 		assertThat(sent).as("asked once").hasSize(1);
-		assertThat(sent.get(0).fields().get(0).name()).startsWith("❓");
+		assertThat(sent.get(0).fields().get(0).name()).startsWith("날짜를 못 찾았습니다");
 
 		service.updateEvent(earnings().getId(), new EventInput("실적 발표", LocalDate.parse("2027-02-24"), null, true, "이익률 71%", false, false));
 		when(calendar.alphaVantageEarningsDate("NVDA")).thenReturn(LocalDate.parse("2027-03-02"));
@@ -253,7 +261,7 @@ class StockEventFlowTest {
 		now = Instant.parse("2026-12-30T22:30:00Z");
 		notifier.sendDigest();
 		assertThat(sent).hasSize(1);
-		assertThat(sent.get(0).fields().get(0).value()).contains("엔비디아 · 공시 (HTTP 403)");
+		assertThat(sent.get(0).fields().get(0).value()).contains("**엔비디아** · 공시 (HTTP 403)");
 	}
 
 	/** Names and notice text as DART writes them. */
