@@ -125,8 +125,15 @@ public class DashboardServiceImpl implements DashboardService {
 				? null
 				: change.multiply(HUNDRED).divide(base.abs(), 8, RoundingMode.HALF_UP);
 		return new Summary(krw(now.totalAssets()), krw(now.totalLiabilities()), krw(now.netWorth()), krw(change), percent(rate),
-				periodChange(now, baseline(snapshots, today.minusDays(1)), netContribution),
+				periodChange(now, baseline(snapshots, previousDay(now, today)), netContribution),
 				periodChange(now, monthBase, netContribution));
+	}
+
+	/** Yesterday, or the last market day when it is older: a snapshot taken on a holiday already holds that day's gain. */
+	private static LocalDate previousDay(Result now, LocalDate today) {
+		LocalDate yesterday = today.minusDays(1);
+		return now.holdings().stream().map(HoldingValue::priceDate).filter(Objects::nonNull).max(Comparator.naturalOrder())
+				.filter(session -> session.isBefore(yesterday)).orElse(yesterday);
 	}
 
 	private static PortfolioSnapshot baseline(List<PortfolioSnapshot> snapshots, LocalDate through) {

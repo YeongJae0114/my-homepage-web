@@ -30,6 +30,7 @@ import java.net.http.HttpTimeoutException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -48,6 +49,37 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 class TossGeminiDiscordClientsTest {
+
+	/** Response shape from the published Toss spec: `integrated` is null on a holiday. */
+	@Test
+	void tossTellsAnUnlistedHolidayOnceAndNamesTheDayBefore() {
+		RestClient.Builder builder = RestClient.builder().baseUrl("https://toss.test");
+		MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+		server.expect(once(), requestTo("https://toss.test/oauth2/token"))
+				.andRespond(withSuccess("""
+						{"access_token":"t","token_type":"Bearer","expires_in":86400}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://toss.test/api/v1/market-calendar/KR?date=2027-03-05"))
+				.andRespond(withSuccess("""
+						{"result":{"today":{"date":"2027-03-05","integrated":null},
+						 "previousBusinessDay":{"date":"2027-03-04","integrated":{"regularMarket":{}}},
+						 "nextBusinessDay":{"date":"2027-03-08","integrated":{"regularMarket":{}}}}}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://toss.test/api/v1/market-calendar/KR?date=2027-03-08"))
+				.andRespond(withSuccess("""
+						{"result":{"today":{"date":"2027-03-08","integrated":{"regularMarket":{"startTime":"2027-03-08T09:00:00+09:00"}}},
+						 "previousBusinessDay":{"date":"2027-03-04","integrated":{"regularMarket":{}}}}}""", MediaType.APPLICATION_JSON));
+		server.expect(once(), requestTo("https://toss.test/api/v1/market-calendar/KR?date=2027-03-09"))
+				.andRespond(withStatus(HttpStatus.BAD_REQUEST));
+		TossInvestClient client = new TossInvestClient(
+				new PortfolioProperties.Toss("https://toss.test", "toss-id", "toss-secret"), builder.build(), new InMemoryStore(),
+				new IntegrationStatus(), mock(DiscordNotificationSender.class),
+				Clock.fixed(ZonedDateTime.parse("2027-03-05T14:00:00+09:00").toInstant(), ZoneOffset.UTC), 0L);
+
+		assertThat(client.krLastBusinessDay(LocalDate.of(2027, 3, 5))).isEqualTo(LocalDate.of(2027, 3, 4));
+		assertThat(client.isKrMarketHoliday(LocalDate.of(2027, 3, 5))).isTrue();
+		assertThat(client.isKrMarketHoliday(LocalDate.of(2027, 3, 8))).isFalse();
+		assertThat(client.krLastBusinessDay(LocalDate.of(2027, 3, 9))).as("unknown, so the calendar decides").isNull();
+		server.verify();
+	}
 
 	@Test
 	void tossIssuesFormTokenParsesCandlesAndAlertsOnceOnForbiddenIp() {

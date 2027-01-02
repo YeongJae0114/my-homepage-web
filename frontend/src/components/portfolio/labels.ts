@@ -18,6 +18,12 @@ export const ATTRIBUTION_PERIODS: { id: AttributionPeriod; label: string; shortL
   { id: "1Y", label: "년간", shortLabel: "올해" },
 ];
 
+/** "2026-12-31" → "12/31 장" */
+export const sessionLabel = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 장`;
+
+/** Goes before "번 돈": "12/31 장에서 번 돈", "오늘 번 돈". */
+export const earnedIn = (label: string) => (label.endsWith("장") ? `${label}에서` : label);
+
 export const accountTypeLabels: Record<AccountType, string> = {
   BROKERAGE: "증권 위탁",
   ISA: "ISA",

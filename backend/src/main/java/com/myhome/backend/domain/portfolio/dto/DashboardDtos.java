@@ -36,6 +36,7 @@ public final class DashboardDtos {
 	/**
 	 * Period-based (1D/1W/1M/1Y) net-worth attribution with dual-baseline clamping and historical period navigation.
 	 * cashFxGain is the part of marketGain that came from holding or exchanging dollars.
+	 * sessionNotice is set while a new month or year has had no market day yet: the finished one is shown until then.
 	 */
 	public record PeriodAttribution(
 			String period,
@@ -59,10 +60,15 @@ public final class DashboardDtos {
 			BigDecimal cashFxGain,
 			BigDecimal returnRate,
 			List<HoldingContribution> holdings,
-			List<AccountContribution> accounts
+			List<AccountContribution> accounts,
+			String sessionNotice
 	) {
 	}
 
+	/**
+	 * A priceDate on or before the base date means no market day inside the window. For 1D, lastSession* then hold the
+	 * change of the stock's own last market day, which is not part of the totals.
+	 */
 	public record HoldingContribution(
 			Long instrumentId,
 			String symbol,
@@ -72,8 +78,15 @@ public final class DashboardDtos {
 			BigDecimal startValueKrw,
 			BigDecimal endValueKrw,
 			BigDecimal contributionKrw,
-			BigDecimal returnRate
+			BigDecimal returnRate,
+			LocalDate priceDate,
+			BigDecimal lastSessionKrw,
+			BigDecimal lastSessionRate
 	) {
+		public HoldingContribution withLastSession(HoldingContribution session) {
+			return new HoldingContribution(instrumentId, symbol, name, quantity, accountCount, startValueKrw, endValueKrw,
+					contributionKrw, returnRate, priceDate, session.contributionKrw, session.returnRate);
+		}
 	}
 
 	public record AccountContribution(

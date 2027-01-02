@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.myhome.backend.domain.portfolio.client.IntegrationStatus;
 import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
+import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
@@ -141,6 +142,27 @@ class MarketDataSyncServiceTest {
 		assertThat(response.failedCount()).isZero();
 		verify(kisClient).fetchDomesticDailyPrices("069500", LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 15));
 		verify(kisClient, never()).fetchDomesticDailyPrices(eq("360750"), any(), any());
+	}
+
+	@Test
+	void storesNoFlatDayOnAHolidayTheCalendarDoesNotList() {
+		KisClient kisClient = mock(KisClient.class);
+		MarketDataService marketDataService = mock(MarketDataService.class);
+		TossInvestClient toss = mock(TossInvestClient.class);
+		ZonedDateTime friday = ZonedDateTime.parse("2027-03-05T11:00:00+09:00[Asia/Seoul]");
+		when(kisClient.isConfigured()).thenReturn(true);
+		when(marketDataService.collectionTargets(true)).thenReturn(List.of(instrument(1L, "069500", "KODEX 200", Market.KRX)));
+		when(kisClient.fetchDomesticQuote("069500")).thenReturn(new KisQuote(new BigDecimal("34900"), null));
+		when(toss.krLastBusinessDay(LocalDate.of(2027, 3, 5))).thenReturn(LocalDate.of(2027, 3, 4));
+		MarketDataSyncServiceImpl service = new MarketDataSyncServiceImpl(kisClient, mock(KeximFxClient.class), marketDataService,
+				new IntegrationStatus(), PROPERTIES, Clock.fixed(friday.toInstant(), ZoneOffset.UTC), 0L);
+		service.setTossClient(toss);
+
+		service.collectScheduledSession(Market.KRX, friday);
+		verify(kisClient, never()).fetchDomesticQuote(any());
+
+		service.syncPricesOnDemand(PriceSyncScope.KR, false);
+		verify(marketDataService).recordCollectedPrice(1L, LocalDate.of(2027, 3, 4), new BigDecimal("34900"), true, false);
 	}
 
 	@Test

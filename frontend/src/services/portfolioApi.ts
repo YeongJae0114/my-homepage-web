@@ -193,6 +193,9 @@ export type HoldingContribution = {
   endValueKrw: number;
   contributionKrw: number;
   returnRate: number | null;
+  priceDate?: string | null;
+  lastSessionKrw?: number | null;
+  lastSessionRate?: number | null;
 };
 export type AccountContribution = {
   accountId: number;
@@ -228,6 +231,8 @@ export type PeriodAttribution = {
   returnRate: number | null;
   holdings: HoldingContribution[];
   accounts: AccountContribution[];
+  /** Set while the new month or year has had no market day yet and the finished one is shown. */
+  sessionNotice?: string | null;
 };
 export type PeriodChange = {
   baseDate: string;

@@ -114,7 +114,7 @@ class ReportSectionsTest {
 		assertThat(messages).extracting(DiscordEmbedMessage::marketResearch).containsExactly(true, true, true, true, false, false, false);
 		assertThat(messages.get(0).fields()).isEmpty();
 		assertThat(messages.get(4).description()).isEqualTo("내 계좌 이야기");
-		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000\n전일 대비 투자로 번 돈 -₩10,000\n새로 넣거나 뺀 돈 +₩500,000"));
+		assertThat(messages.get(4).fields()).singleElement().satisfies(field -> assertThat(field.value()).isEqualTo("₩1,000,000\n12/25 저녁 이후 투자로 번 돈 -₩10,000\n새로 넣거나 뺀 돈 +₩500,000"));
 		assertThat(messages.get(5).fields()).singleElement().satisfies(field -> {
 			assertThat(field.name()).isEqualTo("가상전자 · 주의");
 			assertThat(field.value()).isEqualTo("설명\n포인트: 확인할 점");

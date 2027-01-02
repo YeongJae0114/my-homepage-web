@@ -426,7 +426,7 @@ public class AiReportServiceImpl implements AiReportService {
 			return;
 		}
 		LocalDate today = LocalDate.ofInstant(clock.instant(), SEOUL);
-		if (tossClient.isConfigured() && tossClient.isKrMarketHoliday(today)) {
+		if (PortfolioMarketCalendar.isHoliday(Market.KRX, today) || tossClient.isKrMarketHoliday(today)) {
 			log.info("Skipping daily brief on KR market holiday ({}).", today);
 			return;
 		}

@@ -16,6 +16,8 @@ import { AttributionPanel } from "./AttributionPanel";
 import { AllocationDonut, NetWorthChart, type DonutSlice } from "./charts";
 import {
   ATTRIBUTION_PERIODS,
+  earnedIn,
+  sessionLabel,
   accountTypeLabels,
   assetClassLabels,
   assetGroupLabels,
@@ -130,6 +132,31 @@ function FxSplit({ holding }: { holding: Holding }) {
       주가 {formatKrw(holding.priceEffect)} · 환율 {formatKrw(holding.fxEffect)} ({formatNumber(boughtAt)} → {formatNumber(now)})
     </span>
   );
+}
+
+/** What the shown period is called: on a day without a market it is the last market day, before a new month's first one the old month. */
+function periodName(period: AttributionPeriod, data: Dashboard | null | undefined): string {
+  const name = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
+  const attribution = data?.attribution;
+  if (!data || attribution?.period !== period) return name;
+  if (attribution.sessionNotice) {
+    return period === "1Y" ? `${attribution.asOfDate.slice(0, 4)}년` : `${Number(attribution.asOfDate.slice(5, 7))}월`;
+  }
+  const inTotal = data.holdings.filter((h) => h.dayChange && h.dayChange.lastSessionKrw == null && h.priceDate);
+  if (period !== "1D" || inTotal.length === 0 || inTotal.some((h) => h.dayChange?.label === "오늘")) return name;
+  return sessionLabel(inTotal.map((h) => h.priceDate ?? "").sort().at(-1) ?? "");
+}
+
+/** Markets whose last day ended before the base date: their gain stands beside the total, never in it. */
+function sessionsOutsideTotal(holdings: Holding[]) {
+  return ["국내", "미국"].flatMap((market) => {
+    const own = holdings.filter((h) => (h.market === "KRX") === (market === "국내") && h.priceDate);
+    const latest = own.map((h) => h.priceDate ?? "").sort().at(-1);
+    const counted = own.filter((h) => h.priceDate === latest && h.dayChange?.lastSessionKrw != null);
+    return counted.length === 0
+      ? []
+      : [{ market, label: counted[0].dayChange?.label ?? "", gain: counted.reduce((sum, h) => sum + (h.dayChange?.lastSessionKrw ?? 0), 0) }];
+  });
 }
 
 type SummaryPanelProps = {
@@ -262,9 +289,13 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
     }
   }
 
-  const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
+  const periodLabel = periodName(period, data);
   const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
   const changeMoney = (value: number | null | undefined) => (!hidden && value != null && value > 0 ? `+${money(value)}` : money(value));
+
+  /** No market day of this stock inside the period, so its 0% would only say that the market was closed. */
+  const waitsForMarket = (holding: Holding) =>
+    !holding.periodChangeKrw && holding.priceDate != null && data?.attribution != null && holding.priceDate <= data.attribution.baseDate;
 
   /** Value and total profit of one holding, in dollars for a US stock when the switch says so. */
   const shown = (holding: Holding, showPeriod: boolean) => {
@@ -278,11 +309,12 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
       };
     }
     const profit = showPeriod ? holding.periodChangeKrw ?? 0 : holding.unrealizedProfit;
+    const waiting = showPeriod && waitsForMarket(holding);
     return {
       value: money(holding.marketValueKrw),
       profit,
-      profitText: changeMoney(profit),
-      rate: showPeriod ? holding.periodReturnRate ?? null : holding.returnRate,
+      profitText: waiting ? "장 전" : changeMoney(profit),
+      rate: waiting ? null : showPeriod ? holding.periodReturnRate ?? null : holding.returnRate,
     };
   };
 
@@ -290,6 +322,9 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
   const dayLines = (holding: Holding, showPeriod: boolean) => {
     const day = holding.dayChange;
     const current = { label: day?.label ?? periodLabel, change: holding.periodChangeKrw, rate: holding.periodReturnRate ?? null };
+    if (!day && !showPeriod && waitsForMarket(holding)) {
+      return [{ label: `${periodLabel} 장 전`, change: null, rate: null }];
+    }
     if (day?.lastSessionKrw == null) {
       return showPeriod || current.change == null ? [] : [current];
     }
@@ -306,13 +341,9 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
   const empty = data.accounts.length === 0;
   const { summary, performance, attribution } = data;
-  // US market days that ended before today's base date, so they are not in periodGain.
-  const lastNights = new Map<string, number>();
-  for (const { market, dayChange } of data.holdings) {
-    if (market !== "KRX" && dayChange?.lastSessionKrw != null) {
-      lastNights.set(dayChange.label, (lastNights.get(dayChange.label) ?? 0) + dayChange.lastSessionKrw);
-    }
-  }
+  const outside = sessionsOutsideTotal(data.holdings);
+  // With only one market in the total, say which one.
+  const totalMarket = outside.length === 1 && periodLabel.endsWith("장") ? (outside[0].market === "국내" ? " (미국)" : " (국내)") : "";
   // Only what the investments earned. Money put in, taken out or traded is listed in AttributionPanel.
   const periodGain = attribution?.investmentGain ?? summary.dayChange?.investmentGain ?? null;
   const canSyncMarket = data.integrations.kis.configured || data.integrations.kexim.configured;
@@ -454,7 +485,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
             <div className="relative mt-3 flex flex-wrap gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-                <span className="text-zinc-400">{periodLabel} 번 돈</span>
+                <span className="text-zinc-400">{earnedIn(periodLabel)} 번 돈{totalMarket}</span>
                 <span className={cn("font-mono font-medium tabular-nums", profitClassName(periodGain))}>
                   {periodGain == null ? "대기" : changeMoney(periodGain)}
                 </span>
@@ -466,13 +497,14 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                   </span>
                 ) : null}
               </span>
-              {[...lastNights].map(([label, gain]) => (
-                <span key={label} className="inline-flex flex-wrap items-center gap-x-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
-                  <span className="text-zinc-400">{label} 미국 주식</span>
+              {outside.map(({ market, label, gain }) => (
+                <span key={market} className="inline-flex flex-wrap items-center gap-x-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                  <span className="text-zinc-400">{label === "어젯밤" ? "어젯밤 미국 주식" : `${earnedIn(label)} 번 돈 (${market})`}</span>
                   <span className={cn("font-mono font-medium tabular-nums", profitClassName(gain))}>{changeMoney(gain)}</span>
-                  <span className="text-zinc-500">({label === "어젯밤" ? "어제" : "그날"} 번 돈에 포함)</span>
+                  {label === "어젯밤" ? <span className="text-zinc-500">(어제 번 돈에 포함)</span> : null}
                 </span>
               ))}
+              {attribution?.sessionNotice ? <span className="px-1 py-1.5 text-zinc-500">{attribution.sessionNotice}</span> : null}
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
                 <span className="text-zinc-400">누적 평가손익</span>
                 <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
@@ -603,7 +635,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               <MetricCard label="현재 추정 순자산" value={money(summary.netWorth)} detail="총자산에서 부채를 뺀 금액" />
               <MetricCard label="총자산" value={money(summary.totalAssets)} detail={`부채 ${money(summary.totalLiabilities)}`} />
               <MetricCard
-                label={`${periodLabel} 투자로 번 돈`}
+                label={`${earnedIn(periodLabel)} 투자로 번 돈${totalMarket}`}
                 value={changeMoney(periodGain)}
                 detail={[
                   attribution
@@ -611,9 +643,12 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                       ? `기록 시작 ${attribution.baseDate.slice(5)}~`
                       : `${attribution.baseDate} 대비`
                     : "이전 날짜 기록이 쌓이면 표시",
-                  ...[...lastNights].map(
-                    ([label, gain]) => `${label} 미국 주식 ${changeMoney(gain)} (${label === "어젯밤" ? "어제" : "그날"} 번 돈에 포함)`,
+                  ...outside.map(({ market, label, gain }) =>
+                    label === "어젯밤"
+                      ? `어젯밤 미국 주식 ${changeMoney(gain)} (어제 번 돈에 포함)`
+                      : `${earnedIn(label)} 번 돈 (${market}) ${changeMoney(gain)}`,
                   ),
+                  ...(attribution?.sessionNotice ? [attribution.sessionNotice] : []),
                 ].join(" · ")}
                 valueClassName={profitClassName(periodGain)}
               />
@@ -642,6 +677,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
           {!empty ? (
             <AttributionPanel
               attribution={attribution}
+              currentLabel={periodLabel}
               period={period}
               onChangePeriod={setPeriod}
               hidden={hidden}
@@ -790,7 +826,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                           <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 font-mono tabular-nums [&>span]:whitespace-nowrap">
                             {dayLines(holding, showPeriod).map((line) => (
                               <span key={line.label} className={profitClassName(line.change)}>
-                                {line.label} {changeMoney(line.change)}
+                                {line.label} {line.change == null ? null : changeMoney(line.change)}
                                 {line.rate != null ? ` (${formatPercent(line.rate)})` : ""}
                               </span>
                             ))}
@@ -871,7 +907,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                                 ? null
                                 : dayLines(holding, showPeriod).map((line) => (
                                     <span key={line.label} className={cn("block text-xs", profitClassName(line.change))}>
-                                      {line.label} {changeMoney(line.change)}
+                                      {line.label} {line.change == null ? null : changeMoney(line.change)}
                                       {line.rate != null ? ` (${formatPercent(line.rate)})` : ""}
                                     </span>
                                   ))}

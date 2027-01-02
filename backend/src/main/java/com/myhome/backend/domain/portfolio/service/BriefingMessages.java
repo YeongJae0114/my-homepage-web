@@ -113,7 +113,7 @@ final class BriefingMessages {
 			PeriodChange day = snapshot.dayChange();
 			if (day != null) {
 				// Money put in or taken out is not a gain, so it never shares a figure with one.
-				text += "\n전일 대비 투자로 번 돈 " + signed(format, day.investmentGain());
+				text += "\n%d/%d 저녁 이후 투자로 번 돈 ".formatted(day.baseDate().getMonthValue(), day.baseDate().getDayOfMonth()) + signed(format, day.investmentGain());
 				if (day.netContribution().signum() != 0) {
 					text += "\n새로 넣거나 뺀 돈 " + signed(format, day.netContribution());
 				}

@@ -5,6 +5,7 @@ import com.myhome.backend.domain.portfolio.client.KeximFxClient;
 import com.myhome.backend.domain.portfolio.client.KisClient;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisDailyPrice;
 import com.myhome.backend.domain.portfolio.client.KisClient.KisQuote;
+import com.myhome.backend.domain.portfolio.client.TossInvestClient;
 import com.myhome.backend.domain.portfolio.config.PortfolioProperties;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.FxSyncResponse;
 import com.myhome.backend.domain.portfolio.dto.MarketDataDtos.PriceBackfillResponse;
@@ -73,6 +74,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 	private final AtomicBoolean priceSyncing = new AtomicBoolean(false);
 	private final AtomicBoolean fxSyncing = new AtomicBoolean(false);
 	private StockEventNotifier stockEventNotifier;
+	private TossInvestClient tossClient;
 	private final Set<String> warnedUnconfigured = ConcurrentHashMap.newKeySet();
 
 	@Autowired
@@ -138,6 +140,19 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		this.stockEventNotifier = stockEventNotifier;
 	}
 
+	/** Optional: knows the one-off public holidays that PortfolioMarketCalendar does not list. */
+	@Autowired(required = false)
+	void setTossClient(TossInvestClient tossClient) {
+		this.tossClient = tossClient;
+	}
+
+	/** On an unlisted holiday the price server repeats the last close, which must not become a flat day of its own. */
+	private TradingSession krSession(Instant instant) {
+		TradingSession session = domesticSession(instant);
+		LocalDate last = tossClient == null ? null : tossClient.krLastBusinessDay(session.tradingDate());
+		return last == null || !last.isBefore(session.tradingDate()) ? session : new TradingSession(last, true);
+	}
+
 	@EventListener(ApplicationReadyEvent.class)
 	void scheduleStartupBackfill() {
 		if (!kisClient.isConfigured()) {
@@ -179,7 +194,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 			KisQuote quote = domestic
 					? kisClient.fetchDomesticQuote(instrument.getSymbol())
 					: kisClient.fetchOverseasQuote(instrument.getMarket(), instrument.getSymbol());
-			TradingSession session = domestic ? domesticSession(clock.instant()) : usSession(clock.instant());
+			TradingSession session = domestic ? krSession(clock.instant()) : usSession(clock.instant());
 			marketDataService.recordCollectedPrice(instrumentId, session.tradingDate(), quote.price(), session.finalized(), false);
 		} catch (RuntimeException exception) {
 			log.warn("First price failed for {}: {}", instrument.getSymbol(), exception.getMessage());
@@ -265,6 +280,9 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 		if (!PortfolioMarketHours.collectionDue(market, now)) {
 			return;
 		}
+		if (market == Market.KRX && krSession(now.toInstant()).tradingDate().isBefore(now.toLocalDate())) {
+			return;
+		}
 		if (!priceSyncing.compareAndSet(false, true)) {
 			log.info("Skipping scheduled KIS session collection ({}): another sync is already running.", market);
 			return;
@@ -311,7 +329,7 @@ public class MarketDataSyncServiceImpl implements MarketDataSyncService {
 
 	private PriceSyncResponse runPriceSync(PriceSyncScope scope, boolean force, boolean manualTrigger, Instant referenceTime) {
 		Instant deadline = manualTrigger ? clock.instant().plus(properties.effectiveSyncDeadline()) : Instant.MAX;
-		TradingSession krSession = domesticSession(referenceTime);
+		TradingSession krSession = scope == PriceSyncScope.US ? domesticSession(referenceTime) : krSession(referenceTime);
 		TradingSession usSession = usSession(referenceTime);
 
 		List<Instrument> targets = new ArrayList<>();

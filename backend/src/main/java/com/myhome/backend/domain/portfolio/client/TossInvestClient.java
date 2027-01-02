@@ -19,7 +19,9 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -61,6 +63,7 @@ public class TossInvestClient {
 	private final long backoffMillis;
 	private final String keyFingerprint;
 	private final AtomicReference<LocalDate> lastForbiddenAlertDate = new AtomicReference<>();
+	private final Map<LocalDate, LocalDate> krLastBusinessDays = new ConcurrentHashMap<>();
 	private CachedToken cachedToken;
 
 	@Autowired
@@ -274,8 +277,15 @@ public class TossInvestClient {
 	}
 
 	public boolean isKrMarketHoliday(LocalDate date) {
-		if (!isConfigured()) {
-			return false;
+		LocalDate last = krLastBusinessDay(date);
+		return last != null && last.isBefore(date);
+	}
+
+	/** {@code date} itself when KRX opens on it, else the business day before it. Null when Toss cannot tell. */
+	public LocalDate krLastBusinessDay(LocalDate date) {
+		LocalDate known = krLastBusinessDays.get(date);
+		if (known != null || !isConfigured()) {
+			return known;
 		}
 		try {
 			Map<String, Object> body = executeGet("/api/v1/market-calendar/KR", () -> restClient.get()
@@ -285,27 +295,21 @@ public class TossInvestClient {
 					.headers(this::authorize)
 					.retrieve()
 					.body(MAP_TYPE));
-			for (Map<String, Object> row : extractList(body, "days", "calendar", "items", "data")) {
-				LocalDate rowDate = parseDate(text(row, "date", "baseDate"));
-				if (date.equals(rowDate)) {
-					Object open = row.get("isOpen");
-					if (open instanceof Boolean b) {
-						return !b;
-					}
-					Object holiday = row.get("isHoliday");
-					if (holiday instanceof Boolean b) {
-						return b;
-					}
-					String status = text(row, "status");
-					if ("CLOSED".equalsIgnoreCase(status) || "HOLIDAY".equalsIgnoreCase(status)) {
-						return true;
-					}
+			if (body != null && body.get("result") instanceof Map<?, ?> result
+					&& result.get("today") instanceof Map<?, ?> day
+					&& result.get("previousBusinessDay") instanceof Map<?, ?> previous
+					&& date.equals(parseDate(Objects.toString(day.get("date"), null)))) {
+				boolean open = day.get("integrated") instanceof Map<?, ?> hours && hours.get("regularMarket") != null;
+				LocalDate last = open ? date : parseDate(Objects.toString(previous.get("date"), null));
+				if (last != null) {
+					krLastBusinessDays.put(date, last);
 				}
+				return last;
 			}
 		} catch (RuntimeException exception) {
 			log.debug("Toss market-calendar check skipped: {}", exception.getMessage());
 		}
-		return false;
+		return null;
 	}
 
 	private Map<String, Object> executeGet(String label, Supplier<Map<String, Object>> call) {

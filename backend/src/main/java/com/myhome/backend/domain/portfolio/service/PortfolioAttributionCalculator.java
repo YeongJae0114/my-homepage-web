@@ -12,6 +12,7 @@ import com.myhome.backend.domain.portfolio.entity.Account;
 import com.myhome.backend.domain.portfolio.entity.Account.AccountType;
 import com.myhome.backend.domain.portfolio.entity.Instrument;
 import com.myhome.backend.domain.portfolio.entity.LedgerTransaction;
+import com.myhome.backend.domain.portfolio.entity.LedgerTransaction.TransactionType;
 import com.myhome.backend.domain.portfolio.entity.Price;
 import com.myhome.backend.domain.portfolio.service.PortfolioValuator.HoldingValue;
 import com.myhome.backend.domain.portfolio.service.PortfolioValuator.Inputs;
@@ -31,8 +32,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -96,6 +100,41 @@ public final class PortfolioAttributionCalculator {
 
 	public static AttributionComputation compute(
 			Inputs inputs, Result todayResult, LocalDate today, AttributionPeriod period, LocalDate requestedAsOf) {
+		AttributionComputation window = computeWindow(inputs, todayResult, today, period, requestedAsOf);
+		return period == AttributionPeriod.D1 ? withLastSessions(inputs, todayResult, today, window) : window;
+	}
+
+	/** One base date serves every stock, so a market that was closed since then gets its own last day beside the totals. */
+	private static AttributionComputation withLastSessions(
+			Inputs inputs, Result todayResult, LocalDate today, AttributionComputation window) {
+		PeriodAttribution day = window.attribution();
+		Map<LocalDate, Map<Long, HoldingContribution>> sessions = new HashMap<>();
+		List<HoldingContribution> holdings = day.holdings().stream().map(holding -> {
+			if (holding.priceDate() == null || holding.priceDate().isAfter(day.baseDate())) {
+				return holding;
+			}
+			HoldingContribution session = sessions.computeIfAbsent(holding.priceDate(),
+					date -> session(inputs, todayResult, today, date).map(computed -> computed.attribution().holdings().stream()
+							.collect(Collectors.toMap(HoldingContribution::instrumentId, Function.identity()))).orElse(Map.of()))
+					.get(holding.instrumentId());
+			return session == null ? holding : holding.withLastSession(session);
+		}).toList();
+		return new AttributionComputation(new PeriodAttribution(
+				day.period(), day.periodLabel(), day.baseDate(), day.asOfDate(), day.trackingStartDate(),
+				day.clampedToTrackingStart(), day.currentPeriod(), day.prevAsOf(), day.nextAsOf(), day.baseNetWorth(),
+				day.endNetWorth(), day.netWorthChange(), day.netContribution(), day.marketGain(), day.incomeGain(),
+				day.investmentGain(), day.boughtAmount(), day.soldAmount(), day.cashFxGain(), day.returnRate(),
+				holdings, day.accounts(), day.sessionNotice()), window.holdingDeltas());
+	}
+
+	/** The market day `date` as the previous-day view shows it; empty when nothing was recorded before it. */
+	private static Optional<AttributionComputation> session(Inputs inputs, Result todayResult, LocalDate today, LocalDate date) {
+		AttributionComputation computed = computeWindow(inputs, todayResult, today, AttributionPeriod.D1, date);
+		return computed.attribution().baseDate().isBefore(date) ? Optional.of(computed) : Optional.empty();
+	}
+
+	private static AttributionComputation computeWindow(
+			Inputs inputs, Result todayResult, LocalDate today, AttributionPeriod period, LocalDate requestedAsOf) {
 		LocalDate trackingStartDate = inputs.transactions().stream()
 				.map(LedgerTransaction::getTradeDate)
 				.min(Comparator.naturalOrder())
@@ -107,12 +146,13 @@ public final class PortfolioAttributionCalculator {
 					today, today, null, false, true, null, null,
 					krw(todayResult.netWorth()), krw(todayResult.netWorth()),
 					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, List.of(), List.of());
+					BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, null, List.of(), List.of(), null);
 			return new AttributionComputation(empty, Map.of());
 		}
 
-		LocalDate endDate = resolveEndDate(requestedAsOf, today, trackingStartDate, period);
-		boolean currentPeriod = isCurrentPeriod(period, endDate, today);
+		LocalDate latestEnd = latestEnd(inputs, todayResult, today, trackingStartDate, period);
+		LocalDate endDate = resolveEndDate(requestedAsOf, latestEnd, trackingStartDate, period);
+		boolean currentPeriod = isCurrentPeriod(period, endDate, latestEnd);
 		Result endResult = endDate.equals(today)
 				? todayResult
 				: PortfolioValuator.valueAt(inputs, endDate);
@@ -240,8 +280,10 @@ public final class PortfolioAttributionCalculator {
 		Map<Long, BigDecimal> endByInst = new LinkedHashMap<>();
 		Map<Long, BigDecimal> endQtyByInst = new LinkedHashMap<>();
 		Map<Long, Set<String>> accountsByInst = new LinkedHashMap<>();
+		Map<Long, LocalDate> priceDateByInst = new HashMap<>();
 		for (HoldingValue hv : endResult.holdings()) {
 			Long instId = hv.instrument().getId();
+			priceDateByInst.put(instId, hv.priceDate());
 			endByInst.merge(instId, hv.valuation().marketValueKrw(), BigDecimal::add);
 			endQtyByInst.merge(instId, hv.position().quantity(), BigDecimal::add);
 			accountsByInst.computeIfAbsent(instId, k -> new LinkedHashSet<>()).add(hv.account().getName());
@@ -283,7 +325,10 @@ public final class PortfolioAttributionCalculator {
 					krw(startVal),
 					krw(endVal),
 					krw(contribution),
-					retPct));
+					retPct,
+					priceDateByInst.get(instId),
+					null,
+					null));
 		}
 		holdingContributions.sort(Comparator.comparing(HoldingContribution::contributionKrw).reversed()
 				.thenComparing(HoldingContribution::endValueKrw, Comparator.reverseOrder()));
@@ -344,8 +389,11 @@ public final class PortfolioAttributionCalculator {
 		}
 
 		LocalDate prevAsOf = effectiveBase.isAfter(trackingStartDate) ? effectiveBase : null;
-		LocalDate nextAsOf = currentPeriod ? null : resolveNextAsOf(inputs, endResult, period, endDate, today);
-		String periodLabel = formatPeriodLabel(period, effectiveBase, endDate, currentPeriod);
+		LocalDate nextAsOf = currentPeriod ? null : resolveNextAsOf(inputs, endResult, period, endDate, latestEnd);
+		String periodLabel = formatPeriodLabel(period, effectiveBase,
+				period == AttributionPeriod.D1 && currentPeriod ? lastPriceDate(endResult, endDate) : endDate,
+				currentPeriod && endDate.equals(today));
+		String sessionNotice = currentPeriod && endDate.isBefore(today) ? firstSessionNotice(todayResult, today, period) : null;
 
 		PeriodAttribution attribution = new PeriodAttribution(
 				period.code(),
@@ -369,7 +417,8 @@ public final class PortfolioAttributionCalculator {
 				krw(cashFxGain),
 				periodReturnRate,
 				holdingContributions,
-				accountContributions);
+				accountContributions,
+				sessionNotice);
 
 		return new AttributionComputation(attribution, holdingDeltas);
 	}
@@ -381,7 +430,7 @@ public final class PortfolioAttributionCalculator {
 	public static Map<AccountInstrumentKey, DayChange> dayChanges(
 			Inputs inputs, Result todayResult, LocalDate base, ZonedDateTime now) {
 		LocalDate today = now.toLocalDate();
-		Map<LocalDate, AttributionComputation> sessions = new HashMap<>();
+		Map<LocalDate, Map<AccountInstrumentKey, HoldingPeriodDelta>> sessions = new HashMap<>();
 		Map<AccountInstrumentKey, DayChange> changes = new HashMap<>();
 		for (HoldingValue hv : todayResult.holdings()) {
 			LocalDate session = hv.priceDate();
@@ -394,10 +443,9 @@ public final class PortfolioAttributionCalculator {
 				changes.put(key, new DayChange(label, null, null, null));
 				continue;
 			}
-			AttributionComputation day = sessions.computeIfAbsent(session,
-					date -> compute(inputs, todayResult, today, AttributionPeriod.D1, date));
-			HoldingPeriodDelta delta = day.holdingDeltas().get(key);
-			if (delta == null || !day.attribution().baseDate().isBefore(session)) {
+			HoldingPeriodDelta delta = sessions.computeIfAbsent(session, date -> session(inputs, todayResult, today, date)
+					.map(AttributionComputation::holdingDeltas).orElse(Map.of())).get(key);
+			if (delta == null) {
 				continue;
 			}
 			boolean traded = inputs.transactions().stream().anyMatch(tx -> tx.getTradeDate().isAfter(base)
@@ -406,6 +454,44 @@ public final class PortfolioAttributionCalculator {
 					hv.instrument().isForeignCurrency() && !traded ? "오늘 환율" : "오늘"));
 		}
 		return changes;
+	}
+
+	/**
+	 * Where the newest period ends. A month or year without a market day so far would read 0% everywhere, so until its
+	 * first one the finished period stays. Goes by stored prices, as an unlisted holiday has none; a trade also proves
+	 * that the market has opened.
+	 */
+	private static LocalDate latestEnd(
+			Inputs inputs, Result todayResult, LocalDate today, LocalDate trackingStartDate, AttributionPeriod period) {
+		LocalDate lastSession = lastPriceDate(todayResult, today);
+		LocalDate end = switch (period) {
+			case M1 -> YearMonth.from(lastSession).atEndOfMonth();
+			case Y1 -> LocalDate.of(lastSession.getYear(), 12, 31);
+			default -> today;
+		};
+		boolean tradedSince = inputs.transactions().stream().anyMatch(tx -> tx.getTradeDate().isAfter(end)
+				&& (tx.getType() == TransactionType.BUY || tx.getType() == TransactionType.SELL));
+		return end.isBefore(today) && !end.isBefore(trackingStartDate) && !tradedSince ? end : today;
+	}
+
+	private static LocalDate lastPriceDate(Result result, LocalDate fallback) {
+		return result.holdings().stream().map(HoldingValue::priceDate).filter(Objects::nonNull)
+				.max(Comparator.naturalOrder()).orElse(fallback);
+	}
+
+	private static String firstSessionNotice(Result todayResult, LocalDate today, AttributionPeriod period) {
+		LocalDate first = today;
+		while (!opensOn(todayResult, first)) {
+			first = first.plusDays(1);
+		}
+		return "%s 첫 장은 %d/%d(%s)".formatted(
+				period == AttributionPeriod.M1 ? today.getMonthValue() + "월" : today.getYear() + "년",
+				first.getMonthValue(), first.getDayOfMonth(), first.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.KOREAN));
+	}
+
+	private static boolean opensOn(Result todayResult, LocalDate date) {
+		return todayResult.holdings().stream()
+				.anyMatch(hv -> PortfolioMarketCalendar.isTradingDay(hv.instrument().getMarket(), date));
 	}
 
 	private static LocalDate resolveEndDate(
@@ -480,7 +566,7 @@ public final class PortfolioAttributionCalculator {
 			Inputs inputs, Result todayResult, LocalDate today, AttributionPeriod period) {
 		return switch (period) {
 			case D1 -> previousTradingPriceDate(inputs, todayResult, today);
-			case W1 -> today.minusDays(7);
+			case W1 -> lastPriceDate(todayResult, today).minusDays(7);
 			case M1 -> today.withDayOfMonth(1).minusDays(1);
 			case Y1 -> today.withDayOfYear(1).minusDays(1);
 		};

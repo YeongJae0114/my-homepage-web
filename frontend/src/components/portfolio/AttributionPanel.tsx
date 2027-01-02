@@ -1,20 +1,23 @@
 import { useEffect, useState } from "react";
-import { portfolioApi, type AttributionPeriod, type PeriodAttribution } from "../../services/portfolioApi";
+import { portfolioApi, type AttributionPeriod, type HoldingContribution, type PeriodAttribution } from "../../services/portfolioApi";
 import { cn } from "../../utils/cn";
 import { EmptyState, FormMessage, Panel } from "./fields";
 import {
   ATTRIBUTION_PERIODS,
   decimalHintNumber,
+  earnedIn,
   formatKrw,
   formatNumber,
   formatPercent,
   profitClassName,
+  sessionLabel,
 } from "./labels";
 
 const MASK = "₩•••••";
 
 type AttributionPanelProps = {
   attribution: PeriodAttribution | null | undefined;
+  currentLabel: string;
   period: AttributionPeriod;
   onChangePeriod: (period: AttributionPeriod) => void;
   hidden: boolean;
@@ -24,6 +27,7 @@ type AttributionPanelProps = {
 
 export function AttributionPanel({
   attribution,
+  currentLabel,
   period,
   onChangePeriod,
   hidden,
@@ -63,7 +67,12 @@ export function AttributionPanel({
   };
 
   const periodMeta = ATTRIBUTION_PERIODS.find((p) => p.id === period) ?? ATTRIBUTION_PERIODS[0];
-  const holdings = active?.holdings ?? [];
+  const allHoldings = active?.holdings ?? [];
+  const closed = (item: HoldingContribution) => active != null && item.priceDate != null && item.priceDate <= active.baseDate;
+  const outside = allHoldings.filter((item) => item.lastSessionKrw != null);
+  // A stock that only adds 0 because its market was closed is listed once, under its own last market day.
+  const holdings = allHoldings.filter((item) => item.lastSessionKrw == null || item.contributionKrw !== 0);
+  const shownLabel = active?.currentPeriod ? currentLabel : active?.periodLabel ?? "";
   const accounts = active?.accounts ?? [];
   const maxAbsContribution = holdings.reduce(
     (max, item) => Math.max(max, Math.abs(item.contributionKrw)),
@@ -153,6 +162,7 @@ export function AttributionPanel({
           </div>
 
           {navError ? <FormMessage error={navError} /> : null}
+          {active.sessionNotice ? <p className="text-xs text-zinc-400">{active.sessionNotice}</p> : null}
 
           {/* Clamped Start Notice Badge (when requested 1W/1M/1Y precedes trackingStartDate) */}
           {active.clampedToTrackingStart ? (
@@ -169,7 +179,7 @@ export function AttributionPanel({
           <div className="grid gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5 sm:p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="text-xs font-medium text-zinc-400">
-                {active.currentPeriod ? periodMeta.shortLabel : active.periodLabel} 투자로 번 돈
+                {earnedIn(shownLabel)} 투자로 번 돈
               </span>
               <div className="flex items-baseline gap-2 font-mono tabular-nums">
                 <span className={cn("text-lg font-semibold sm:text-xl", profitClassName(active.investmentGain))}>
@@ -275,7 +285,7 @@ export function AttributionPanel({
                           <p
                             className={cn("text-xs", profitClassName(item.returnRate))}
                           >
-                            {item.returnRate != null ? formatPercent(item.returnRate) : "—"}
+                            {closed(item) ? "장 전" : item.returnRate != null ? formatPercent(item.returnRate) : "—"}
                           </p>
                         </div>
                       </div>
@@ -300,10 +310,33 @@ export function AttributionPanel({
             </div>
           ) : null}
 
+          {outside.length > 0 ? (
+            <div className="grid gap-1.5 text-xs">
+              <span className="font-medium text-zinc-300">합계에 안 들어간 종목 · 마지막 장 기준</span>
+              {outside.map((item) => (
+                <button
+                  key={item.instrumentId}
+                  type="button"
+                  onClick={() => onSelectInstrument(item.instrumentId)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5 text-left transition hover:border-white/15 hover:bg-white/[0.04]"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-[13px] font-semibold text-zinc-100">{item.name}</span>
+                    <span className="text-zinc-500">{item.priceDate ? sessionLabel(item.priceDate) : ""}</span>
+                  </span>
+                  <span className={cn("shrink-0 text-right font-mono tabular-nums", profitClassName(item.lastSessionKrw))}>
+                    <span className="block text-[13px] font-semibold">{signedMoney(item.lastSessionKrw)}</span>
+                    {formatPercent(item.lastSessionRate)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           {/* Per-Account Contribution Comparison */}
           {accounts.length > 0 ? (
             <div className="grid gap-2 border-t border-white/[0.07] pt-3">
-              <span className="text-xs font-medium text-zinc-400">계좌별 {periodMeta.shortLabel} 투자 손익</span>
+              <span className="text-xs font-medium text-zinc-400">계좌별 {shownLabel} 투자 손익</span>
               <div className="grid gap-2 sm:grid-cols-2">
                 {accounts.map((acc) => (
                   <div
@@ -325,7 +358,7 @@ export function AttributionPanel({
                         <p
                           className={cn("text-xs", profitClassName(acc.returnRate))}
                         >
-                          {formatPercent(acc.returnRate)}
+                          {acc.investmentGainKrw === 0 ? "변동 없음" : formatPercent(acc.returnRate)}
                         </p>
                       ) : null}
                     </div>

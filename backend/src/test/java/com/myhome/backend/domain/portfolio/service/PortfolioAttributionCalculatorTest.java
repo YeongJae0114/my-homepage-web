@@ -232,11 +232,73 @@ class PortfolioAttributionCalculatorTest {
 		assertThat(added.sinceLabel()).isEqualTo("오늘");
 	}
 
+	@Test
+	void countsFromTheLastMarketDayWhenTheMarketsHaveBeenClosedForDays() {
+		LocalDate nov = LocalDate.of(2026, 11, 30);
+		LocalDate dec29 = LocalDate.of(2026, 12, 29);
+		LocalDate dec30 = LocalDate.of(2026, 12, 30);
+		LocalDate dec31 = LocalDate.of(2026, 12, 31);
+		LocalDate saturday = LocalDate.of(2027, 1, 2);
+		// KRX last traded on 12/30, the US on 12/31; both were closed on New Year's Day.
+		Inputs inputs = koreaAndUs(List.of(),
+				Map.of(nov, "950", dec29, "1000", dec30, "1020"), Map.of(nov, "90", dec30, "100", dec31, "105"));
+		Result result = PortfolioValuator.valueAt(inputs, saturday);
+
+		PeriodAttribution day = PortfolioAttributionCalculator.compute(inputs, result, saturday, AttributionPeriod.D1).attribution();
+		assertThat(day.periodLabel()).startsWith("12/31");
+		HoldingContribution kr = day.holdings().stream().filter(h -> h.instrumentId() == 10L).findFirst().orElseThrow();
+		HoldingContribution us = day.holdings().stream().filter(h -> h.instrumentId() == 20L).findFirst().orElseThrow();
+		assertThat(kr.contributionKrw()).as("not in the total").isEqualByComparingTo("0");
+		assertThat(kr.lastSessionKrw()).isEqualByComparingTo("20");
+		assertThat(kr.lastSessionRate()).isEqualByComparingTo("2");
+		assertThat(us.returnRate()).isPositive();
+		assertThat(us.lastSessionKrw()).as("already in the total").isNull();
+
+		PeriodAttribution month = PortfolioAttributionCalculator.compute(inputs, result, saturday, AttributionPeriod.M1).attribution();
+		assertThat(month.baseDate()).isEqualTo(nov);
+		assertThat(month.asOfDate()).isEqualTo(dec31);
+		assertThat(month.currentPeriod()).isTrue();
+		assertThat(month.nextAsOf()).isNull();
+		assertThat(month.periodLabel()).isEqualTo("2026년 12월");
+		assertThat(month.sessionNotice()).isEqualTo("1월 첫 장은 1/4(월)");
+		assertThat(month.holdings()).allSatisfy(h -> assertThat(h.returnRate()).isPositive());
+		PeriodAttribution year = PortfolioAttributionCalculator.compute(inputs, result, saturday, AttributionPeriod.Y1).attribution();
+		assertThat(year.asOfDate()).isEqualTo(dec31);
+		assertThat(year.sessionNotice()).isEqualTo("2027년 첫 장은 1/4(월)");
+		assertThat(year.investmentGain()).isPositive();
+
+		// The first market day of January ends it.
+		LocalDate monday = LocalDate.of(2027, 1, 4);
+		Inputs opened = koreaAndUs(List.of(),
+				Map.of(nov, "950", dec29, "1000", dec30, "1020", monday, "1030"), Map.of(nov, "90", dec30, "100", dec31, "105"));
+		PeriodAttribution january = PortfolioAttributionCalculator.compute(
+				opened, PortfolioValuator.valueAt(opened, monday), monday, AttributionPeriod.M1).attribution();
+		assertThat(january.baseDate()).isEqualTo(dec31);
+		assertThat(january.asOfDate()).isEqualTo(monday);
+		assertThat(january.sessionNotice()).isNull();
+
+		// A week without any market day still compares with the week before the last one.
+		LocalDate afterLongHoliday = LocalDate.of(2027, 1, 7);
+		PeriodAttribution week = PortfolioAttributionCalculator.compute(
+				inputs, PortfolioValuator.valueAt(inputs, afterLongHoliday), afterLongHoliday, AttributionPeriod.W1).attribution();
+		assertThat(week.baseDate()).isEqualTo(LocalDate.of(2026, 12, 24));
+		assertThat(week.investmentGain()).isPositive();
+	}
+
 	private static DayChange day(String at, Long instrumentId, Map<LocalDate, String> kr, Map<LocalDate, String> us,
 			List<LedgerTransaction> extra) {
 		ZonedDateTime now = ZonedDateTime.parse(at + "+09:00[Asia/Seoul]");
 		LocalDate today = now.toLocalDate();
-		LocalDate start = LocalDate.of(2026, 12, 1);
+		Inputs inputs = koreaAndUs(extra, kr, us);
+		Result result = PortfolioValuator.valueAt(inputs, today);
+		LocalDate base = PortfolioAttributionCalculator.compute(inputs, result, today, AttributionPeriod.D1).attribution().baseDate();
+		return PortfolioAttributionCalculator.dayChanges(inputs, result, base, now)
+				.get(new AccountInstrumentKey(1L, instrumentId));
+	}
+
+	/** One Korean and ten US shares held since November; the dollar moves only on 2026-12-18. */
+	private static Inputs koreaAndUs(List<LedgerTransaction> extra, Map<LocalDate, String> kr, Map<LocalDate, String> us) {
+		LocalDate start = LocalDate.of(2026, 11, 2);
 		Instrument nvda = Instrument.builder()
 				.symbol("NVDA").name("엔비디아").market(Market.NASDAQ).instrumentType(InstrumentType.STOCK)
 				.tradingCurrency("USD").underlyingAssetClass(AssetClass.EQUITY).exposureRegion(Region.US)
@@ -246,15 +308,11 @@ class PortfolioAttributionCalculatorTest {
 				tx(1L, 1L, TransactionType.OPENING, start, 10L, "1", "1000", "1000"),
 				tx(2L, 1L, TransactionType.OPENING, start, 20L, "10", "100", "1400000")));
 		txs.addAll(extra);
-		Inputs inputs = new Inputs(List.of(account(1L, "토스", AccountType.BROKERAGE)),
+		return new Inputs(List.of(account(1L, "토스", AccountType.BROKERAGE)),
 				Map.of(10L, instrument(10L, "005380", "현대차", AssetClass.EQUITY, Region.KR), 20L, nvda), txs,
 				Map.of(10L, priceSeries(10L, kr), 20L, priceSeries(20L, us)),
 				Map.of("USD", new TreeMap<>(Map.of(start, new BigDecimal("1400"), LocalDate.of(2026, 12, 18), new BigDecimal("1390")))),
 				Map.of());
-		Result result = PortfolioValuator.valueAt(inputs, today);
-		LocalDate base = PortfolioAttributionCalculator.compute(inputs, result, today, AttributionPeriod.D1).attribution().baseDate();
-		return PortfolioAttributionCalculator.dayChanges(inputs, result, base, now)
-				.get(new AccountInstrumentKey(1L, instrumentId));
 	}
 
 	private static Account account(Long id, String name, AccountType type) {
