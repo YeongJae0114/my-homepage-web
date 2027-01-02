@@ -262,6 +262,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
     }
   }
 
+  const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
   const money = (value: number | null | undefined) => (hidden ? MASK : formatKrw(value));
   const changeMoney = (value: number | null | undefined) => (!hidden && value != null && value > 0 ? `+${money(value)}` : money(value));
 
@@ -285,6 +286,17 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
     };
   };
 
+  /** The small one-day line of a holding. A US day that already ended is named on its own, apart from today's exchange rate. */
+  const dayLines = (holding: Holding, showPeriod: boolean) => {
+    const day = holding.dayChange;
+    const current = { label: day?.label ?? periodLabel, change: holding.periodChangeKrw, rate: holding.periodReturnRate ?? null };
+    if (day?.lastSessionKrw == null) {
+      return showPeriod || current.change == null ? [] : [current];
+    }
+    const last = { label: day.label, change: day.lastSessionKrw, rate: day.lastSessionRate };
+    return showPeriod || !current.change ? [last] : [last, { ...current, label: day.sinceLabel ?? periodLabel, rate: null }];
+  };
+
   if (loading && !data) {
     return <p className="py-6 text-sm text-zinc-500">불러오는 중…</p>;
   }
@@ -294,7 +306,13 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
   const empty = data.accounts.length === 0;
   const { summary, performance, attribution } = data;
-  const periodLabel = ATTRIBUTION_PERIODS.find((p) => p.id === period)?.shortLabel ?? "오늘";
+  // US market days that ended before today's base date, so they are not in periodGain.
+  const lastNights = new Map<string, number>();
+  for (const { market, dayChange } of data.holdings) {
+    if (market !== "KRX" && dayChange?.lastSessionKrw != null) {
+      lastNights.set(dayChange.label, (lastNights.get(dayChange.label) ?? 0) + dayChange.lastSessionKrw);
+    }
+  }
   // Only what the investments earned. Money put in, taken out or traded is listed in AttributionPanel.
   const periodGain = attribution?.investmentGain ?? summary.dayChange?.investmentGain ?? null;
   const canSyncMarket = data.integrations.kis.configured || data.integrations.kexim.configured;
@@ -448,6 +466,13 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                   </span>
                 ) : null}
               </span>
+              {[...lastNights].map(([label, gain]) => (
+                <span key={label} className="inline-flex flex-wrap items-center gap-x-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
+                  <span className="text-zinc-400">{label} 미국 주식</span>
+                  <span className={cn("font-mono font-medium tabular-nums", profitClassName(gain))}>{changeMoney(gain)}</span>
+                  <span className="text-zinc-500">({label === "어젯밤" ? "어제" : "그날"} 번 돈에 포함)</span>
+                </span>
+              ))}
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] px-2.5 py-1.5">
                 <span className="text-zinc-400">누적 평가손익</span>
                 <span className={cn("font-mono font-medium tabular-nums", profitClassName(performance.unrealizedProfit))}>
@@ -496,7 +521,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                 {data.freshness.fxRates.length > 0 ? (
                   <p>적용 환율: {data.freshness.fxRates.map((fx) => `${fx.currency} ${formatNumber(fx.rateToKrw)}원 (${fx.rateDate})`).join(" · ")}</p>
                 ) : null}
-                <p className="text-zinc-500">정규장 중 5분마다 수집하며, 해외 시세 지연과 일일 환율로 증권사 실시간과 소폭 차이가 날 수 있습니다.</p>
+                <p className="text-zinc-500">시세는 정규장 중 5분마다, 환율은 10분마다 갱신해 증권사 실시간과 소폭 차이가 날 수 있습니다.</p>
               </div>
             ) : null}
           </section>
@@ -570,7 +595,7 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                     : "시세 API 키가 없어 자동 수집이 꺼져 있습니다. 설정 탭의 시세·환율에서 수동 입력할 수 있습니다."}
                   {data.integrations.kis.configured && data.integrations.kis.lastRunAt ? ` · ${collectedTime(data.integrations.kis.lastRunAt)}` : ""}
                 </p>
-                <p>수집 시각은 거래소 체결 시각과 다릅니다. 해외 시세 제공 지연과 하루 단위 환율로 평가금액에 차이가 있을 수 있습니다.</p>
+                <p>수집 시각은 거래소 체결 시각과 다릅니다. 해외 시세 제공 지연과 10분마다 갱신하는 환율로 평가금액에 차이가 있을 수 있습니다.</p>
               </div>
             ) : null}
 
@@ -580,13 +605,16 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
               <MetricCard
                 label={`${periodLabel} 투자로 번 돈`}
                 value={changeMoney(periodGain)}
-                detail={
+                detail={[
                   attribution
                     ? attribution.clampedToTrackingStart
                       ? `기록 시작 ${attribution.baseDate.slice(5)}~`
                       : `${attribution.baseDate} 대비`
-                    : "이전 날짜 기록이 쌓이면 표시"
-                }
+                    : "이전 날짜 기록이 쌓이면 표시",
+                  ...[...lastNights].map(
+                    ([label, gain]) => `${label} 미국 주식 ${changeMoney(gain)} (${label === "어젯밤" ? "어제" : "그날"} 번 돈에 포함)`,
+                  ),
+                ].join(" · ")}
                 valueClassName={profitClassName(periodGain)}
               />
               <MetricCard
@@ -760,11 +788,12 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
 
                         <div className="flex items-end justify-between gap-2 border-t border-white/[0.06] pt-2 text-xs text-zinc-400">
                           <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 font-mono tabular-nums [&>span]:whitespace-nowrap">
-                            {!showPeriod && holding.periodChangeKrw != null ? (
-                              <span className={profitClassName(holding.periodChangeKrw)}>
-                                {periodLabel} {changeMoney(holding.periodChangeKrw)}
+                            {dayLines(holding, showPeriod).map((line) => (
+                              <span key={line.label} className={profitClassName(line.change)}>
+                                {line.label} {changeMoney(line.change)}
+                                {line.rate != null ? ` (${formatPercent(line.rate)})` : ""}
                               </span>
-                            ) : null}
+                            ))}
                             <span>비중 {formatPercent(holding.weightPercent).replace("+", "")}</span>
                             <span>
                               평단 <span title={decimalHintNumber(holding.avgPriceLocal, showDecimals)}>{formatNumber(holding.avgPriceLocal, showDecimals)}</span> →{" "}
@@ -838,13 +867,14 @@ export function SummaryPanel({ onStart, onRecord, onCreateAlert, onAskCoach, onO
                               <span className="text-xs">
                                 ({formatPercent(primary.rate)})
                               </span>
-                              {!showPeriod && holding.periodChangeKrw != null && !hidden ? (
-                                <span
-                                  className={cn("block text-xs", profitClassName(holding.periodChangeKrw))}
-                                >
-                                  {periodLabel} {changeMoney(holding.periodChangeKrw)} ({formatPercent(holding.periodReturnRate ?? null)})
-                                </span>
-                              ) : null}
+                              {hidden
+                                ? null
+                                : dayLines(holding, showPeriod).map((line) => (
+                                    <span key={line.label} className={cn("block text-xs", profitClassName(line.change))}>
+                                      {line.label} {changeMoney(line.change)}
+                                      {line.rate != null ? ` (${formatPercent(line.rate)})` : ""}
+                                    </span>
+                                  ))}
                               {holding.fxEffect != null && !hidden ? <FxSplit holding={holding} /> : null}
                             </td>
                             <td

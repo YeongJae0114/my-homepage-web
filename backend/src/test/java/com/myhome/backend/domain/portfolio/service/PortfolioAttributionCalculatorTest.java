@@ -2,6 +2,7 @@ package com.myhome.backend.domain.portfolio.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DayChange;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.HoldingContribution;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodAttribution;
 import com.myhome.backend.domain.portfolio.entity.Account;
@@ -24,6 +25,8 @@ import com.myhome.backend.domain.portfolio.service.PortfolioValuator.Result;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -191,6 +194,67 @@ class PortfolioAttributionCalculatorTest {
 		assertThat(oct.netWorthChange()).isEqualByComparingTo("100000");
 		assertThat(oct.prevAsOf()).isNull();
 		assertThat(oct.nextAsOf()).isEqualTo(novEnd);
+	}
+
+	@Test
+	void keepsLastNightsUsSessionApartOnceTheKoreanDayHasStarted() {
+		LocalDate wed = LocalDate.of(2026, 12, 16);
+		LocalDate thu = LocalDate.of(2026, 12, 17);
+		LocalDate fri = LocalDate.of(2026, 12, 18);
+		Map<LocalDate, String> kr = Map.of(wed, "1000", thu, "1010", fri, "1030");
+		Map<LocalDate, String> us = Map.of(wed, "100", thu, "110");
+
+		// Friday 14:00: Thursday's US session (+10 x 10 x 1,400) is last night, today holds only the rate move.
+		DayChange usDay = day("2026-12-18T14:00", 20L, kr, us, List.of());
+		assertThat(usDay.label()).isEqualTo("어젯밤");
+		assertThat(usDay.lastSessionKrw()).isEqualByComparingTo("140000");
+		assertThat(usDay.lastSessionRate()).isEqualByComparingTo("10");
+		assertThat(usDay.sinceLabel()).isEqualTo("오늘 환율");
+		assertThat(day("2026-12-18T14:00", 10L, kr, us, List.of())).isEqualTo(new DayChange("오늘", null, null, null));
+
+		// Before the Korean open the session is still part of the 1D change, so it only gets its name.
+		Map<LocalDate, String> krThu = Map.of(wed, "1000", thu, "1010");
+		assertThat(day("2026-12-18T07:00", 20L, krThu, us, List.of())).isEqualTo(new DayChange("어젯밤", null, null, null));
+		assertThat(day("2026-12-18T07:00", 10L, krThu, us, List.of())).isEqualTo(new DayChange("어제", null, null, null));
+		assertThat(day("2026-12-18T02:00", 20L, krThu, us, List.of()).label()).isEqualTo("오늘");
+
+		// A US holiday on Thursday: Friday still shows Wednesday's session, by date.
+		LocalDate tue = wed.minusDays(1);
+		DayChange holiday = day("2026-12-18T14:00", 20L,
+				Map.of(tue, "990", wed, "1000", thu, "1010", fri, "1030"), Map.of(tue, "90", wed, "100"), List.of());
+		assertThat(holiday.label()).isEqualTo("12/16 장");
+		assertThat(holiday.lastSessionKrw()).isEqualByComparingTo("140000");
+
+		// Bought more today: what is left over is not only the exchange rate.
+		DayChange added = day("2026-12-18T14:00", 20L, kr, us,
+				List.of(tx(3L, 1L, TransactionType.BUY, fri, 20L, "1", "110", "154000")));
+		assertThat(added.lastSessionKrw()).isEqualByComparingTo("140000");
+		assertThat(added.sinceLabel()).isEqualTo("오늘");
+	}
+
+	private static DayChange day(String at, Long instrumentId, Map<LocalDate, String> kr, Map<LocalDate, String> us,
+			List<LedgerTransaction> extra) {
+		ZonedDateTime now = ZonedDateTime.parse(at + "+09:00[Asia/Seoul]");
+		LocalDate today = now.toLocalDate();
+		LocalDate start = LocalDate.of(2026, 12, 1);
+		Instrument nvda = Instrument.builder()
+				.symbol("NVDA").name("엔비디아").market(Market.NASDAQ).instrumentType(InstrumentType.STOCK)
+				.tradingCurrency("USD").underlyingAssetClass(AssetClass.EQUITY).exposureRegion(Region.US)
+				.fxHedged(false).taxType(TaxType.FOREIGN_STOCK).active(true).build();
+		ReflectionTestUtils.setField(nvda, "id", 20L);
+		List<LedgerTransaction> txs = new ArrayList<>(List.of(
+				tx(1L, 1L, TransactionType.OPENING, start, 10L, "1", "1000", "1000"),
+				tx(2L, 1L, TransactionType.OPENING, start, 20L, "10", "100", "1400000")));
+		txs.addAll(extra);
+		Inputs inputs = new Inputs(List.of(account(1L, "토스", AccountType.BROKERAGE)),
+				Map.of(10L, instrument(10L, "005380", "현대차", AssetClass.EQUITY, Region.KR), 20L, nvda), txs,
+				Map.of(10L, priceSeries(10L, kr), 20L, priceSeries(20L, us)),
+				Map.of("USD", new TreeMap<>(Map.of(start, new BigDecimal("1400"), LocalDate.of(2026, 12, 18), new BigDecimal("1390")))),
+				Map.of());
+		Result result = PortfolioValuator.valueAt(inputs, today);
+		LocalDate base = PortfolioAttributionCalculator.compute(inputs, result, today, AttributionPeriod.D1).attribution().baseDate();
+		return PortfolioAttributionCalculator.dayChanges(inputs, result, base, now)
+				.get(new AccountInstrumentKey(1L, instrumentId));
 	}
 
 	private static Account account(Long id, String name, AccountType type) {

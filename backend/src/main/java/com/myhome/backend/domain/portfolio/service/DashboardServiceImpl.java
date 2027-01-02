@@ -9,6 +9,7 @@ import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountSummary;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Allocation;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.CashBalance;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DashboardResponse;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DayChange;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Exposure;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.ExposureItem;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.Freshness;
@@ -83,9 +84,12 @@ public class DashboardServiceImpl implements DashboardService {
 		List<PortfolioSnapshot> snapshots = snapshotRepository.findAllByOrderBySnapshotDateAsc();
 		List<CashFlow> flows = PortfolioValuator.scopeFlows(inputs, null, today);
 		BigDecimal netContribution = flows.stream().map(CashFlow::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
-		AttributionComputation attributionComp = PortfolioAttributionCalculator.compute(
-				inputs, now, today, AttributionPeriod.fromParam(period));
-		List<Holding> holdings = holdings(inputs, now.holdings(), attributionComp.holdingDeltas(), calculatedAt);
+		AttributionPeriod attributionPeriod = AttributionPeriod.fromParam(period);
+		AttributionComputation attributionComp = PortfolioAttributionCalculator.compute(inputs, now, today, attributionPeriod);
+		Map<AccountInstrumentKey, DayChange> dayChanges = attributionPeriod == AttributionPeriod.D1
+				? PortfolioAttributionCalculator.dayChanges(inputs, now, attributionComp.attribution().baseDate(), calculatedAt)
+				: Map.of();
+		List<Holding> holdings = holdings(inputs, now.holdings(), attributionComp.holdingDeltas(), dayChanges, calculatedAt);
 
 		return new DashboardResponse(
 				summary(now, snapshots, today, netContribution),
@@ -273,6 +277,7 @@ public class DashboardServiceImpl implements DashboardService {
 			Inputs inputs,
 			List<HoldingValue> holdings,
 			Map<AccountInstrumentKey, HoldingPeriodDelta> deltas,
+			Map<AccountInstrumentKey, DayChange> dayChanges,
 			ZonedDateTime now) {
 		BigDecimal total = holdings.stream()
 				.map(holding -> holding.valuation().marketValueKrw())
@@ -280,8 +285,8 @@ public class DashboardServiceImpl implements DashboardService {
 		return holdings.stream()
 				.sorted(Comparator.comparing((HoldingValue holding) -> holding.valuation().marketValueKrw()).reversed())
 				.map(holding -> {
-					HoldingPeriodDelta delta = deltas.get(
-							new AccountInstrumentKey(holding.account().getId(), holding.instrument().getId()));
+					AccountInstrumentKey key = new AccountInstrumentKey(holding.account().getId(), holding.instrument().getId());
+					HoldingPeriodDelta delta = deltas.get(key);
 					return new Holding(
 							holding.instrument().getId(),
 							holding.instrument().getSymbol(),
@@ -307,7 +312,8 @@ public class DashboardServiceImpl implements DashboardService {
 							krw(holding.valuation().fxEffectKrw()),
 							weight(holding.valuation().marketValueKrw(), total),
 							delta == null ? null : delta.changeKrw(),
-							delta == null ? null : delta.returnRatePct());
+							delta == null ? null : delta.returnRatePct(),
+							dayChanges.get(key));
 				})
 				.toList();
 	}

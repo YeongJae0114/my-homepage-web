@@ -32,6 +32,23 @@ public final class PortfolioMarketHours {
 		return PortfolioMarketCalendar.clampToTradingDay(market, day);
 	}
 
+	/** How a session reads from Korea: a US day closes the next Korean morning, so right after it is "last night". */
+	public static String dayLabel(Market market, LocalDate session, ZonedDateTime now) {
+		ZonedDateTime end = session.atTime(close(market)).atZone(zone(market));
+		if (now.isBefore(end)) {
+			return "오늘";
+		}
+		long days = ChronoUnit.DAYS.between(end.withZoneSameInstant(now.getZone()).toLocalDate(), now.toLocalDate());
+		if (market != Market.KRX) {
+			return days == 0 ? "어젯밤" : dateLabel(session);
+		}
+		return days == 0 ? "오늘" : days == 1 ? "어제" : dateLabel(session);
+	}
+
+	private static String dateLabel(LocalDate session) {
+		return "%d/%d 장".formatted(session.getMonthValue(), session.getDayOfMonth());
+	}
+
 	public static boolean collectionDue(Market market, ZonedDateTime now) {
 		ZonedDateTime local = now.withZoneSameInstant(zone(market));
 		LocalTime minute = local.toLocalTime().truncatedTo(ChronoUnit.MINUTES);

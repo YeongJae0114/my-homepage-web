@@ -167,8 +167,17 @@ public final class DashboardDtos {
 			BigDecimal fxEffect,
 			BigDecimal weightPercent,
 			BigDecimal periodChangeKrw,
-			BigDecimal periodReturnRate
+			BigDecimal periodReturnRate,
+			DayChange dayChange
 	) {
+	}
+
+	/**
+	 * Names the market day behind a 1D change (오늘, 어제, 어젯밤, 1/1 장). When another market has already moved on to
+	 * a newer day, periodChangeKrw no longer covers this stock's last session: lastSessionKrw then holds that session
+	 * and sinceLabel names what periodChangeKrw is left with.
+	 */
+	public record DayChange(String label, BigDecimal lastSessionKrw, BigDecimal lastSessionRate, String sinceLabel) {
 	}
 
 	/** valueKrw is the outstanding balance for loans (group LIABILITY). */

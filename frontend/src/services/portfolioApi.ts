@@ -177,6 +177,8 @@ export type Holding = {
   weightPercent: number | null;
   periodChangeKrw?: number | null;
   periodReturnRate?: number | null;
+  /** 1D only. lastSessionKrw is set when periodChangeKrw no longer covers this stock's last market day. */
+  dayChange?: { label: string; lastSessionKrw: number | null; lastSessionRate: number | null; sinceLabel: string | null } | null;
 };
 export type ExposureItem = { key: string; amount: number; weightPercent: number | null };
 export type HistoryRange = "1M" | "3M" | "6M" | "1Y" | "ALL";

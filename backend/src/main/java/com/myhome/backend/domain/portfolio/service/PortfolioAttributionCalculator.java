@@ -5,6 +5,7 @@ import static com.myhome.backend.domain.portfolio.dto.PortfolioNumbers.percent;
 import static com.myhome.backend.domain.portfolio.dto.PortfolioNumbers.plain;
 
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.AccountContribution;
+import com.myhome.backend.domain.portfolio.dto.DashboardDtos.DayChange;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.HoldingContribution;
 import com.myhome.backend.domain.portfolio.dto.DashboardDtos.PeriodAttribution;
 import com.myhome.backend.domain.portfolio.entity.Account;
@@ -19,6 +20,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZonedDateTime;
 import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -370,6 +372,40 @@ public final class PortfolioAttributionCalculator {
 				accountContributions);
 
 		return new AttributionComputation(attribution, holdingDeltas);
+	}
+
+	/**
+	 * Labels each holding's 1D change. A session on or before `base` is not in today's delta, so it is taken from the
+	 * same calculation the previous-day view uses. Holdings without a usable session are left out.
+	 */
+	public static Map<AccountInstrumentKey, DayChange> dayChanges(
+			Inputs inputs, Result todayResult, LocalDate base, ZonedDateTime now) {
+		LocalDate today = now.toLocalDate();
+		Map<LocalDate, AttributionComputation> sessions = new HashMap<>();
+		Map<AccountInstrumentKey, DayChange> changes = new HashMap<>();
+		for (HoldingValue hv : todayResult.holdings()) {
+			LocalDate session = hv.priceDate();
+			if (session == null) {
+				continue;
+			}
+			AccountInstrumentKey key = new AccountInstrumentKey(hv.account().getId(), hv.instrument().getId());
+			String label = PortfolioMarketHours.dayLabel(hv.instrument().getMarket(), session, now);
+			if (session.isAfter(base)) {
+				changes.put(key, new DayChange(label, null, null, null));
+				continue;
+			}
+			AttributionComputation day = sessions.computeIfAbsent(session,
+					date -> compute(inputs, todayResult, today, AttributionPeriod.D1, date));
+			HoldingPeriodDelta delta = day.holdingDeltas().get(key);
+			if (delta == null || !day.attribution().baseDate().isBefore(session)) {
+				continue;
+			}
+			boolean traded = inputs.transactions().stream().anyMatch(tx -> tx.getTradeDate().isAfter(base)
+					&& key.equals(new AccountInstrumentKey(tx.getAccountId(), tx.getInstrumentId())));
+			changes.put(key, new DayChange(label, delta.changeKrw(), delta.returnRatePct(),
+					hv.instrument().isForeignCurrency() && !traded ? "오늘 환율" : "오늘"));
+		}
+		return changes;
 	}
 
 	private static LocalDate resolveEndDate(
